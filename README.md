@@ -15,6 +15,8 @@ RugRush is a native Android crypto prediction arcade built for **Solana Mobile /
 5. [Security Boundary](#security-boundary)
 6. [Local Setup](#local-setup)
 7. [Verification & Release APK Commands](#verification--release-apk-commands)
+8. [Art Assets](#art-assets)
+9. [Known Limitations](#known-limitations)
 
 ---
 
@@ -25,18 +27,21 @@ RugRush uses an **anime pirate** cel-shaded UI (`#0B1020` Abyssal Sea, `#161E35`
 ### Mode A — Live 60s Blitz (`BlitzScreen`)
 - Swipe a cel-shaded wanted-poster token card **RIGHT (`PUMP`)** or **LEFT (`DUMP`)** (or tap quick action buttons) to wager **0.05 SOL** (`50_000_000` lamports) on Solana Devnet via Mobile Wallet Adapter (MWA).
 - Displays CoinGecko on-chain telemetry: live USD price, 5m `%` change, pool liquidity, 5m buys vs. sells, Top-10 holder concentration, and Solana Mint / Freeze authority revocation badges.
-- Polls live token price every **3s** on a live sparkline chart during the 60-second countdown with final-5s heartbeat haptics.
-- Automatically settles against live CoinGecko spot pricing (`<= 2s` timeout, bypassing KV cache):
+- Polls live token price every **3s** on a live sparkline chart during the 60-second countdown with final-5s heartbeat haptics. The countdown runs on **server time** (every API response carries `server_time`), so a phone with a wrong clock still sees a true 60s round.
+- Settles **server-side at the moment the round expires** (Durable Object alarm, no client call needed) against live CoinGecko spot pricing (`<= 2s` timeout, bypassing KV cache):
   - **WIN**: Vault sends **0.095 SOL** (`95_000_000` lamports) + `100 × multiplier` bounty points and increments streak.
   - **TIE**: Vault refunds **0.05 SOL** (`50_000_000` lamports); streak unchanged.
   - **LOSS**: Streak resets to `0`.
+- The result is shown immediately; the payout line on the settlement scroll moves from *on its way* to *confirmed on Devnet* (`payout_state`: `SENT` → `CONFIRMED`).
+- A wager whose transaction landed but could not be registered (network drop, app killed) is kept in `expo-secure-store` and re-submitted with the same signature until the server accepts it — the stake is never silently lost.
 - **Shake-to-Skip**: Shake the phone (accelerometer X/Y threshold + 1s debounce) to cycle to the next trending pool without placing a wager.
 
 ### Mode B — Blind Chart Arcade (`ArcadeScreen`)
 - Fetches **30 anonymized OHLCV candles** (`1m` or `15m`) with token identity and real Unix timestamps stripped server-side.
-- Gives players a **10-second** nautical compass timer to predict whether hidden **Candle 31** closes `PUMP` (above Candle 30) or `DUMP` (below Candle 30).
+- Gives players a **10-second** nautical compass timer to predict whether hidden **Candle 31** closes `PUMP` (above Candle 30) or `DUMP` (below Candle 30). The deadline is enforced by the server (10s + 5s network grace; later guesses get `410`).
+- Candle 31 never leaves the server before the guess: each round is a random 31-candle window cut from a longer series, with prices rebased so the window cannot be matched against a public chart.
 - Animates a wanted-poster identity & `%` delta reveal (`+50 × multiplier` points per correct call).
-- Works both **signed-in** (live D1 credit) and **as a guest** (tracks `uncreditedRoundIds` locally and reconciles them onto the leaderboard later with a single MWA Ed25519 signature).
+- Works both **signed-in** (live D1 credit) and **as a guest**: guest rounds share a server-issued `session_id`, and one MWA Ed25519 signature later credits the **whole session** — wins and losses, in order — so winning rounds cannot be cherry-picked.
 
 ### Grand Line Bounty Board (`LeaderboardScreen`)
 - Displays the Top 50 players ranked by `total_points` (`60s` KV cache, invalidated on every score mutation), Seeker SGT `2X` badges, win/loss records, best streaks, and a pinned caller rank card.
@@ -57,8 +62,9 @@ RugRush uses an **anime pirate** cel-shaded UI (`#0B1020` Abyssal Sea, `#161E35`
 +-----------------------------------------------------------------------+
 |  apps/api  (Cloudflare Workers + Hono + TypeScript)                   |
 |  - Routes: /api/auth/*, /api/blitz/*, /api/arcade/*, /api/leaderboard |
-|  - Cron Trigger (* * * * *): settles expired ACTIVE Blitz wagers      |
-|  - Bindings: D1 (DB: rugrush-db), KV (CACHE)                          |
+|  - Durable Object BetSettler: alarm settles each bet at its expiry    |
+|  - Cron Trigger (* * * * *): fallback sweep + payout reconciliation   |
+|  - Bindings: D1 (DB: rugrush-db), KV (CACHE), DO (SETTLER)            |
 +------------------+----------------------------------+-----------------+
                    | x-cg-pro-api-key (Workers Secret) | @solana/web3.js
                    v                                  v
@@ -87,10 +93,13 @@ RugRush uses an **anime pirate** cel-shaded UI (`#0B1020` Abyssal Sea, `#161E35`
 ├── README.md
 ├── apps/
 │   ├── api/                                      # Cloudflare Workers Hono backend
-│   │   ├── wrangler.toml                         # DB (rugrush-db), CACHE KV, cron trigger
+│   │   ├── wrangler.toml                         # DB (rugrush-db), CACHE KV, SETTLER DO, cron trigger
+│   │   ├── .dev.vars.example                     # Template for local secrets (.dev.vars is gitignored)
 │   │   ├── migrations/0001_init.sql              # users, blitz_bets, arcade_rounds + indexes
+│   │   ├── migrations/0002_payout_state_and_arcade_sessions.sql
 │   │   ├── src/
 │   │   │   ├── index.ts                          # Hono app, CORS, routes, scheduled() sweep
+│   │   │   ├── settler.ts                        # BetSettler Durable Object (settle at expiry)
 │   │   │   ├── types.ts                          # Bindings, DTOs, D1 row types
 │   │   │   ├── middleware/auth.ts                # HS256 JWT verification (requireAuth/optionalAuth)
 │   │   │   ├── routes/{auth,blitz,arcade,leaderboard}.ts
@@ -102,15 +111,25 @@ RugRush uses an **anime pirate** cel-shaded UI (`#0B1020` Abyssal Sea, `#161E35`
 │       ├── metro.config.js                       # Buffer resolver & isolated Metro cache
 │       ├── app.json                              # com.rugrush.app Android config & Expo plugins
 │       ├── android/                              # Generated via expo prebuild --platform android
+│       ├── assets/art/                           # Procedurally drawn textures; sprites/ holds the animation sheets
+│       ├── assets/fonts/                         # Alfa Slab One, Barlow, Barlow Condensed (OFL)
+│       ├── art-src/                              # Python generators for assets/art (see Art Assets)
 │       ├── src/
-│       │   ├── App.tsx                           # Tab navigation & MwaAuthProvider
+│       │   ├── App.tsx                           # Tab navigation, wave-wipe transition & MwaAuthProvider
 │       │   ├── config/env.ts                     # EXPO_PUBLIC_* & Solana constants
 │       │   ├── theme/pirateTheme.ts              # Anime pirate cel-shaded design tokens
-│       │   ├── services/apiClient.ts             # Typed REST client + SecureStore JWT injection
+│       │   ├── services/apiClient.ts             # Typed REST client, timeouts, SecureStore JWT injection
+│       │   ├── services/serverClock.ts           # Device-vs-server clock offset for countdowns
+│       │   ├── services/solanaRpc.ts             # Shared Connection, balance, HTTP signature polling
+│       │   ├── services/errors.ts                # Player-facing error messages, timeouts
+│       │   ├── services/{blitzSession,arcadeSession}.ts  # Persisted pending wager / round / guest session
 │       │   ├── hooks/{useMwaAuth,useBlitzBet,useShakeToSkip}.ts
-│       │   ├── components/{CoinGeckoAttribution,LiveChart,CountdownOverlay,SwipeCard}.tsx
+│       │   ├── components/{CoinGeckoAttribution,SwipeCard,FuseTimer,TabBar}.tsx
+│       │   ├── components/charts/                # PriceVoyage (live round), SealedCandles (arcade), chartData
+│       │   ├── components/ui/                    # ChunkyButton, DuelBar, ScreenHeader, LedgerRow
+│       │   ├── components/art/                   # Sprite player, sprites.ts manifest, ScrollCard, WaveWipe, Tiled
 │       │   └── screens/{ConnectScreen,BlitzScreen,ArcadeScreen,LeaderboardScreen}.tsx
-│       └── __tests__/                            # Vitest mobile client & gameplay unit tests
+│       └── __tests__/                            # Vitest mobile client, gameplay & resilience unit tests
 └── openspec/changes/build-rugrush-mvp/           # OpenSpec proposal, design, specs & tasks
 ```
 
@@ -126,7 +145,7 @@ All CoinGecko requests run **server-side** in `apps/api/src/services/coingecko.t
 | Token Rug-Safety Info | `GET /onchain/networks/solana/tokens/{address}/info` | `cg:token_info:solana:<token_address>` (`300s`) | Defaults authorities to `false`, preserves last known Top-10 holder `%` |
 | Live Blitz Sparkline | `GET /onchain/simple/networks/solana/token_price/{addresses}` | `cg:price:solana:<token_address>` (`3s`) | `1000ms` retry on transient failure |
 | Blitz Settlement Spot | `GET /onchain/simple/networks/solana/token_price/{addresses}` | **Bypassed** (no KV read) | Strict max `2s` timeout; returns `502`/`503` and leaves bet `ACTIVE` for retry/cron |
-| Blind Chart OHLCV | `GET /onchain/networks/solana/pools/{pool}/ohlcv/minute?limit=40` (`&aggregate=15` for `15m`) | `cg:ohlcv:solana:<pool_address>:<timeframe>` (`600s`) | Falls back to pre-cached alternate seed pools or deterministic static seed-pool candles |
+| Blind Chart OHLCV | `GET /onchain/networks/solana/pools/{pool}/ohlcv/minute?limit=1000` (`&aggregate=15` for `15m`) | `cg:ohlcv:solana:<pool_address>:<timeframe>` (`600s`) | At most 2 upstream attempts (5s budget) per round, then KV-cached alternate seed pools, then synthetic candles — an outage never stalls a round |
 
 ### Mandatory UI Attribution
 `apps/mobile/src/components/CoinGeckoAttribution.tsx` renders:
@@ -141,20 +160,23 @@ Mounted on **`BlitzScreen`**, **`ArcadeScreen`**, and inside the **Spyglass X-Ra
 ## Solana Mobile & Seeker Features
 
 - **MWA 2.0 SIWS Ed25519 Authentication (`useMwaAuth.ts`, `routes/auth.ts`)**:
-  - `POST /api/auth/nonce` issues a single-use `300s` nonce in KV (`nonce:<wallet>:<nonce>`).
+  - `POST /api/auth/nonce` issues a single-use `300s` nonce in KV. The app requests it **before** opening the wallet (body `{}`), so the wallet session only has to authorize and sign; the nonce is bound to the wallet at verify time. Passing `wallet_address` up front (`nonce:<wallet>:<nonce>`) still works.
+  - The wallet step has a 90s timeout and a cancel link, so an unanswered prompt can no longer hang the sign-in.
   - Wallet signs `` `Sign in to RugRush Arcade: ${nonce}` `` via MWA `signMessages`; `POST /api/auth/verify` verifies the 64-byte Ed25519 signature with `tweetnacl`, consumes the nonce, and returns an `HS256` JWT persisted in `expo-secure-store`.
 - **On-Chain Devnet Wager & SPL Memo (`useBlitzBet.ts`, `services/solana.ts`)**:
   - Builds a Solana transaction containing `SystemProgram.transfer` (`50_000_000` lamports = `0.05 SOL` to `VAULT_PUBLIC_KEY`) + an SPL Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) instruction with UTF-8 payload `` `blitz:${token_address}:${direction}` ``.
-  - Signs & broadcasts via MWA `signAndSendTransactions`, then `POST /api/blitz/bet` verifies the confirmed transaction on Devnet RPC (`getParsedTransaction` with `maxSupportedTransactionVersion: 0`) and guards against replay via `bet_tx_sig UNIQUE`.
+  - Signs & broadcasts via MWA `signAndSendTransactions`, stores the signature in `expo-secure-store`, waits for confirmation by **HTTP polling** `getSignatureStatuses` (no WebSocket), then `POST /api/blitz/bet` verifies the confirmed transaction on Devnet RPC (`getParsedTransaction` with `maxSupportedTransactionVersion: 0`).
+  - `POST /api/blitz/bet` is **idempotent** on `bet_tx_sig`: a retry from the same wallet returns the existing bet (`200`, `replayed: true`); the same signature from another wallet is rejected (`409`).
 - **Automated Vault Settlement (`routes/blitz.ts`, `index.ts`)**:
-  - Protected by KV `settle_lock:<betId>` (`60s` TTL) + atomic D1 `WHERE id = ? AND status = 'ACTIVE'` update before broadcasting Vault transfers (`0.095 SOL` win / `0.05 SOL` tie refund).
-  - Also runs every minute via Cloudflare Workers `[triggers] crons = ["* * * * *"]` (`settleExpiredBets`).
+  - Each bet schedules a `BetSettler` Durable Object alarm for its `expires_at`, so settlement happens within a few seconds of expiry even if the app is closed. `POST /api/blitz/settle/:betId` returns the stored result (or `409` with `expires_at` / `server_time` while the round is still running).
+  - **Exactly-once payout**: the payout transaction is signed, then its signature, raw bytes and `lastValidBlockHeight` are written to D1 together with the outcome in a single `UPDATE … WHERE status = 'ACTIVE'`, and only then broadcast. A crash or RPC timeout after that point re-broadcasts the *same* signed bytes; a new transaction is signed only once the first one has provably expired or failed.
+  - The cron trigger (`* * * * *`) is the fallback: it settles anything the alarm missed, reconciles `SENT` payouts to `CONFIRMED`, and purges expired nonces.
 - **Seeker Genesis Token (SGT / SKR) Perks**:
   - Backend inspects both `TOKEN_PROGRAM_ID` (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`) and `TOKEN_2022_PROGRAM_ID` (`TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`) including `tokenGroupMember` extensions.
   - Grants **2x bounty points** across Blitz & Arcade and unlocks 1 complimentary **Spyglass X-Ray** token security scan per session.
   - Includes a **Devnet SGT Debug Override** switch on `ConnectScreen` backed by `POST /api/auth/debug-sgt` (strictly disabled with `403` when `ENVIRONMENT === 'production'`).
-- **Devnet Treasury Airdrop Helper**:
-  - `ConnectScreen` includes a **Request Devnet Airdrop (1 SOL)** button using `connection.requestAirdrop(..., 1_000_000_000)` with friendly `429` rate-limit guidance.
+- **Devnet Balance & Faucet**:
+  - `ConnectScreen` and the Blitz header show the wallet's Devnet SOL balance. `requestAirdrop` on the public RPC is almost always rate-limited, so the app links to the official faucet (`https://faucet.solana.com`) instead, and Blitz offers the same link when the balance cannot cover a wager.
 - **Native Feedback & Push Notifications**:
   - **Differentiated Haptics** (`expo-haptics`): medium impact when crossing the swipe threshold, heavy heartbeat every second during the final 5s of Blitz, and success/warning/error notification feedback on settlement/reveal.
   - **Shake-to-Skip** (`useShakeToSkip.ts`): `expo-sensors` accelerometer listener with `1.75g` X/Y magnitude / `1.25g` delta threshold and `1000ms` debounce.
@@ -176,26 +198,42 @@ Mounted on **`BlitzScreen`**, **`ArcadeScreen`**, and inside the **Spyglass X-Ra
 ### 1. Install Monorepo Dependencies
 
 ```bash
-npm install
+npm ci
 ```
+
+The repo is an npm workspace with a single root `package-lock.json`.
 
 ### 2. Configure Backend Secrets (`apps/api/.dev.vars`) & Local D1 Database
 
-Create `apps/api/.dev.vars` (gitignored):
+Copy the template and fill it in (`.dev.vars` is gitignored):
+
+```bash
+cd apps/api
+cp .dev.vars.example .dev.vars
+```
 
 ```dotenv
 COINGECKO_API_KEY=your_coingecko_pro_api_key
 VAULT_PRIVATE_KEY=your_devnet_vault_base58_or_64_byte_json_array
+VAULT_PUBLIC_KEY=the_matching_public_key
 JWT_SECRET=replace_with_a_long_random_secret
+SOLANA_RPC_URL=https://solana-devnet.api.onfinality.io/public
+ENVIRONMENT=development
 ```
 
-Update `VAULT_PUBLIC_KEY` (and optional `SGT_MINT_ADDRESSES`) in `apps/api/wrangler.toml` `[vars]` to match your Devnet Vault public key, then initialize the local D1 schema and start Wrangler:
+- **Do not point `SOLANA_RPC_URL` at `https://api.devnet.solana.com`.** That endpoint answers `403` to every request carrying the `CF-Worker` header, which Cloudflare Workers — including local `wrangler dev` — always add. Use a Worker-friendly endpoint (the default above, or a keyed provider).
+- `wrangler.toml` defaults `ENVIRONMENT` to `production`. Set `ENVIRONMENT=development` in `.dev.vars` to enable the local-only helpers (Devnet SGT debug override).
+- `VAULT_PUBLIC_KEY` must match `VAULT_PRIVATE_KEY` and the mobile `EXPO_PUBLIC_VAULT_PUBLIC_KEY`. Fund the Vault with Devnet SOL so it can pay winners.
+
+Apply the D1 migrations and start Wrangler (restart it after editing `.dev.vars`):
 
 ```bash
 cd apps/api
-npx wrangler d1 execute rugrush-db --local --file=./migrations/0001_init.sql
+npx wrangler d1 migrations apply rugrush-db --local
 npm run dev
 ```
+
+To exercise the cron sweep locally, run `npx wrangler dev --test-scheduled` and call `curl "http://localhost:8787/__scheduled?cron=*+*+*+*+*"`.
 
 Or from the repo root:
 
@@ -210,8 +248,10 @@ Copy the mobile public variables from `.env.example` into `apps/mobile/.env` (us
 ```dotenv
 EXPO_PUBLIC_API_URL=http://10.0.2.2:8787
 EXPO_PUBLIC_SOLANA_RPC_URL=https://api.devnet.solana.com
-EXPO_PUBLIC_VAULT_PUBLIC_KEY=11111111111111111111111111111111
+EXPO_PUBLIC_VAULT_PUBLIC_KEY=your_devnet_vault_public_key
 ```
+
+`EXPO_PUBLIC_VAULT_PUBLIC_KEY` has no default: without it the app refuses to build a wager instead of sending SOL to a placeholder address. (The phone talks to the public Devnet RPC directly, which is fine — the `403` above only affects Workers.)
 
 Start the Metro bundler when developing with Expo:
 
@@ -227,13 +267,13 @@ npm run dev:mobile
 
 ```bash
 cd apps/api && npm test
-cd apps/api && npx tsc --noEmit && npx wrangler d1 execute rugrush-db --local --file=./migrations/0001_init.sql && npx wrangler deploy --dry-run --outdir dist
+cd apps/api && npx tsc --noEmit && npx wrangler d1 migrations apply rugrush-db --local && npx wrangler deploy --dry-run --outdir dist
 ```
 
-### 2. Mobile Typecheck & Unit Tests
+### 2. Mobile Typecheck, Lint & Unit Tests
 
 ```bash
-cd apps/mobile && npx tsc --noEmit && npm test
+cd apps/mobile && npx tsc --noEmit && npx eslint . && npm test
 ```
 
 *(Or run both workspaces from root with `npm run typecheck && npm test`.)*
@@ -253,7 +293,7 @@ cd apps/mobile
 npx expo prebuild --platform android --non-interactive
 cd android
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-export ANDROID_HOME="/Users/maverick/Library/Android/sdk"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
 ./gradlew assembleRelease
 ```
 
@@ -269,7 +309,40 @@ adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 ```
 
 Verify end-to-end on device:
-1. **Connect tab (`Crew`)**: Connect Wallet via MWA SIWS, toggle **Devnet SGT Debug Override**, and tap **Request Devnet Airdrop (1 SOL)**.
+1. **Connect tab (`Crew`)**: Connect Wallet via MWA SIWS, toggle **Devnet SGT Debug Override**, check the Devnet balance, and fund the wallet through **Open Solana Faucet** if it is empty.
 2. **Arcade tab (`Arcade`)**: Predict Candle 31 within the 10-second timer, verify the wanted-poster identity & `%` delta reveal, and test MWA-signed leaderboard reconciliation for guest rounds.
-3. **Blitz tab (`Blitz`)**: Open the complimentary **Spyglass X-Ray** drawer, test shake-to-skip, swipe **PUMP** / **DUMP** to send the `0.05 SOL` + SPL Memo Devnet wager, observe 3s sparkline updates + final-5s heartbeat haptics, and verify automated Vault settlement (`0.095 SOL` win / `0.05 SOL` tie refund).
+3. **Blitz tab (`Blitz`)**: Open the complimentary **Spyglass X-Ray** drawer, test shake-to-skip, swipe **PUMP** / **DUMP** to send the `0.05 SOL` + SPL Memo Devnet wager (in Fake Wallet: **Authorize**, then **Send transaction to cluster**), observe 3s sparkline updates + final-5s heartbeat haptics, and verify automated Vault settlement (`0.095 SOL` win / `0.05 SOL` tie refund) ending in *Payout confirmed on Devnet*.
 4. **Bounties tab (`Bounties`)**: Confirm Top-50 ranking, Seeker `SGT 2X` badge, and pinned caller rank card.
+
+Fake Wallet notes:
+- Its authorize screen shows **Status: Verification failed**. That is the wallet failing to verify the dapp identity URI (`https://rugrush.app`) against a Digital Asset Links file on that domain; it is cosmetic for testing and can only be fixed by hosting `/.well-known/assetlinks.json` on a domain the project owns.
+- It creates a **new account on every fresh authorization**. Signing out and back in therefore yields a new, empty wallet; real wallets keep the same account.
+
+---
+
+## Art Assets
+
+All art is drawn procedurally (no image model) by the Python scripts in `apps/mobile/art-src/`, using the [`claude-drawing`](https://github.com/cloveric/claude-drawing-skill) skill library.
+
+- **Animations are frame-by-frame sprite sheets**, not tweened bitmaps: every frame is a separate drawing (anticipation, squash and stretch, smears, overshoot). `gen_sprites_ui.py` draws the HUD and control sprites (spinning doubloon, streak flame, tab icons, fuse spark, powder keg, hourglass, ship, helm loader, flag, PUMP flare, DUMP anchor, spyglass); `gen_sprites_fx.py` draws the scenes and effects (win / loss / tie / timeout scenes, verdict stamps, fog over candle 31, breaking-wave transition, waterline strip) plus the static textures (sea-chart background, rope, pin, wax seal).
+- `sprite_common.py` packs frames into `assets/art/sprites/<name>.png` + `<name>.json` (frame size, grid, fps, loop / intro frames), and `build_sprites_ts.py` turns those sidecars into `src/components/art/sprites.ts`. The `<Sprite>` component steps through the sheet one cell at a time on the UI thread.
+
+```bash
+cd apps/mobile/art-src
+# Expects the skill library at ~/.claude/skills/claude-drawing/lib (or set CLAUDE_DRAWING_LIB)
+python3 gen_sprites_ui.py          # or: python3 gen_sprites_ui.py coin-spin
+python3 gen_sprites_fx.py          # or: python3 gen_sprites_fx.py scene-win
+python3 build_sprites_ts.py        # regenerate the TypeScript manifest (never edit sprites.ts by hand)
+RR_PREVIEW_DIR=/tmp/rr python3 gen_sprites_ui.py   # also writes a GIF and a frame strip per sprite
+```
+
+Typefaces are bundled from Google Fonts under the SIL Open Font License (`apps/mobile/assets/fonts/OFL-*.txt`): **Alfa Slab One** for titles and **Barlow / Barlow Condensed** for text and numbers.
+
+---
+
+## Known Limitations
+
+- **Not deployed.** `wrangler.toml` still carries placeholder D1 / KV ids; everything above is verified against local `wrangler dev` and Solana Devnet only.
+- **Arcade is not bot-proof.** Guessing is rate-limited (60 rounds per 10 minutes) and deadline-bound, but a script can still play it. A guest may also abandon a bad session and start a new one; only whole sessions can be credited, and submissions have a 10-minute cooldown per wallet.
+- **Streak is shared** between Blitz and Arcade by design.
+- **Push notifications** need Firebase credentials (`google-services.json`); without them registration is skipped and the rest of the app is unaffected.
