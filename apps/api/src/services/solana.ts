@@ -5,7 +5,6 @@ import {
   PublicKey,
   SystemProgram,
   Transaction,
-  sendAndConfirmTransaction,
   type ParsedInstruction,
   type PartiallyDecodedInstruction,
 } from '@solana/web3.js';
@@ -21,12 +20,14 @@ export const WAGER_LAMPORTS = 50_000_000;
 export const WIN_PAYOUT_LAMPORTS = 95_000_000;
 export const TIE_REFUND_LAMPORTS = 50_000_000;
 
-// Known Seeker Genesis Token (SGT) / SKR mint & group addresses
-export const DEFAULT_SGT_MINTS = [
-  'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3',
-  'GT2zuHVaZQYZSyQMgJPLzvkmyztfyXg2NJunqFp4p3A4',
-  'GT22s89nUWMttMRyzLP2vY4M42u67a455a16a64',
-];
+// Seeker perk tokens (Solana mainnet).
+//   SKR  : fungible SPL token; any positive balance grants the perk.
+//   SGT  : Token-2022 NFT whose MINT carries a `tokenGroupMember` extension pointing at the
+//          Seeker Genesis Token group below (verified on mainnet: Token-2022 mint with a
+//          `tokenGroup` extension).
+export const SKR_MINT = 'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3';
+export const SGT_GROUP_ADDRESS = 'GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te';
+export const DEFAULT_SGT_MINTS = [SKR_MINT, SGT_GROUP_ADDRESS];
 
 export class SolanaServiceError extends Error {
   status: 400 | 503;
@@ -40,6 +41,17 @@ export class SolanaServiceError extends Error {
 
 export function createSolanaConnection(env: Bindings): Connection {
   return new Connection(env.SOLANA_RPC_URL || 'https://api.devnet.solana.com', 'confirmed');
+}
+
+/**
+ * Seeker tokens live on mainnet while wagers run on Devnet, so the ownership check can use
+ * its own RPC (`SGT_RPC_URL`). Falls back to the wager RPC when unset.
+ */
+export function createSgtConnection(env: Bindings): Connection {
+  return new Connection(
+    env.SGT_RPC_URL || env.SOLANA_RPC_URL || 'https://api.devnet.solana.com',
+    'confirmed'
+  );
 }
 
 export function isValidSolanaAddress(address: string): boolean {
@@ -98,7 +110,7 @@ export async function checkSeekerSgtOwnership(
     return false;
   }
 
-  const conn = connection ?? createSolanaConnection(env);
+  const conn = connection ?? createSgtConnection(env);
   const owner = new PublicKey(walletAddress);
   const allowedMints = getAllowedSgtMints(env);
 
@@ -108,6 +120,7 @@ export async function checkSeekerSgtOwnership(
       conn.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_2022_PROGRAM_ID }),
     ]);
 
+    const nftMintCandidates: string[] = [];
     const allAccounts = [...splAccounts.value, ...token2022Accounts.value];
     for (const account of allAccounts) {
       const parsedInfo = (account.account.data as { parsed?: { info?: Record<string, any> } })
@@ -124,23 +137,57 @@ export async function checkSeekerSgtOwnership(
         return true;
       }
 
-      // Check Token-2022 tokenGroupMember extension if present in parsed data
+      // Some RPCs surface the group membership on the parsed token account itself
       const extensions = Array.isArray(parsedInfo.extensions) ? parsedInfo.extensions : [];
-      for (const ext of extensions) {
-        if (
-          ext?.extension === 'tokenGroupMember' &&
-          ext?.state?.group &&
-          allowedMints.has(String(ext.state.group))
-        ) {
-          return true;
+      if (hasAllowedGroupMember(extensions, allowedMints)) {
+        return true;
+      }
+
+      // NFT-shaped holding (1 token, 0 decimals): its mint may be a group member
+      if (rawAmount === 1 && Number(parsedInfo.tokenAmount?.decimals ?? -1) === 0 && mint) {
+        nftMintCandidates.push(mint);
+      }
+    }
+
+    // The `tokenGroupMember` extension lives on the MINT account, so inspect candidate mints.
+    const getMints = (conn as { getMultipleParsedAccounts?: Connection['getMultipleParsedAccounts'] })
+      .getMultipleParsedAccounts;
+    if (nftMintCandidates.length > 0 && typeof getMints === 'function') {
+      for (let i = 0; i < nftMintCandidates.length && i < 300; i += 100) {
+        const batch = nftMintCandidates.slice(i, i + 100).map((m) => new PublicKey(m));
+        const res = await getMints.call(conn, batch);
+        for (const acct of res?.value ?? []) {
+          const mintInfo = (acct?.data as { parsed?: { info?: Record<string, any> } })?.parsed
+            ?.info;
+          const mintExtensions = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
+          if (hasAllowedGroupMember(mintExtensions, allowedMints)) {
+            return true;
+          }
         }
       }
     }
 
     return false;
-  } catch {
+  } catch (err) {
+    console.warn(
+      '[SGT] ownership check failed:',
+      err instanceof Error ? err.message : err
+    );
     return false;
   }
+}
+
+function hasAllowedGroupMember(extensions: unknown[], allowed: Set<string>): boolean {
+  for (const ext of extensions as Array<Record<string, any>>) {
+    if (
+      ext?.extension === 'tokenGroupMember' &&
+      ext?.state?.group &&
+      allowed.has(String(ext.state.group))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function getInstructionProgramId(
@@ -221,6 +268,10 @@ export async function verifyBlitzWagerTransaction(
       if (tx !== null) break;
     } catch (err) {
       lastRpcErr = err;
+      console.warn(
+        `[Solana RPC] getParsedTransaction failed (attempt ${attempt + 1}/${maxAttempts}):`,
+        err instanceof Error ? err.message : err
+      );
     }
     if (attempt < maxAttempts - 1) {
       await sleep(retryDelayMs * (attempt + 1));
@@ -304,12 +355,41 @@ export function parseVaultSecretKey(secret: string): Uint8Array {
   return decoded;
 }
 
-export async function sendVaultSolTransfer(
+export interface PreparedVaultTransfer {
+  /** Base58 transaction signature. Known before broadcast because the tx is already signed. */
+  signature: string;
+  /** Base64 of the fully signed, serialized transaction. Safe to re-broadcast: it can land at most once. */
+  rawTxBase64: string;
+  /** After this block height the transaction can never land, so a fresh one may be signed. */
+  lastValidBlockHeight: number;
+}
+
+export type PayoutChainStatus = 'confirmed' | 'failed' | 'pending' | 'expired';
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+/**
+ * Builds and signs a Vault -> recipient transfer WITHOUT broadcasting it.
+ * The caller must persist the result before calling `broadcastVaultTransfer`, so that a crash
+ * or RPC timeout between the two can only ever lead to re-sending this exact transaction.
+ */
+export async function prepareVaultTransfer(
   env: Bindings,
   recipientAddress: string,
   lamports: number,
   connection?: Connection
-): Promise<string> {
+): Promise<PreparedVaultTransfer> {
   if (!isValidSolanaAddress(recipientAddress)) {
     throw new SolanaServiceError('Invalid recipient wallet address', 400);
   }
@@ -337,7 +417,12 @@ export async function sendVaultSolTransfer(
   }
 
   try {
-    const tx = new Transaction().add(
+    const latest = await conn.getLatestBlockhash('confirmed');
+    const tx = new Transaction({
+      feePayer: vaultKeypair.publicKey,
+      blockhash: latest.blockhash,
+      lastValidBlockHeight: Number(latest.lastValidBlockHeight),
+    }).add(
       SystemProgram.transfer({
         fromPubkey: vaultKeypair.publicKey,
         toPubkey: new PublicKey(recipientAddress),
@@ -345,13 +430,112 @@ export async function sendVaultSolTransfer(
       })
     );
 
-    return await sendAndConfirmTransaction(conn, tx, [vaultKeypair], {
-      commitment: 'confirmed',
-    });
+    await tx.sign(vaultKeypair);
+    const sigBytes = tx.signature;
+    if (!sigBytes) {
+      throw new Error('Signed transaction has no signature');
+    }
+    const raw = await tx.serialize();
+
+    return {
+      signature: bs58.encode(sigBytes),
+      rawTxBase64: bytesToBase64(raw),
+      lastValidBlockHeight: Number(latest.lastValidBlockHeight),
+    };
   } catch (err) {
     throw new SolanaServiceError(
-      err instanceof Error ? `Vault transfer failed: ${err.message}` : 'Vault transfer failed',
+      err instanceof Error
+        ? `Vault transfer could not be prepared: ${err.message}`
+        : 'Vault transfer could not be prepared',
       503
     );
   }
+}
+
+/**
+ * Broadcasts an already signed payout. Never throws: a failed broadcast is retried later by
+ * the reconciler with the same bytes, which is always safe.
+ */
+export async function broadcastVaultTransfer(
+  env: Bindings,
+  rawTxBase64: string,
+  connection?: Connection
+): Promise<boolean> {
+  const conn = connection ?? createSolanaConnection(env);
+  try {
+    await conn.sendRawTransaction(base64ToBytes(rawTxBase64), {
+      skipPreflight: true,
+      maxRetries: BigInt(3),
+    });
+    return true;
+  } catch (err) {
+    console.warn(
+      '[Vault] payout broadcast failed (will be retried):',
+      err instanceof Error ? err.message : err
+    );
+    return false;
+  }
+}
+
+/**
+ * Where a previously signed payout stands on-chain.
+ *  - confirmed: landed successfully
+ *  - failed:    landed with an execution error (will never succeed)
+ *  - expired:   not found and its blockhash can no longer be used, so it will never land
+ *  - pending:   not found yet but may still land
+ */
+export async function getPayoutChainStatus(
+  env: Bindings,
+  signature: string,
+  lastValidBlockHeight: number,
+  connection?: Connection
+): Promise<PayoutChainStatus> {
+  const conn = connection ?? createSolanaConnection(env);
+  const res = await conn.getSignatureStatuses([signature], { searchTransactionHistory: true });
+  const status = res?.value?.[0] ?? null;
+
+  if (status) {
+    if (status.err) return 'failed';
+    if (status.confirmationStatus === 'confirmed' || status.confirmationStatus === 'finalized') {
+      return 'confirmed';
+    }
+    return 'pending';
+  }
+
+  const blockHeight = Number(await conn.getBlockHeight('confirmed'));
+  return blockHeight > lastValidBlockHeight ? 'expired' : 'pending';
+}
+
+/**
+ * Convenience wrapper: sign, broadcast and wait briefly for confirmation.
+ * Settlement does NOT use this (it persists between signing and broadcasting); it exists for
+ * scripts and one-off transfers.
+ */
+export async function sendVaultSolTransfer(
+  env: Bindings,
+  recipientAddress: string,
+  lamports: number,
+  connection?: Connection
+): Promise<string> {
+  const conn = connection ?? createSolanaConnection(env);
+  const prepared = await prepareVaultTransfer(env, recipientAddress, lamports, conn);
+  const sent = await broadcastVaultTransfer(env, prepared.rawTxBase64, conn);
+  if (!sent) {
+    throw new SolanaServiceError('Vault transfer failed: broadcast rejected by RPC', 503);
+  }
+
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const status = await getPayoutChainStatus(
+      env,
+      prepared.signature,
+      prepared.lastValidBlockHeight,
+      conn
+    );
+    if (status === 'confirmed') return prepared.signature;
+    if (status === 'failed' || status === 'expired') {
+      throw new SolanaServiceError(`Vault transfer failed: transaction ${status}`, 503);
+    }
+    await sleep(1_000);
+  }
+  throw new SolanaServiceError('Vault transfer not confirmed in time', 503);
 }

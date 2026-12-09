@@ -45,121 +45,206 @@ describe('Leaderboard Routes', () => {
     expect(authBody.caller_rank.rank).toBe(53);
   });
 
-  it('reconciles MWA-signed guest arcade rounds chronologically and rejects duplicate/tampered submissions', async () => {
-    const { env, kv } = createTestEnv();
-    const wallet = createTestWallet();
-    const otherWallet = createTestWallet();
-    const now = Date.now();
+  describe('POST /api/leaderboard/submit (guest session credit)', () => {
+    const SESSION = '11111111-2222-4333-8444-555555555555';
+    const OTHER_SESSION = '99999999-2222-4333-8444-555555555555';
 
-    await env.DB.prepare(
-      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
-       VALUES (?, 1, 0, 1, 100, 1, 0, ?, ?)`
-    )
-      .bind(wallet.publicKeyBase58, now, now)
-      .run();
+    async function seedSubmitUser(env: ReturnType<typeof createTestEnv>['env'], hasSgt: boolean) {
+      const wallet = createTestWallet();
+      const now = Date.now();
+      await env.DB.prepare(
+        `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
+         VALUES (?, ?, 0, 1, 100, 1, 0, ?, ?)`
+      )
+        .bind(wallet.publicKeyBase58, hasSgt ? 1 : 0, now, now)
+        .run();
+      const token = await signAuthJwt(env.JWT_SECRET, wallet.publicKeyBase58, hasSgt);
+      return { wallet, token };
+    }
 
-    const token = await signAuthJwt(env.JWT_SECRET, wallet.publicKeyBase58, true);
+    async function seedRound(
+      env: ReturnType<typeof createTestEnv>['env'],
+      id: string,
+      sessionId: string,
+      opts: { correct: boolean; at: number; guessed?: boolean; wallet?: string | null }
+    ) {
+      const guessed = opts.guessed ?? true;
+      await env.DB.prepare(
+        `INSERT INTO arcade_rounds (id, wallet_address, token_address, token_symbol, token_name, entry_close_price, next_close_price, user_guess, is_correct, credited, created_at, resolved_at, session_id)
+         VALUES (?, ?, 'Tok', 'T', 'Token', 1.0, 1.2, ?, ?, 0, ?, ?, ?)`
+      )
+        .bind(
+          id,
+          opts.wallet ?? null,
+          guessed ? 'PUMP' : null,
+          guessed ? (opts.correct ? 1 : 0) : null,
+          opts.at,
+          guessed ? opts.at + 5 : null,
+          sessionId
+        )
+        .run();
+    }
 
-    // Seed 3 resolved guest rounds: win (t+1), win (t+2), loss (t+3) -> max streak 2, then 0; 2 wins * 100 = 200 pts
-    await env.DB.prepare(
-      `INSERT INTO arcade_rounds (id, wallet_address, token_address, token_symbol, token_name, entry_close_price, next_close_price, user_guess, is_correct, credited, created_at, resolved_at)
-       VALUES
-         ('r1', NULL, 'Tok1', 'T1', 'Token 1', 1.0, 1.2, 'PUMP', 1, 0, ?, ?),
-         ('r2', NULL, 'Tok2', 'T2', 'Token 2', 1.0, 1.3, 'PUMP', 1, 0, ?, ?),
-         ('r3', NULL, 'Tok3', 'T3', 'Token 3', 1.0, 1.4, 'DUMP', 0, 0, ?, ?)`
-    )
-      .bind(now + 1, now + 10, now + 2, now + 20, now + 3, now + 30)
-      .run();
-
-    // 1. Duplicate round_ids rejected with 400
-    const dupMsg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:r1,r1`;
-    const dupRes = await app.request(
-      '/api/leaderboard/submit',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+    function submit(
+      env: ReturnType<typeof createTestEnv>['env'],
+      token: string,
+      body: Record<string, unknown>
+    ) {
+      return app.request(
+        '/api/leaderboard/submit',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(body),
         },
-        body: JSON.stringify({
-          round_ids: ['r1', 'r1'],
-          message: dupMsg,
-          signature: wallet.signMessage(dupMsg),
-        }),
-      },
-      env
-    );
-    expect(dupRes.status).toBe(400);
+        env
+      );
+    }
 
-    // 2. Invalid signature rejected with 401
-    const validRoundIds = ['r1', 'r2', 'r3'];
-    const expectedMsg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${validRoundIds.join(',')}`;
-    const forgedRes = await app.request(
-      '/api/leaderboard/submit',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          round_ids: validRoundIds,
-          message: expectedMsg,
-          signature: otherWallet.signMessage(expectedMsg),
-        }),
-      },
-      env
-    );
-    expect(forgedRes.status).toBe(401);
+    it('credits every played round of the session, wins and losses, in play order', async () => {
+      const { env, kv } = createTestEnv();
+      const { wallet, token } = await seedSubmitUser(env, true);
+      const otherWallet = createTestWallet();
+      const now = Date.now();
 
-    // 3. Valid MWA-signed submission succeeds and purges leaderboard:top50
-    await kv.put('leaderboard:top50', JSON.stringify({ updated_at: now, entries: [] }), {
-      expirationTtl: 60,
+      // win, win, loss, plus one round the guest never answered (must be ignored)
+      await seedRound(env, 'r1', SESSION, { correct: true, at: now + 1 });
+      await seedRound(env, 'r2', SESSION, { correct: true, at: now + 2 });
+      await seedRound(env, 'r3', SESSION, { correct: false, at: now + 3 });
+      await seedRound(env, 'r4', SESSION, { correct: false, at: now + 4, guessed: false });
+
+      const message = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${SESSION}`;
+
+      // A signature from another key is rejected
+      const forged = await submit(env, token, {
+        session_id: SESSION,
+        message,
+        signature: otherWallet.signMessage(message),
+      });
+      expect(forged.status).toBe(401);
+
+      // A message that names a different session is rejected
+      const tampered = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${OTHER_SESSION}`;
+      const mismatch = await submit(env, token, {
+        session_id: SESSION,
+        message: tampered,
+        signature: wallet.signMessage(tampered),
+      });
+      expect(mismatch.status).toBe(400);
+
+      await kv.put('leaderboard:top50', JSON.stringify({ updated_at: now, entries: [] }), {
+        expirationTtl: 60,
+      });
+
+      const ok = await submit(env, token, {
+        session_id: SESSION,
+        message,
+        signature: wallet.signMessage(message),
+      });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({
+        points_credited: 200, // 2 wins x 50 x 2 (SGT)
+        rounds_credited: 3,
+        wins_credited: 2,
+        losses_credited: 1,
+        total_points: 300,
+        current_streak: 0, // the loss came last
+        best_streak: 2,
+        rank: 1,
+      });
+      expect(await kv.get('leaderboard:top50')).toBeNull();
+
+      const user = await env.DB.prepare('SELECT wins, losses FROM users WHERE wallet_address = ?')
+        .bind(wallet.publicKeyBase58)
+        .first<{ wins: number; losses: number }>();
+      expect(user).toEqual({ wins: 3, losses: 1 });
+
+      const unanswered = await env.DB.prepare('SELECT credited FROM arcade_rounds WHERE id = ?')
+        .bind('r4')
+        .first<{ credited: number }>();
+      expect(unanswered?.credited).toBe(0);
+
+      // The same session cannot be credited twice
+      const again = await submit(env, token, {
+        session_id: SESSION,
+        message,
+        signature: wallet.signMessage(message),
+      });
+      expect(again.status).toBe(409);
     });
-    const okRes = await app.request(
-      '/api/leaderboard/submit',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          round_ids: validRoundIds,
-          message: expectedMsg,
-          signature: wallet.signMessage(expectedMsg),
-        }),
-      },
-      env
-    );
-    expect(okRes.status).toBe(200);
-    const okBody = (await okRes.json()) as any;
-    expect(okBody).toEqual({
-      points_credited: 200,
-      rounds_credited: 3,
-      total_points: 300,
-      best_streak: 2,
-      rank: 1,
-    });
-    expect(await kv.get('leaderboard:top50')).toBeNull();
 
-    // 4. Resubmitting already-credited round_ids rejected with 400
-    const resubmitRes = await app.request(
-      '/api/leaderboard/submit',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          round_ids: validRoundIds,
-          message: expectedMsg,
-          signature: wallet.signMessage(expectedMsg),
-        }),
-      },
-      env
-    );
-    expect(resubmitRes.status).toBe(400);
+    it('rejects the old round_ids payload, unknown sessions and sessions owned by another wallet', async () => {
+      const { env } = createTestEnv();
+      const { wallet, token } = await seedSubmitUser(env, false);
+      const stranger = createTestWallet();
+      const now = Date.now();
+
+      await seedRound(env, 'mine', SESSION, { correct: true, at: now });
+      await seedRound(env, 'theirs', OTHER_SESSION, {
+        correct: true,
+        at: now,
+        wallet: stranger.publicKeyBase58,
+      });
+
+      const legacyMsg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:mine`;
+      const legacy = await submit(env, token, {
+        round_ids: ['mine'],
+        message: legacyMsg,
+        signature: wallet.signMessage(legacyMsg),
+      });
+      expect(legacy.status).toBe(400);
+
+      const emptySession = '00000000-2222-4333-8444-555555555555';
+      const emptyMsg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${emptySession}`;
+      const empty = await submit(env, token, {
+        session_id: emptySession,
+        message: emptyMsg,
+        signature: wallet.signMessage(emptyMsg),
+      });
+      expect(empty.status).toBe(400);
+
+      const otherMsg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${OTHER_SESSION}`;
+      const other = await submit(env, token, {
+        session_id: OTHER_SESSION,
+        message: otherMsg,
+        signature: wallet.signMessage(otherMsg),
+      });
+      expect(other.status).toBe(400);
+
+      const user = await env.DB.prepare('SELECT total_points FROM users WHERE wallet_address = ?')
+        .bind(wallet.publicKeyBase58)
+        .first<{ total_points: number }>();
+      expect(user?.total_points).toBe(100);
+    });
+
+    it('lets a wallet claim only one guest session per cooldown window', async () => {
+      const { env } = createTestEnv();
+      const { wallet, token } = await seedSubmitUser(env, false);
+      const now = Date.now();
+
+      await seedRound(env, 'a1', SESSION, { correct: true, at: now });
+      await seedRound(env, 'b1', OTHER_SESSION, { correct: true, at: now + 1 });
+
+      const firstMsg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${SESSION}`;
+      const first = await submit(env, token, {
+        session_id: SESSION,
+        message: firstMsg,
+        signature: wallet.signMessage(firstMsg),
+      });
+      expect(first.status).toBe(200);
+
+      const secondMsg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${OTHER_SESSION}`;
+      const second = await submit(env, token, {
+        session_id: OTHER_SESSION,
+        message: secondMsg,
+        signature: wallet.signMessage(secondMsg),
+      });
+      expect(second.status).toBe(429);
+
+      const user = await env.DB.prepare('SELECT total_points FROM users WHERE wallet_address = ?')
+        .bind(wallet.publicKeyBase58)
+        .first<{ total_points: number }>();
+      expect(user?.total_points).toBe(150);
+    });
   });
 });

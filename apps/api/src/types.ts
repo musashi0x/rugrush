@@ -8,6 +8,10 @@ export interface Bindings {
   JWT_SECRET: string;
   ENVIRONMENT: 'development' | 'production';
   SGT_MINT_ADDRESSES?: string;
+  /** RPC used only for the Seeker token ownership check (tokens live on mainnet). */
+  SGT_RPC_URL?: string;
+  /** Durable Object that settles each Blitz bet at its expiry time. Optional: cron is the fallback. */
+  SETTLER?: DurableObjectNamespace;
 }
 
 export interface AuthVariables {
@@ -22,6 +26,7 @@ export interface AppEnv {
 
 export type Direction = 'PUMP' | 'DUMP';
 export type BlitzStatus = 'ACTIVE' | 'WON' | 'LOST' | 'TIE';
+export type PayoutState = 'SENT' | 'CONFIRMED';
 export type ArcadeTimeframe = '1m' | '15m';
 
 export interface JwtClaims {
@@ -121,6 +126,11 @@ export interface BlitzBetRow {
   points_awarded: number;
   created_at: number;
   expires_at: number;
+  payout_state: PayoutState | null;
+  payout_lamports: number | null;
+  payout_raw_tx: string | null;
+  payout_last_valid_block_height: number | null;
+  settled_at: number | null;
 }
 
 export interface ArcadeRoundRow {
@@ -136,4 +146,6 @@ export interface ArcadeRoundRow {
   credited: number;
   created_at: number;
   resolved_at: number | null;
+  session_id: string | null;
+  deadline_at: number | null;
 }

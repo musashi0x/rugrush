@@ -106,6 +106,64 @@ describe('Auth Routes', () => {
     expect(expiredRes.status).toBe(401);
   });
 
+  it('issues a nonce before the wallet is known and binds it to whoever signs it, once', async () => {
+    const { env } = createTestEnv();
+    const wallet = createTestWallet();
+    const attacker = createTestWallet();
+    vi.spyOn(solanaService, 'checkSeekerSgtOwnership').mockResolvedValue(false);
+
+    const post = (path: string, body: unknown) =>
+      app.request(
+        path,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        env
+      );
+
+    // The app fetches the nonce BEFORE opening the wallet, so it has no address to send yet
+    const nonceRes = await post('/api/auth/nonce', {});
+    expect(nonceRes.status).toBe(200);
+    const { nonce } = (await nonceRes.json()) as { nonce: string };
+    expect(nonce).toMatch(/^[0-9a-f]{32}$/);
+
+    const message = `Sign in to RugRush Arcade: ${nonce}`;
+
+    // Claiming to be `wallet` with someone else's signature fails and does not burn the nonce
+    const forged = await post('/api/auth/verify', {
+      wallet_address: wallet.publicKeyBase58,
+      signature: attacker.signMessage(message),
+      nonce,
+    });
+    expect(forged.status).toBe(401);
+
+    const ok = await post('/api/auth/verify', {
+      wallet_address: wallet.publicKeyBase58,
+      signature: wallet.signMessage(message),
+      nonce,
+    });
+    expect(ok.status).toBe(200);
+    const okBody = (await ok.json()) as { token: string; user: { wallet_address: string } };
+    expect(okBody.token).toBeTruthy();
+    expect(okBody.user.wallet_address).toBe(wallet.publicKeyBase58);
+
+    // Single use: neither the same wallet nor another one can redeem it again
+    const replay = await post('/api/auth/verify', {
+      wallet_address: wallet.publicKeyBase58,
+      signature: wallet.signMessage(message),
+      nonce,
+    });
+    expect(replay.status).toBe(401);
+    const hijack = await post('/api/auth/verify', {
+      wallet_address: attacker.publicKeyBase58,
+      signature: attacker.signMessage(message),
+      nonce,
+    });
+    expect(hijack.status).toBe(401);
+  });
+
   it('rejects forged signature with 401', async () => {
     const { env } = createTestEnv();
     const wallet = createTestWallet();

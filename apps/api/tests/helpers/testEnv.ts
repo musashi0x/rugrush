@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import bs58 from 'bs58';
@@ -124,9 +124,10 @@ export class SqliteD1Database {
 
   constructor() {
     this.sqlite = new DatabaseSync(':memory:');
-    const schemaPath = resolve(__dirname, '../../migrations/0001_init.sql');
-    const schemaSql = readFileSync(schemaPath, 'utf-8');
-    this.sqlite.exec(schemaSql);
+    const migrationsDir = resolve(__dirname, '../../migrations');
+    for (const file of readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort()) {
+      this.sqlite.exec(readFileSync(resolve(migrationsDir, file), 'utf-8'));
+    }
   }
 
   prepare(sql: string): SqliteD1PreparedStatement {

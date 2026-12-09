@@ -4,10 +4,22 @@ compatibility_date = "2025-01-01"
 compatibility_flags = ["nodejs_compat"]
 
 [vars]
-ENVIRONMENT = "development"
-SOLANA_RPC_URL = "https://api.devnet.solana.com"
+# Production-safe default. Local development opts into debug helpers (SGT override) by setting
+# ENVIRONMENT=development in .dev.vars, which overrides this value under `wrangler dev`.
+ENVIRONMENT = "production"
+# Devnet RPC for wager verification and Vault payouts.
+# NOTE: api.devnet.solana.com answers 403 to every request that carries the `CF-Worker` header,
+# which Cloudflare Workers (and local workerd) always add, so it cannot be used here. This public
+# endpoint accepts Worker traffic; for real load set SOLANA_RPC_URL to a keyed provider
+# (`wrangler secret put SOLANA_RPC_URL`, or .dev.vars locally).
+SOLANA_RPC_URL = "https://solana-devnet.api.onfinality.io/public"
+# Replace with YOUR Devnet Vault public key (must match VAULT_PRIVATE_KEY and the mobile
+# EXPO_PUBLIC_VAULT_PUBLIC_KEY). Locally, .dev.vars may override it.
 VAULT_PUBLIC_KEY = "Ewp11ko4SQN6YnULwiCoHWq4qZJK8fnnu5S2UYSFzsPD"
 SGT_MINT_ADDRESSES = ""
+# Optional: mainnet RPC (Worker-friendly, keyed) used only for the Seeker token ownership check.
+# Seeker Genesis Tokens / SKR live on mainnet; when unset the check uses SOLANA_RPC_URL.
+# SGT_RPC_URL = ""
 
 [[d1_databases]]
 binding = "DB"
@@ -18,6 +30,15 @@ migrations_dir = "migrations"
 [[kv_namespaces]]
 binding = "CACHE"
 id = "00000000000000000000000000000000"
+
+# Settles each Blitz bet at the moment it expires (see src/settler.ts).
+[[durable_objects.bindings]]
+name = "SETTLER"
+class_name = "BetSettler"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BetSettler"]
 
 [triggers]
 crons = ["* * * * *"]

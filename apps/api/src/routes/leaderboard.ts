@@ -115,11 +115,22 @@ leaderboardRoutes.get('/', optionalAuth, async (c) => {
   });
 });
 
+const SUBMIT_COOLDOWN_SECONDS = 600;
+const SESSION_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Credits a guest Arcade session to the signed-in wallet.
+ *
+ * The client names a SESSION, not individual rounds: every resolved, uncredited guest round of
+ * that session is credited together, wins and losses alike, in the order they were played. That
+ * closes the hole where a player submitted only the rounds they had won. One session can be
+ * credited once, and a wallet can claim one guest session per cooldown window.
+ */
 leaderboardRoutes.post('/submit', requireAuth, async (c) => {
   const walletAddress = c.get('walletAddress')!;
 
   let body: {
-    round_ids?: unknown;
+    session_id?: unknown;
     signature?: unknown;
     message?: unknown;
     debug_sgt?: unknown;
@@ -130,33 +141,21 @@ leaderboardRoutes.post('/submit', requireAuth, async (c) => {
     return c.json({ error: 'Invalid JSON request body' }, 400);
   }
 
-  const rawRoundIds = body?.round_ids;
+  const sessionId =
+    typeof body?.session_id === 'string' ? body.session_id.trim().toLowerCase() : '';
   const signature = typeof body?.signature === 'string' ? body.signature.trim() : '';
   const message = typeof body?.message === 'string' ? body.message : '';
   const debugSgt = typeof body?.debug_sgt === 'boolean' ? body.debug_sgt : false;
 
-  if (!Array.isArray(rawRoundIds) || rawRoundIds.length === 0) {
-    return c.json({ error: 'round_ids must be a non-empty array' }, 400);
-  }
-
-  const roundIds: string[] = [];
-  for (const id of rawRoundIds) {
-    if (typeof id !== 'string' || id.trim() === '') {
-      return c.json({ error: 'All round_ids must be non-empty strings' }, 400);
-    }
-    roundIds.push(id.trim());
-  }
-
-  // Reject duplicates explicitly rather than silently deduplicating
-  if (new Set(roundIds).size !== roundIds.length) {
-    return c.json({ error: 'Duplicate round_ids are not allowed' }, 400);
+  if (!SESSION_ID_REGEX.test(sessionId)) {
+    return c.json({ error: 'session_id is required' }, 400);
   }
 
   if (!signature || !message) {
     return c.json({ error: 'signature and message are required' }, 400);
   }
 
-  const expectedMessage = `RugRush Leaderboard Submit: ${walletAddress}:${roundIds.join(',')}`;
+  const expectedMessage = `RugRush Leaderboard Submit: ${walletAddress}:${sessionId}`;
   if (message !== expectedMessage) {
     return c.json({ error: 'Signed message does not match expected format' }, 400);
   }
@@ -166,37 +165,41 @@ leaderboardRoutes.post('/submit', requireAuth, async (c) => {
     return c.json({ error: 'Invalid Ed25519 signature' }, 401);
   }
 
-  // Fetch all claimed rounds
-  const placeholders = roundIds.map(() => '?').join(', ');
-  const roundsResult = await c.env.DB.prepare(
-    `SELECT * FROM arcade_rounds WHERE id IN (${placeholders}) ORDER BY created_at ASC`
-  )
-    .bind(...roundIds)
-    .all<ArcadeRoundRow>();
-
-  const rounds = roundsResult.results ?? [];
-  if (rounds.length !== roundIds.length) {
-    return c.json({ error: 'One or more round_ids do not exist' }, 400);
-  }
-
-  for (const round of rounds) {
-    if (round.resolved_at === null) {
-      return c.json({ error: `Round ${round.id} has not been resolved` }, 400);
-    }
-    if (round.credited !== 0) {
-      return c.json({ error: `Round ${round.id} has already been credited` }, 400);
-    }
-    if (round.wallet_address !== null && round.wallet_address !== walletAddress) {
-      return c.json({ error: `Round ${round.id} belongs to another wallet` }, 400);
-    }
-  }
-
   const user = await c.env.DB.prepare('SELECT * FROM users WHERE wallet_address = ?')
     .bind(walletAddress)
     .first<UserRow>();
 
   if (!user) {
     return c.json({ error: 'User profile not found' }, 404);
+  }
+
+  const roundsResult = await c.env.DB.prepare(
+    `SELECT * FROM arcade_rounds
+     WHERE session_id = ? AND resolved_at IS NOT NULL AND user_guess IS NOT NULL
+     ORDER BY created_at ASC`
+  )
+    .bind(sessionId)
+    .all<ArcadeRoundRow>();
+
+  const rounds = roundsResult.results ?? [];
+  if (rounds.length === 0) {
+    return c.json({ error: 'No played rounds found for this session' }, 400);
+  }
+
+  if (rounds.some((r) => r.wallet_address !== null && r.wallet_address !== walletAddress)) {
+    return c.json({ error: 'Session belongs to another wallet' }, 400);
+  }
+
+  if (rounds.every((r) => r.credited !== 0)) {
+    return c.json({ error: 'Session was already credited' }, 409);
+  }
+
+  const cooldownKey = `submit_cooldown:${walletAddress}`;
+  if (await c.env.CACHE.get(cooldownKey)) {
+    return c.json(
+      { error: 'A guest session was credited recently. Try again in a few minutes.' },
+      429
+    );
   }
 
   const hasSgt =
@@ -211,20 +214,27 @@ leaderboardRoutes.post('/submit', requireAuth, async (c) => {
   let winsAdded = 0;
   let lossesAdded = 0;
 
-  // Reconcile chronologically (rounds are already ordered by created_at ASC)
-  for (const round of rounds) {
-    const creditRes = await c.env.DB.prepare(
-      `UPDATE arcade_rounds
-       SET credited = 1, wallet_address = ?
-       WHERE id = ? AND credited = 0 AND resolved_at IS NOT NULL`
-    )
-      .bind(walletAddress, round.id)
-      .run();
+  // Claim the whole session in ONE statement so two concurrent submissions cannot each credit a
+  // part of it: the loser of the race gets zero rows back and a 409.
+  const claimed = await c.env.DB.prepare(
+    `UPDATE arcade_rounds
+     SET credited = 1, wallet_address = ?
+     WHERE session_id = ?
+       AND credited = 0
+       AND resolved_at IS NOT NULL
+       AND user_guess IS NOT NULL
+       AND wallet_address IS NULL
+     RETURNING id, is_correct, created_at`
+  )
+    .bind(walletAddress, sessionId)
+    .all<Pick<ArcadeRoundRow, 'id' | 'is_correct' | 'created_at'>>();
 
-    if (Number(creditRes.meta?.changes ?? 0) !== 1) {
-      continue;
-    }
+  const claimedRounds = [...(claimed.results ?? [])].sort(
+    (a, b) => Number(a.created_at) - Number(b.created_at)
+  );
 
+  // Reconcile chronologically: wins extend the streak, losses reset it.
+  for (const round of claimedRounds) {
     roundsCredited += 1;
     if (round.is_correct === 1) {
       pointsCredited += 50 * multiplier;
@@ -238,8 +248,10 @@ leaderboardRoutes.post('/submit', requireAuth, async (c) => {
   }
 
   if (roundsCredited === 0) {
-    return c.json({ error: 'Rounds were already credited' }, 409);
+    return c.json({ error: 'Session was already credited' }, 409);
   }
+
+  await c.env.CACHE.put(cooldownKey, '1', { expirationTtl: SUBMIT_COOLDOWN_SECONDS });
 
   const now = Date.now();
   await c.env.DB.prepare(
@@ -276,7 +288,10 @@ leaderboardRoutes.post('/submit', requireAuth, async (c) => {
   return c.json({
     points_credited: pointsCredited,
     rounds_credited: roundsCredited,
+    wins_credited: winsAdded,
+    losses_credited: lossesAdded,
     total_points: Number(updatedUser?.total_points ?? user.total_points + pointsCredited),
+    current_streak: Number(updatedUser?.current_streak ?? currentStreak),
     best_streak: Number(updatedUser?.best_streak ?? bestStreak),
     rank,
   });
