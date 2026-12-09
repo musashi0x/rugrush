@@ -1,0 +1,42 @@
+# Tasks
+
+## 1. Monorepo & Environment Setup
+
+- [ ] 1.1 Scaffold `apps/mobile` via `npx solana-mobile@latest create` (Expo React Native TypeScript template) and verify the generated Android project structure and `package.json` install cleanly
+- [ ] 1.2 Scaffold `apps/api` via `npm create hono@latest` (`cloudflare-workers` TypeScript profile), enable `nodejs_compat` in `wrangler.toml`, and verify `wrangler dev` starts cleanly
+- [ ] 1.3 Configure root monorepo `package.json`, `.env.example` (non-sensitive templates only), and `.gitignore` (excluding `.env`, `.dev.vars`, Wrangler secret overrides, and Android release keystores), and verify `git status` shows no ignored secret artifacts
+- [ ] 1.4 Verify Android SDK platform-tools (`adb devices`), Node v18+, and an Android API 34 emulator equipped with the Solana Mobile Fake Wallet APK are reachable for MWA testing
+
+## 2. Backend API, D1 Schema & CoinGecko Proxy (`apps/api`)
+
+- [ ] 2.1 Create `apps/api/migrations/0001_init.sql` with `users` (including `expo_push_token`), `blitz_bets`, `arcade_rounds` (including `credited`), and indexes, bind D1 (`rugrush-db`) and KV (`CACHE`) in `wrangler.toml`, and verify `wrangler d1 execute rugrush-db --local --file=./migrations/0001_init.sql` succeeds
+- [ ] 2.2 Implement `apps/api/src/types.ts` and `apps/api/src/services/coingecko.ts` with KV cache-aside wrappers (30s trending pools with 120s stale fallback, 300s token security info, 3s live pricing, bypass/max-2s settlement pricing, 600s 40-candle OHLCV with seed-pool fallback) and verify unit tests cover cache hits, stale fallback, and payload normalization
+- [ ] 2.3 Implement `apps/api/src/services/solana.ts` for `tweetnacl` Ed25519 SIWS signature verification, Devnet `getParsedTransaction` validation (sender, `VAULT_PUBLIC_KEY`, `50_000_000` lamports, `blitz:<token_address>:<direction>` SPL Memo), SGT/SKR token ownership checks (with Devnet debug override), and `@solana/web3.js` Vault payout/refund signing, and verify unit tests cover valid, invalid, and forged payloads
+- [ ] 2.4 Implement `apps/api/src/services/notifications.ts` for Expo Push Notification dispatch on Blitz settlements and >15% 5m volatility spikes, and verify unit tests confirm payload formatting and graceful failure handling
+- [ ] 2.5 Implement `apps/api/src/routes/auth.ts` (`POST /api/auth/nonce`, `POST /api/auth/verify`, `POST /api/auth/push-token`) and JWT auth middleware in `apps/api/src/index.ts`, and verify route tests pass for valid auth, expired/replayed nonces, invalid signatures, and SGT status persistence
+- [ ] 2.6 Implement `apps/api/src/routes/blitz.ts` (`GET /api/blitz/feed`, `GET /api/blitz/price/:address`, `POST /api/blitz/bet`, `POST /api/blitz/settle/:betId`) with atomic idempotent settlement guards (0.095 SOL win, 0.05 SOL tie refund, loss streak reset) and optional scheduled sweep for expired active bets, and verify route tests cover WIN, LOSS, TIE, early-settle `409`, and duplicate-settle idempotency
+- [ ] 2.7 Implement `apps/api/src/routes/arcade.ts` (`GET /api/arcade/round`, `POST /api/arcade/guess`) stripping token identity/timestamps from candles 1–30 and evaluating candle 31 server-side, and verify route tests confirm anonymization, reveal accuracy, and `409` on replayed guesses
+- [ ] 2.8 Implement `apps/api/src/routes/leaderboard.ts` (`GET /api/leaderboard` with 60s KV cache and caller rank, `POST /api/leaderboard/submit` with MWA Ed25519 signature verification and uncredited round reconciliation), and verify route tests cover ranking order, caller rank, valid signed submission, and tampered submission rejection
+
+## 3. Mobile Core, Polyfills & MWA Flows (`apps/mobile`)
+
+- [ ] 3.1 Install required mobile dependencies (`react-native-reanimated`, `react-native-gesture-handler`, `expo-haptics`, `expo-sensors`, `expo-secure-store`, `expo-notifications`, `react-native-svg`, `react-native-wagmi-charts`, `@solana-mobile/mobile-wallet-adapter-protocol-web3js`, `@solana/web3.js`, `react-native-get-random-values`, `buffer`), configure `apps/mobile/index.js` and `metro.config.js` polyfills, and verify TypeScript typecheck passes
+- [ ] 3.2 Implement `apps/mobile/src/services/apiClient.ts` with typed endpoints, base URL config, automatic `expo-secure-store` Bearer JWT injection, and 401 session reset handling, and verify unit tests cover header injection and error handling
+- [ ] 3.3 Implement `apps/mobile/src/hooks/useMwaAuth.ts` and `apps/mobile/src/screens/ConnectScreen.tsx` supporting MWA SIWS connect/sign/verify, JWT persistence, Seeker SGT badge + Devnet debug override toggle, Expo Push Token registration, and the "Request Devnet Airdrop" button, and verify end-to-end authentication against Fake Wallet on the Android API 34 emulator
+- [ ] 3.4 Implement `apps/mobile/src/hooks/useBlitzBet.ts` building the 0.05 SOL transfer + SPL Memo (`blitz:<token_address>:<direction>`) Devnet transaction, signing via MWA `signAndSendTransactions`, and posting `bet_tx_sig` to `POST /api/blitz/bet`, and verify on-chain Devnet confirmation via Fake Wallet
+
+## 4. Gameplay Loops, Charts & Mobile-Native Polish (`apps/mobile`)
+
+- [ ] 4.1 Define anime pirate design tokens (`#0B1020` Abyssal Sea, `#161E35` Pirate Hull, `#F4E4BC` Parchment, `#FFB800` Treasure Gold, `#00E5A0` Sea-Devil Emerald, `#FF3358` Kraken Crimson, `#9945FF` Seeker Haki Violet, `#F8F4EC` Ivory, `#9BA8C7` Slate, bold ink borders) and build `CoinGeckoAttribution.tsx` ("Market data powered by CoinGecko" + brand mark + outbound link), `LiveChart.tsx` (sparkline and 30-candle candlestick views), and nautical compass `CountdownOverlay.tsx`, and verify component rendering via TypeScript check and emulator preview
+- [ ] 4.2 Implement `apps/mobile/src/components/SwipeCard.tsx` as a cel-shaded wanted-poster card using `react-native-reanimated` and `react-native-gesture-handler` with 60fps horizontal drag-to-rotation physics, bold comic PUMP/DUMP stamp opacity interpolation, threshold haptics, and snap-back cancellation, and verify smooth gesture behavior on the emulator
+- [ ] 4.3 Implement `apps/mobile/src/hooks/useShakeToSkip.ts` using `expo-sensors` accelerometer sampling with X/Y threshold and debounce, and verify shake gestures skip to the next Blitz token card without triggering a wager
+- [ ] 4.4 Implement `apps/mobile/src/screens/BlitzScreen.tsx` wiring `/api/blitz/feed`, wanted-poster bounty/liquidity/buy-sell/holder/authority badges, complimentary SGT "Spyglass X-Ray" token security drawer, swipe-to-bet via `useBlitzBet`, 3-second sparkline polling, final-5s heartbeat haptics, treasure/plank settlement payout modal, and `<CoinGeckoAttribution />`, and verify a complete 60s Blitz round on Devnet
+- [ ] 4.5 Implement `apps/mobile/src/screens/ArcadeScreen.tsx` loading an anonymized 30-candle chart within 5 seconds of launch, running the 10-second compass guess timer, posting to `/api/arcade/guess`, animating the anime wanted-poster token identity and `%` delta reveal, updating session streak, offering MWA-signed leaderboard submission, and rendering `<CoinGeckoAttribution />`, and verify a complete Blind Chart Arcade session on the emulator
+- [ ] 4.6 Implement `apps/mobile/src/screens/LeaderboardScreen.tsx` ("Grand Line Bounty Board") and wire navigation in `apps/mobile/src/App.tsx` across Connect, Blitz, Arcade, and Leaderboard screens, and verify top-50 rankings, Seeker Haki SGT badges, and caller rank render accurately
+
+## 5. Security Audit, Release APK & End-to-End Verification
+
+- [ ] 5.1 Run security audit (`grep -rnw 'apps/mobile/' -e 'COINGECKO' -e 'PRIVATE_KEY' -e 'SECRET'` and check Git history) and verify zero secret occurrences exist in `apps/mobile/` or committed history
+- [ ] 5.2 Run `npx expo prebuild --platform android` and `./gradlew assembleRelease` in `apps/mobile/android` and verify `app-release.apk` builds cleanly without errors
+- [ ] 5.3 Install `app-release.apk` via `adb install` on a clean Android API 34 emulator with Solana Mobile Fake Wallet and verify the full end-to-end journey: MWA SIWS login, SGT debug toggle, Devnet airdrop, Blind Chart Arcade round + reveal, Live 60s Blitz wager + automated Vault settlement, and MWA-signed Leaderboard submission
+- [ ] 5.4 Author root `README.md` documenting RugRush architecture, CoinGecko endpoint usage and attribution, Solana Mobile/Seeker features, local setup, and release APK verification steps, and verify all documented commands match the implemented repo
