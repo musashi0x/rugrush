@@ -6,7 +6,7 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 ENVIRONMENT = "development"
 SOLANA_RPC_URL = "https://api.devnet.solana.com"
-VAULT_PUBLIC_KEY = "11111111111111111111111111111111"
+VAULT_PUBLIC_KEY = "Ewp11ko4SQN6YnULwiCoHWq4qZJK8fnnu5S2UYSFzsPD"
 SGT_MINT_ADDRESSES = ""
 
 [[d1_databases]]

@@ -4,8 +4,14 @@ export interface MobilePublicConfig {
   vaultPublicKey: string;
 }
 
+const rawApiUrl = process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:8787';
+const isWebBrowser =
+  typeof window !== 'undefined' && typeof document !== 'undefined';
+
 export const ENV: MobilePublicConfig = {
-  apiUrl: process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:8787',
+  apiUrl: isWebBrowser
+    ? rawApiUrl.replace('://10.0.2.2', '://localhost')
+    : rawApiUrl,
   solanaRpcUrl: process.env.EXPO_PUBLIC_SOLANA_RPC_URL || 'https://api.devnet.solana.com',
   vaultPublicKey:
     process.env.EXPO_PUBLIC_VAULT_PUBLIC_KEY || '11111111111111111111111111111111',

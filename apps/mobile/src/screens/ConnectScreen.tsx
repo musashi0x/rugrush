@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { JollyRogerIcon, MeraFlameIcon, StrawHatIcon } from '../components/OnePieceIcons';
 import {
   useMwaAuth,
   useOptionalMwaAuthContext,
@@ -55,7 +56,10 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           <View style={styles.devnetPill}>
             <Text style={styles.devnetPillText}>SOLANA DEVNET • MWA 2.0</Text>
           </View>
-          <Text style={styles.brandTitle}>RUGRUSH</Text>
+          <View style={styles.brandRow}>
+            <StrawHatIcon size={34} />
+            <Text style={styles.brandTitle}>RUGRUSH</Text>
+          </View>
           <Text style={styles.brandSubtitle}>
             Swipe Memecoins. Dodge Rugs. Claim the Grand Line Bounty.
           </Text>
@@ -64,7 +68,10 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
         {/* Wanted Poster Hero Card */}
         <View style={styles.wantedPosterCard}>
           <View style={styles.posterBannerRow}>
-            <Text style={styles.posterStamp}>WANTED</Text>
+            <View style={styles.brandRow}>
+              <JollyRogerIcon size={24} color={pirateTheme.colors.ivory} />
+              <Text style={styles.posterStamp}>WANTED</Text>
+            </View>
             <View
               style={[
                 styles.statusBadge,
@@ -75,6 +82,10 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                 {isConnected ? 'CREW VERIFIED' : 'UNCONNECTED'}
               </Text>
             </View>
+          </View>
+
+          <View style={styles.deadOrAliveRibbon}>
+            <Text style={styles.deadOrAliveText}>DEAD OR ALIVE • GRAND LINE CAPTAIN</Text>
           </View>
 
           <View style={styles.posterDivider} />
@@ -105,7 +116,10 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                 </View>
                 <View style={styles.statBox}>
                   <Text style={styles.statLabel}>STREAK</Text>
-                  <Text style={styles.statValue}>{user.current_streak}</Text>
+                  <View style={styles.inlineRow}>
+                    <Text style={styles.statValue}>{user.current_streak}</Text>
+                    <MeraFlameIcon size={15} />
+                  </View>
                 </View>
                 <View style={styles.statBox}>
                   <Text style={styles.statLabel}>BEST</Text>
@@ -611,6 +625,25 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: pirateTheme.colors.ivory,
+  },
+  deadOrAliveRibbon: {
+    backgroundColor: pirateTheme.colors.strawHatRed,
+    borderRadius: pirateTheme.radii.sm,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
+  },
+  deadOrAliveText: {
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1.4,
+    color: pirateTheme.colors.ivory,
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   globalErrorDismiss: {
     fontSize: 11,

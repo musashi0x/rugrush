@@ -6,6 +6,12 @@ import {
   SafeAreaProvider,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
+import {
+  HakiBoltIcon,
+  JollyRogerIcon,
+  LogPoseIcon,
+  StrawHatIcon,
+} from './components/OnePieceIcons';
 import { MwaAuthProvider, useMwaAuthContext } from './hooks/useMwaAuth';
 import { ArcadeScreen } from './screens/ArcadeScreen';
 import { BlitzScreen } from './screens/BlitzScreen';
@@ -18,15 +24,57 @@ export type AppTab = 'arcade' | 'blitz' | 'leaderboard' | 'connect';
 interface TabConfig {
   id: AppTab;
   label: string;
-  badge: string;
 }
 
 const TABS: TabConfig[] = [
-  { id: 'arcade', label: 'Arcade', badge: '🕯️' },
-  { id: 'blitz', label: 'Blitz', badge: '⚡' },
-  { id: 'leaderboard', label: 'Bounties', badge: '🏴‍☠️' },
-  { id: 'connect', label: 'Crew', badge: '⚓' },
+  { id: 'arcade', label: 'Arcade' },
+  { id: 'blitz', label: 'Blitz' },
+  { id: 'leaderboard', label: 'Bounties' },
+  { id: 'connect', label: 'Crew' },
 ];
+
+function renderTabIcon(id: AppTab, selected: boolean) {
+  const size = 20;
+  const ink = pirateTheme.colors.ink;
+  switch (id) {
+    case 'arcade':
+      return (
+        <LogPoseIcon
+          size={size}
+          color={selected ? pirateTheme.colors.ivory : pirateTheme.colors.logPoseCyan}
+          accentColor={selected ? pirateTheme.colors.strawHatRed : pirateTheme.colors.treasureGold}
+          inkColor={ink}
+        />
+      );
+    case 'blitz':
+      return (
+        <HakiBoltIcon
+          size={size}
+          color={selected ? pirateTheme.colors.ivory : pirateTheme.colors.treasureGold}
+          accentColor={selected ? pirateTheme.colors.strawHatRed : pirateTheme.colors.seekerHakiViolet}
+          inkColor={ink}
+        />
+      );
+    case 'leaderboard':
+      return (
+        <JollyRogerIcon
+          size={size}
+          color={pirateTheme.colors.ivory}
+          accentColor={pirateTheme.colors.strawHatRed}
+          inkColor={ink}
+        />
+      );
+    case 'connect':
+      return (
+        <StrawHatIcon
+          size={size}
+          color={selected ? pirateTheme.colors.ivory : pirateTheme.colors.treasureGold}
+          accentColor={pirateTheme.colors.strawHatRed}
+          inkColor={ink}
+        />
+      );
+  }
+}
 
 function AppShell() {
   const [activeTab, setActiveTab] = useState<AppTab>('arcade');
@@ -61,50 +109,52 @@ function AppShell() {
 
       <View
         style={[
-          styles.tabBar,
+          styles.dockWrapper,
           { paddingBottom: Math.max(insets.bottom, pirateTheme.spacing.sm) },
         ]}
       >
-        {TABS.map((tab) => {
-          const selected = activeTab === tab.id;
-          const showConnectedDot = tab.id === 'connect' && auth.isConnected;
-          return (
-            <Pressable
-              key={tab.id}
-              onPress={() => setActiveTab(tab.id)}
-              style={({ pressed }) => [
-                styles.tabItem,
-                selected && styles.tabItemSelected,
-                pressed && styles.tabPressed,
-              ]}
-              accessibilityRole="tab"
-              accessibilityState={{ selected }}
-              accessibilityLabel={tab.label}
-            >
-              <View style={styles.tabIconRow}>
-                <Text style={styles.tabEmoji}>{tab.badge}</Text>
-                {showConnectedDot ? (
-                  <View
-                    style={[
-                      styles.statusDot,
-                      auth.hasSeekerSgt
-                        ? styles.statusDotSgt
-                        : styles.statusDotConnected,
-                    ]}
-                  />
-                ) : null}
-              </View>
-              <Text
-                style={[
-                  styles.tabLabel,
-                  selected && styles.tabLabelSelected,
+        <View style={styles.tabBar}>
+          {TABS.map((tab) => {
+            const selected = activeTab === tab.id;
+            const showConnectedDot = tab.id === 'connect' && auth.isConnected;
+            return (
+              <Pressable
+                key={tab.id}
+                onPress={() => setActiveTab(tab.id)}
+                style={({ pressed }) => [
+                  styles.tabItem,
+                  selected && styles.tabItemSelected,
+                  pressed && styles.tabPressed,
                 ]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
+                accessibilityLabel={tab.label}
               >
-                {tab.label}
-              </Text>
-            </Pressable>
-          );
-        })}
+                <View style={styles.tabIconRow}>
+                  {renderTabIcon(tab.id, selected)}
+                  {showConnectedDot ? (
+                    <View
+                      style={[
+                        styles.statusDot,
+                        auth.hasSeekerSgt
+                          ? styles.statusDotSgt
+                          : styles.statusDotConnected,
+                      ]}
+                    />
+                  ) : null}
+                </View>
+                <Text
+                  style={[
+                    styles.tabLabel,
+                    selected && styles.tabLabelSelected,
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
     </View>
   );
@@ -136,39 +186,43 @@ const styles = StyleSheet.create({
   screenStage: {
     flex: 1,
   },
+  dockWrapper: {
+    paddingHorizontal: pirateTheme.spacing.md,
+    paddingTop: pirateTheme.spacing.xs,
+    backgroundColor: pirateTheme.colors.abyssalSea,
+  },
   tabBar: {
     flexDirection: 'row',
     backgroundColor: pirateTheme.colors.pirateHull,
-    borderTopWidth: 3,
-    borderTopColor: pirateTheme.colors.ink,
-    paddingHorizontal: pirateTheme.spacing.sm,
-    paddingTop: pirateTheme.spacing.sm,
-    gap: pirateTheme.spacing.xs + 2,
+    borderRadius: pirateTheme.radii.xl,
+    padding: 6,
+    gap: 6,
+    ...pirateTheme.celBorder(3, pirateTheme.colors.ink),
+    ...pirateTheme.celShadow(4, 4, pirateTheme.colors.ink),
   },
   tabItem: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 7,
-    borderRadius: pirateTheme.radii.md,
+    paddingVertical: 8,
+    borderRadius: pirateTheme.radii.lg,
     borderWidth: 2,
     borderColor: 'transparent',
-    gap: 2,
+    gap: 3,
   },
   tabItemSelected: {
     backgroundColor: pirateTheme.colors.treasureGold,
     borderColor: pirateTheme.colors.ink,
+    ...pirateTheme.celShadow(2, 2, pirateTheme.colors.ink),
   },
   tabPressed: {
-    opacity: 0.85,
+    transform: [{ translateY: 1 }],
+    opacity: 0.9,
   },
   tabIconRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-  },
-  tabEmoji: {
-    fontSize: 15,
   },
   statusDot: {
     width: 7,
@@ -186,7 +240,7 @@ const styles = StyleSheet.create({
   tabLabel: {
     fontSize: 10,
     fontWeight: '900',
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
     color: pirateTheme.colors.slate,
     textTransform: 'uppercase',
   },

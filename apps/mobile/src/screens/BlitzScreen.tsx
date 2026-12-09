@@ -17,6 +17,13 @@ import {
   formatChartPrice,
   type PriceSample,
 } from '../components/LiveChart';
+import {
+  HakiBoltIcon,
+  JollyRogerIcon,
+  LogPoseIcon,
+  MeraFlameIcon,
+  SkullCrossIcon,
+} from '../components/OnePieceIcons';
 import { SwipeCard } from '../components/SwipeCard';
 import { useBlitzBet } from '../hooks/useBlitzBet';
 import {
@@ -451,18 +458,20 @@ function BlitzScreenContent({
     setCardResetKey((prev) => prev + 1);
   }, [tokens.length]);
 
+  const isFullScreenHud = Boolean(activeRound || (!isLoadingFeed && !feedError && currentToken));
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Header */}
+      <View style={isFullScreenHud ? styles.hudRoot : styles.flexRoot}>
+        {/* Top Blitz HUD Header */}
         <View style={styles.headerRow}>
           <View style={styles.headerLeft}>
-            <Text style={styles.screenTitle}>LIVE 60S BLITZ</Text>
+            <View style={styles.titleIconRow}>
+              <HakiBoltIcon size={20} />
+              <Text style={styles.screenTitle}>LIVE 60S BLITZ</Text>
+            </View>
             <Text style={styles.screenSubtitle}>
-              0.05 SOL Devnet Wager • 0.095 SOL Payout
+              0.05 SOL Wager • 0.095 SOL Payout
             </Text>
           </View>
           <View
@@ -476,6 +485,9 @@ function BlitzScreenContent({
             </Text>
           </View>
         </View>
+
+        {isFullScreenHud ? (
+          <View style={styles.blitzHudStage}>
 
         {/* Active 60s Blitz Round View */}
         {activeRound ? (
@@ -543,22 +555,6 @@ function BlitzScreenContent({
                 </Pressable>
               </View>
             ) : null}
-          </View>
-        ) : isLoadingFeed ? (
-          <View style={styles.loadingCard}>
-            <ActivityIndicator size="large" color={pirateTheme.colors.treasureGold} />
-            <Text style={styles.loadingTitle}>SCANNING SOLANA POOLS...</Text>
-            <Text style={styles.loadingSubtitle}>
-              Fetching trending bounties & rug-safety telemetry
-            </Text>
-          </View>
-        ) : feedError ? (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorTitle}>RADAR DISRUPTION</Text>
-            <Text style={styles.errorText}>{feedError}</Text>
-            <Pressable onPress={() => void loadFeed()} style={styles.retryButton}>
-              <Text style={styles.retryButtonText}>RELOAD BOUNTY FEED</Text>
-            </Pressable>
           </View>
         ) : currentToken ? (
           <View style={styles.deckSection}>
@@ -682,9 +678,9 @@ function BlitzScreenContent({
                     ? xRayUsedTokenAddress === currentToken.token_address
                       ? '🔭 OPEN SPYGLASS X-RAY (ACTIVE)'
                       : xRayUsedTokenAddress
-                        ? '🔭 SPYGLASS X-RAY USED THIS SESSION'
-                        : '🔭 SPYGLASS X-RAY (SGT FREE)'
-                    : '🔭 SPYGLASS X-RAY (SEEKER SGT PERK)'}
+                        ? 'SPYGLASS X-RAY USED THIS SESSION'
+                        : 'SPYGLASS X-RAY (SGT FREE)'
+                    : 'SPYGLASS X-RAY (SEEKER SGT PERK)'}
                 </Text>
               </Pressable>
             </SwipeCard>
@@ -741,17 +737,43 @@ function BlitzScreenContent({
               </View>
             ) : null}
           </View>
-        ) : (
-          <View style={styles.loadingCard}>
-            <Text style={styles.loadingTitle}>NO POOLS IN RANGE</Text>
-            <Pressable onPress={() => void loadFeed()} style={styles.retryButton}>
-              <Text style={styles.retryButtonText}>REFRESH FEED</Text>
-            </Pressable>
-          </View>
-        )}
-
+        ) : null}
         <CoinGeckoAttribution style={styles.attributionFooter} />
-      </ScrollView>
+      </View>
+        ) : (
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {isLoadingFeed ? (
+              <View style={styles.loadingCard}>
+                <HakiBoltIcon size={36} />
+                <ActivityIndicator size="large" color={pirateTheme.colors.treasureGold} />
+                <Text style={styles.loadingTitle}>SCANNING SOLANA POOLS...</Text>
+                <Text style={styles.loadingSubtitle}>
+                  Fetching trending bounties & rug-safety telemetry
+                </Text>
+              </View>
+            ) : feedError ? (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorTitle}>RADAR DISRUPTION</Text>
+                <Text style={styles.errorText}>{feedError}</Text>
+                <Pressable onPress={() => void loadFeed()} style={styles.retryButton}>
+                  <Text style={styles.retryButtonText}>RELOAD BOUNTY FEED</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={styles.loadingCard}>
+                <Text style={styles.loadingTitle}>NO POOLS IN RANGE</Text>
+                <Pressable onPress={() => void loadFeed()} style={styles.retryButton}>
+                  <Text style={styles.retryButtonText}>REFRESH FEED</Text>
+                </Pressable>
+              </View>
+            )}
+            <CoinGeckoAttribution style={styles.attributionFooter} />
+          </ScrollView>
+        )}
+      </View>
 
       {/* Spyglass X-Ray Security Drawer Modal */}
       <Modal
@@ -881,13 +903,22 @@ function BlitzScreenContent({
                     : styles.settlementLoss,
               ]}
             >
-              <Text style={styles.settlementBanner}>
-                {settlementResult.status === 'WON'
-                  ? '🏴‍☠️ TREASURE CLAIMED!'
-                  : settlementResult.status === 'TIE'
-                    ? '⚖️ DEAD CALM — TIE'
-                    : '🦈 WALK THE PLANK!'}
-              </Text>
+              <View style={styles.settlementBannerRow}>
+                {settlementResult.status === 'WON' ? (
+                  <JollyRogerIcon size={24} />
+                ) : settlementResult.status === 'TIE' ? (
+                  <LogPoseIcon size={24} />
+                ) : (
+                  <SkullCrossIcon size={24} />
+                )}
+                <Text style={styles.settlementBanner}>
+                  {settlementResult.status === 'WON'
+                    ? 'TREASURE CLAIMED!'
+                    : settlementResult.status === 'TIE'
+                      ? 'DEAD CALM — TIE'
+                      : 'WALK THE PLANK!'}
+                </Text>
+              </View>
 
               <Text style={styles.settlementPayout}>
                 {settlementResult.status === 'WON'
@@ -921,9 +952,12 @@ function BlitzScreenContent({
                 </View>
                 <View style={styles.settlementStatBox}>
                   <Text style={styles.settlementStatLabel}>STREAK</Text>
-                  <Text style={styles.settlementStatValue}>
-                    {settlementResult.current_streak}🔥
-                  </Text>
+                  <View style={styles.inlineIconRow}>
+                    <Text style={styles.settlementStatValue}>
+                      {settlementResult.current_streak}
+                    </Text>
+                    <MeraFlameIcon size={16} />
+                  </View>
                 </View>
               </View>
 
@@ -990,6 +1024,28 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: pirateTheme.colors.abyssalSea,
+  },
+  hudRoot: {
+    flex: 1,
+    paddingHorizontal: pirateTheme.spacing.lg,
+    paddingTop: pirateTheme.spacing.sm,
+    paddingBottom: pirateTheme.spacing.xs,
+    gap: pirateTheme.spacing.sm,
+  },
+  flexRoot: {
+    flex: 1,
+    paddingHorizontal: pirateTheme.spacing.lg,
+    paddingTop: pirateTheme.spacing.sm,
+  },
+  titleIconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  blitzHudStage: {
+    flex: 1,
+    justifyContent: 'space-between',
+    gap: pirateTheme.spacing.sm,
   },
   scrollContent: {
     padding: pirateTheme.spacing.lg,
@@ -1511,6 +1567,17 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     color: pirateTheme.colors.ink,
     letterSpacing: 0.8,
+  },
+  settlementBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  inlineIconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   pressed: {
     transform: [{ translateX: 2 }, { translateY: 2 }],

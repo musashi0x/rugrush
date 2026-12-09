@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { JollyRogerIcon, MeraFlameIcon } from '../components/OnePieceIcons';
 import {
   useMwaAuth,
   useOptionalMwaAuthContext,
@@ -26,6 +27,59 @@ export interface LeaderboardScreenProps {
 export function truncateLeaderboardWallet(address: string): string {
   if (address.length <= 12) return address;
   return `${address.slice(0, 5)}...${address.slice(-4)}`;
+}
+
+function EmperorPodium({
+  topThree,
+  walletAddress,
+}: {
+  topThree: LeaderboardEntry[];
+  walletAddress: string | null;
+}) {
+  if (topThree.length === 0) return null;
+  const [first, second, third] = topThree;
+  const slots = [
+    second ? { entry: second, tier: '2ND', heightStyle: styles.podiumSilver } : null,
+    first ? { entry: first, tier: '1ST', heightStyle: styles.podiumGold } : null,
+    third ? { entry: third, tier: '3RD', heightStyle: styles.podiumBronze } : null,
+  ].filter(Boolean) as Array<{
+    entry: LeaderboardEntry;
+    tier: string;
+    heightStyle: object;
+  }>;
+
+  return (
+    <View style={styles.podiumContainer}>
+      <View style={styles.podiumHeaderRow}>
+        <JollyRogerIcon size={18} />
+        <Text style={styles.podiumHeaderText}>GRAND LINE EMPERORS</Text>
+      </View>
+      <View style={styles.podiumRow}>
+        {slots.map(({ entry, tier, heightStyle }) => {
+          const isMe = Boolean(walletAddress && entry.wallet_address === walletAddress);
+          return (
+            <View
+              key={entry.wallet_address}
+              style={[
+                styles.podiumCard,
+                heightStyle,
+                isMe && styles.podiumCardCaller,
+              ]}
+            >
+              <Text style={styles.podiumTier}>{tier}</Text>
+              <Text style={styles.podiumWallet} numberOfLines={1}>
+                {truncateLeaderboardWallet(entry.wallet_address)}
+              </Text>
+              <Text style={styles.podiumPoints}>{entry.total_points}p</Text>
+              <Text style={styles.podiumRecord}>
+                {entry.wins}W-{entry.losses}L
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
 }
 
 function LeaderboardRow({
@@ -194,9 +248,12 @@ function LeaderboardScreenContent({
               </View>
               <View style={styles.callerStatBox}>
                 <Text style={styles.callerStatLabel}>BEST</Text>
-                <Text style={styles.callerStatVal}>
-                  {callerRank.best_streak}🔥
-                </Text>
+                <View style={styles.inlineIconRow}>
+                  <Text style={styles.callerStatVal}>
+                    {callerRank.best_streak}
+                  </Text>
+                  <MeraFlameIcon size={15} />
+                </View>
               </View>
             </View>
           </View>
@@ -237,10 +294,18 @@ function LeaderboardScreenContent({
           </View>
         ) : (
           <FlatList
-            data={entries}
+            data={entries.length >= 3 ? entries.slice(3) : entries}
             keyExtractor={(item) => `${item.rank}-${item.wallet_address}`}
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
+            ListHeaderComponent={
+              entries.length >= 3 ? (
+                <EmperorPodium
+                  topThree={entries.slice(0, 3)}
+                  walletAddress={walletAddress}
+                />
+              ) : undefined
+            }
             refreshControl={
               <RefreshControl
                 refreshing={isRefreshing}
@@ -564,6 +629,79 @@ const styles = StyleSheet.create({
     color: pirateTheme.colors.slate,
     textAlign: 'center',
     marginTop: pirateTheme.spacing.xs,
+  },
+  podiumContainer: {
+    marginBottom: pirateTheme.spacing.sm,
+    gap: pirateTheme.spacing.sm,
+  },
+  podiumHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  podiumHeaderText: {
+    fontSize: 12,
+    fontWeight: '900',
+    letterSpacing: 1.2,
+    color: pirateTheme.colors.treasureGold,
+  },
+  podiumRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: pirateTheme.spacing.sm,
+  },
+  podiumCard: {
+    flex: 1,
+    borderRadius: pirateTheme.radii.md,
+    padding: pirateTheme.spacing.sm,
+    alignItems: 'center',
+    gap: 3,
+    ...pirateTheme.celBorder(3, pirateTheme.colors.ink),
+    ...pirateTheme.celShadow(3, 3, pirateTheme.colors.ink),
+  },
+  podiumGold: {
+    backgroundColor: pirateTheme.colors.treasureGold,
+    paddingVertical: pirateTheme.spacing.md,
+  },
+  podiumSilver: {
+    backgroundColor: pirateTheme.colors.parchment,
+    paddingVertical: pirateTheme.spacing.sm,
+  },
+  podiumBronze: {
+    backgroundColor: pirateTheme.colors.parchmentEdge,
+    paddingVertical: pirateTheme.spacing.sm,
+  },
+  podiumCardCaller: {
+    borderColor: pirateTheme.colors.seaDevilEmerald,
+  },
+  podiumTier: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: pirateTheme.colors.strawHatRed,
+    letterSpacing: 0.8,
+  },
+  podiumWallet: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: pirateTheme.colors.ink,
+  },
+  podiumPoints: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: pirateTheme.colors.ink,
+    fontVariant: ['tabular-nums'],
+  },
+  podiumRecord: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: pirateTheme.colors.ink,
+    opacity: 0.75,
+  },
+  inlineIconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   pressed: {
     transform: [{ translateX: 2 }, { translateY: 2 }],

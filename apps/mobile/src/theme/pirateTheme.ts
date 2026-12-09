@@ -1,17 +1,33 @@
 import type { TextStyle, ViewStyle } from 'react-native';
 
+/**
+ * Straw Hat / Grand Line One Piece anime cel-shaded theme tokens.
+ * Preserves legacy token keys while adding One Piece anime accents.
+ */
 export const pirateColors = {
-  abyssalSea: '#0B1020',
-  pirateHull: '#161E35',
-  parchment: '#F4E4BC',
-  parchmentEdge: '#DFC994',
-  ink: '#1A1412',
+  // Deep Grand Line ocean & Thousand Sunny hull tones
+  abyssalSea: '#0B1A33',
+  pirateHull: '#13274A',
+  hullHighlight: '#1D3763',
+
+  // Wanted Poster aged parchment
+  parchment: '#F4E2B8',
+  parchmentEdge: '#DFC58B',
+
+  // Bold anime ink outline
+  ink: '#14110F',
+
+  // Straw Hat & Grand Line signature accents
+  strawHatRed: '#D92B2B',
   treasureGold: '#FFB800',
   seaDevilEmerald: '#00E5A0',
   krakenCrimson: '#FF3358',
   seekerHakiViolet: '#9945FF',
-  ivory: '#F8F4EC',
-  slate: '#9BA8C7',
+  logPoseCyan: '#38BDF8',
+
+  // Crisp ivory & ocean slate text
+  ivory: '#FFF9EC',
+  slate: '#A3B8D9',
 } as const;
 
 export const pirateSpacing = {
@@ -65,6 +81,12 @@ export const pirateSurfaces = {
     ...celBorder(3, pirateColors.ink),
     ...celShadow(6, 6, pirateColors.ink),
   } satisfies ViewStyle,
+  wantedBanner: {
+    backgroundColor: pirateColors.strawHatRed,
+    borderRadius: pirateRadii.md,
+    ...celBorder(3, pirateColors.ink),
+    ...celShadow(3, 3, pirateColors.ink),
+  } satisfies ViewStyle,
   goldAction: {
     backgroundColor: pirateColors.treasureGold,
     borderRadius: pirateRadii.md,
@@ -95,21 +117,21 @@ export const pirateTypography = {
   heroTitle: {
     fontSize: 30,
     fontWeight: '900',
-    letterSpacing: 1.2,
+    letterSpacing: 1.4,
     color: pirateColors.ivory,
     textTransform: 'uppercase',
   } satisfies TextStyle,
   posterTitle: {
     fontSize: 22,
     fontWeight: '900',
-    letterSpacing: 1.5,
+    letterSpacing: 1.8,
     color: pirateColors.ink,
     textTransform: 'uppercase',
   } satisfies TextStyle,
   sectionHeading: {
     fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+    fontWeight: '900',
+    letterSpacing: 0.9,
     color: pirateColors.treasureGold,
     textTransform: 'uppercase',
   } satisfies TextStyle,

@@ -160,16 +160,17 @@ import type { ArcadeCandle } from '../src/types/api';
 
 describe('pirateTheme design tokens', () => {
   it('defines canonical anime pirate color palette', () => {
-    expect(pirateTheme.colors.abyssalSea).toBe('#0B1020');
-    expect(pirateTheme.colors.pirateHull).toBe('#161E35');
-    expect(pirateTheme.colors.parchment).toBe('#F4E4BC');
-    expect(pirateTheme.colors.ink).toBe('#1A1412');
+    expect(pirateTheme.colors.abyssalSea).toBe('#0B1A33');
+    expect(pirateTheme.colors.pirateHull).toBe('#13274A');
+    expect(pirateTheme.colors.parchment).toBe('#F4E2B8');
+    expect(pirateTheme.colors.ink).toBe('#14110F');
+    expect(pirateTheme.colors.strawHatRed).toBe('#D92B2B');
     expect(pirateTheme.colors.treasureGold).toBe('#FFB800');
     expect(pirateTheme.colors.seaDevilEmerald).toBe('#00E5A0');
     expect(pirateTheme.colors.krakenCrimson).toBe('#FF3358');
     expect(pirateTheme.colors.seekerHakiViolet).toBe('#9945FF');
-    expect(pirateTheme.colors.ivory).toBe('#F8F4EC');
-    expect(pirateTheme.colors.slate).toBe('#9BA8C7');
+    expect(pirateTheme.colors.ivory).toBe('#FFF9EC');
+    expect(pirateTheme.colors.slate).toBe('#A3B8D9');
   });
 });
 
