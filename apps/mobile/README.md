@@ -1,50 +1,44 @@
-# Welcome to your Expo app 👋
+# RugRush Mobile
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Expo (SDK 58) / React Native Android app for RugRush. Project overview, backend setup and the
+end-to-end verification checklist are in the [root README](../../README.md).
 
-## Get started
-
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Run
 
 ```bash
-npm run reset-project
+# from the repo root
+npm ci
+cp .env.example apps/mobile/.env   # then set EXPO_PUBLIC_VAULT_PUBLIC_KEY
+npm run dev:mobile                 # Metro for the development build
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+The app uses native modules (Mobile Wallet Adapter, quick-crypto), so it needs a development
+build rather than Expo Go:
 
-## Learn more
+```bash
+cd apps/mobile
+npx expo run:android
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+A wallet that supports Mobile Wallet Adapter must be installed on the device or emulator
+(for emulators: the Solana Mobile Fake Wallet).
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Checks
 
-## Join the community
+```bash
+npx tsc --noEmit
+npx eslint .
+npm test
+```
 
-Join our community of developers creating universal apps.
+## Layout
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+| Path | Contents |
+|---|---|
+| `src/App.tsx` | Tab shell, wave-wipe transition, auth provider |
+| `src/screens/` | Connect (Crew), Blitz, Arcade, Leaderboard (Bounties) |
+| `src/hooks/` | MWA sign-in, Blitz wager flow, shake-to-skip |
+| `src/services/` | API client, server clock, Solana RPC helpers, persisted sessions, error messages |
+| `src/components/art/` | Drawn icons, 9-slice frames, scroll modal, effects |
+| `assets/art/`, `art-src/` | Generated art and its Python generators (see root README, *Art Assets*) |
+| `__tests__/` | Vitest unit tests |
