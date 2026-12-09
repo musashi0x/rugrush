@@ -1,5 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { ENV } from '../config/env';
+import { syncServerClock } from './serverClock';
 import type {
   ArcadeGuessRequest,
   ArcadeGuessResponse,
@@ -21,6 +22,8 @@ import type {
 } from '../types/api';
 
 export const JWT_STORAGE_KEY = 'rugrush_jwt_token';
+/** No request may hang the UI forever: after this long it fails as a network error. */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -65,6 +68,7 @@ export interface ApiClientOptions {
   baseUrl?: string;
   storage?: TokenStorage;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }
 
 type UnauthorizedListener = () => void;
@@ -73,12 +77,14 @@ export class RugRushApiClient {
   private readonly baseUrl: string;
   private readonly storage: TokenStorage;
   private readonly customFetch?: typeof fetch;
+  private readonly timeoutMs: number;
   private readonly unauthorizedListeners = new Set<UnauthorizedListener>();
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? ENV.apiUrl).replace(/\/+$/, '');
     this.storage = options.storage ?? defaultTokenStorage;
     this.customFetch = options.fetchImpl;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   }
 
   public onUnauthorized(listener: UnauthorizedListener): () => void {
@@ -112,7 +118,11 @@ export class RugRushApiClient {
 
   public async request<T>(
     path: string,
-    init: Omit<RequestInit, 'body'> & { body?: unknown; skipAuth?: boolean } = {},
+    init: Omit<RequestInit, 'body'> & {
+      body?: unknown;
+      skipAuth?: boolean;
+      timeoutMs?: number;
+    } = {},
   ): Promise<T> {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
     const url = `${this.baseUrl}${normalizedPath}`;
@@ -133,21 +143,39 @@ export class RugRushApiClient {
       }
     }
 
+    const { body: _body, skipAuth: _skipAuth, timeoutMs: timeoutOverride, ...fetchInit } = init;
+    const timeoutMs = timeoutOverride ?? this.timeoutMs;
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+
     let response: Response;
+    let rawText: string;
     const fetchFn = this.customFetch ?? globalThis.fetch;
+    const startedAt = Date.now();
     try {
       response = await fetchFn(url, {
-        ...init,
+        ...fetchInit,
         headers,
         body: serializedBody,
+        signal: controller.signal,
       });
+      rawText = await response.text();
     } catch (error) {
+      if (timedOut) {
+        throw new ApiError(0, `Network error: request timed out after ${timeoutMs}ms`, error);
+      }
       const message =
         error instanceof Error ? error.message : 'Network request failed';
       throw new ApiError(0, `Network error: ${message}`, error);
+    } finally {
+      clearTimeout(timer);
     }
+    const receivedAt = Date.now();
 
-    const rawText = await response.text();
     let parsed: unknown = null;
     if (rawText) {
       try {
@@ -155,6 +183,12 @@ export class RugRushApiClient {
       } catch {
         parsed = rawText;
       }
+    }
+
+    // Success and error payloads alike may carry the server clock (e.g. 409 "not expired yet")
+    if (typeof parsed === 'object' && parsed !== null && 'server_time' in parsed) {
+      const serverTime = Number((parsed as { server_time?: unknown }).server_time);
+      syncServerClock(serverTime, startedAt, receivedAt);
     }
 
     if (response.status === 401) {
@@ -177,10 +211,14 @@ export class RugRushApiClient {
   }
 
   // Auth endpoints
-  public getNonce(walletAddress: string): Promise<AuthNonceResponse> {
+  /**
+   * `walletAddress` is optional: sign-in requests the nonce BEFORE opening the wallet, when the
+   * address is not known yet, so no network call has to happen while the app is backgrounded.
+   */
+  public getNonce(walletAddress?: string): Promise<AuthNonceResponse> {
     return this.request<AuthNonceResponse>('/api/auth/nonce', {
       method: 'POST',
-      body: { wallet_address: walletAddress },
+      body: walletAddress ? { wallet_address: walletAddress } : {},
       skipAuth: true,
     });
   }
@@ -244,8 +282,9 @@ export class RugRushApiClient {
   }
 
   // Arcade endpoints
-  public getArcadeRound(): Promise<ArcadeRoundResponse> {
-    return this.request<ArcadeRoundResponse>('/api/arcade/round', {
+  public getArcadeRound(sessionId?: string | null): Promise<ArcadeRoundResponse> {
+    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+    return this.request<ArcadeRoundResponse>(`/api/arcade/round${query}`, {
       method: 'GET',
     });
   }

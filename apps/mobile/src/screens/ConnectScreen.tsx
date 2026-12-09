@@ -1,21 +1,26 @@
-import React from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { JollyRogerIcon, MeraFlameIcon, StrawHatIcon } from '../components/OnePieceIcons';
+import React, { useEffect } from 'react';
+import { Image, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import pinArt from '../../assets/art/pin.png';
+import sealArt from '../../assets/art/seal-verified.png';
+import { Sprite } from '../components/art/Sprite';
+import { ChunkyButton } from '../components/ui/Buttons';
+import { ScreenHeader } from '../components/ui/Hud';
 import {
   useMwaAuth,
   useOptionalMwaAuthContext,
   type UseMwaAuthReturn,
 } from '../hooks/useMwaAuth';
+import { FAUCET_URL } from '../services/errors';
 import { pirateTheme } from '../theme/pirateTheme';
+import { formatSol } from '../utils/format';
+import { SOLANA_CONSTANTS } from '../config/env';
+
+const CONNECT_PHASE_LABEL = {
+  idle: 'Connect wallet',
+  nonce: 'Contacting server…',
+  wallet: 'Approve in your wallet…',
+  verify: 'Verifying signature…',
+} as const;
 
 export interface ConnectScreenProps {
   auth?: UseMwaAuthReturn;
@@ -33,265 +38,248 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
     isConnected,
     isRestoring,
     isConnecting,
+    connectPhase,
     isTogglingSgt,
     hasSeekerSgt,
     debugSgtEnabled,
     error,
-    airdrop,
+    solBalanceLamports,
+    isRefreshingBalance,
     connectAndSignIn,
+    cancelConnect,
     toggleDebugSgt,
-    requestDevnetAirdrop,
+    refreshBalance,
+    openFaucet,
     signOut,
     clearError,
   } = auth;
 
+  // Balance can change outside the app (faucet, payouts): re-read it whenever this tab opens
+  useEffect(() => {
+    if (isConnected) void refreshBalance();
+  }, [isConnected, refreshBalance]);
+
+  const lowOnSol =
+    solBalanceLamports !== null &&
+    solBalanceLamports < SOLANA_CONSTANTS.BLITZ_MIN_BALANCE_LAMPORTS;
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View style={styles.root}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
       >
-        {/* Anime Pirate Header Banner */}
-        <View style={styles.headerBlock}>
-          <View style={styles.devnetPill}>
-            <Text style={styles.devnetPillText}>SOLANA DEVNET • MWA 2.0</Text>
-          </View>
-          <View style={styles.brandRow}>
-            <StrawHatIcon size={34} />
-            <Text style={styles.brandTitle}>RUGRUSH</Text>
-          </View>
-          <Text style={styles.brandSubtitle}>
-            Swipe Memecoins. Dodge Rugs. Claim the Grand Line Bounty.
-          </Text>
-        </View>
-
-        {/* Wanted Poster Hero Card */}
-        <View style={styles.wantedPosterCard}>
-          <View style={styles.posterBannerRow}>
-            <View style={styles.brandRow}>
-              <JollyRogerIcon size={24} color={pirateTheme.colors.ivory} />
-              <Text style={styles.posterStamp}>WANTED</Text>
-            </View>
-            <View
-              style={[
-                styles.statusBadge,
-                isConnected ? styles.statusConnected : styles.statusDisconnected,
-              ]}
-            >
-              <Text style={styles.statusBadgeText}>
-                {isConnected ? 'CREW VERIFIED' : 'UNCONNECTED'}
+        {isConnected && walletAddress && user ? (
+          <>
+            <ScreenHeader title="Crew" />
+            <View style={styles.poster}>
+              <Image source={pinArt} fadeDuration={0} style={styles.pin} />
+              <Image source={sealArt} fadeDuration={0} style={styles.seal} />
+              <Text style={styles.posterKicker}>Captain</Text>
+              <Text style={styles.posterWallet} numberOfLines={1} adjustsFontSizeToFit>
+                {truncateWallet(walletAddress)}
               </Text>
-            </View>
-          </View>
-
-          <View style={styles.deadOrAliveRibbon}>
-            <Text style={styles.deadOrAliveText}>DEAD OR ALIVE • GRAND LINE CAPTAIN</Text>
-          </View>
-
-          <View style={styles.posterDivider} />
-
-          {isRestoring ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator color={pirateTheme.colors.ink} />
-              <Text style={styles.posterMutedText}>
-                Checking encrypted ship logs...
+              {/* Selectable so it can be long-pressed and copied into the faucet */}
+              <Text
+                style={styles.posterAddress}
+                selectable
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {walletAddress}
               </Text>
-            </View>
-          ) : isConnected && walletAddress && user ? (
-            <View style={styles.connectedSection}>
-              <Text style={styles.posterLabel}>CAPTAIN WALLET</Text>
-              <View style={styles.walletBadge}>
-                <Text style={styles.walletBadgeText}>
-                  {truncateWallet(walletAddress)}
+
+              <View style={styles.posterRule} />
+
+              <View style={styles.balanceRow}>
+                <Sprite name="coinSpin" width={30} />
+                <Text style={[styles.balance, lowOnSol && styles.balanceLow]}>
+                  {solBalanceLamports === null ? '—' : formatSol(solBalanceLamports)}
                 </Text>
-                <Text style={styles.walletFullAddress} numberOfLines={1}>
-                  {walletAddress}
-                </Text>
+                <Text style={styles.balanceUnit}>SOL · Devnet</Text>
+                <View style={styles.grow} />
+                <Pressable
+                  onPress={() => void refreshBalance()}
+                  disabled={isRefreshingBalance}
+                  hitSlop={12}
+                  accessibilityRole="button"
+                  accessibilityLabel="Refresh balance"
+                >
+                  {isRefreshingBalance ? (
+                    <Sprite name="helmSpin" width={24} />
+                  ) : (
+                    <Text style={styles.refreshGlyph}>↻</Text>
+                  )}
+                </Pressable>
               </View>
 
-              <View style={styles.statsGrid}>
-                <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>BOUNTY PTS</Text>
-                  <Text style={styles.statValue}>{user.total_points}</Text>
-                </View>
-                <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>STREAK</Text>
-                  <View style={styles.inlineRow}>
-                    <Text style={styles.statValue}>{user.current_streak}</Text>
-                    <MeraFlameIcon size={15} />
-                  </View>
-                </View>
-                <View style={styles.statBox}>
-                  <Text style={styles.statLabel}>BEST</Text>
-                  <Text style={styles.statValue}>{user.best_streak}</Text>
-                </View>
+              <View style={styles.statsRow}>
+                <Stat label="Bounty" value={`${user.total_points}`} />
+                <View style={styles.statDivider} />
+                <Stat label="Streak" value={`${user.current_streak}`} />
+                <View style={styles.statDivider} />
+                <Stat label="Best" value={`${user.best_streak}`} />
               </View>
             </View>
-          ) : (
-            <View style={styles.disconnectedSection}>
-              <Text style={styles.posterHeadline}>
-                Sign in with Solana Mobile Wallet Adapter
-              </Text>
-              <Text style={styles.posterBodyText}>
-                Authenticate via Sign-In With Solana (SIWS) to place 0.05 SOL
-                Devnet Blitz wagers, unlock streaks, and post your bounty to
-                the Grand Line leaderboard.
-              </Text>
-            </View>
-          )}
-
-          {/* Primary MWA Connect / Sign Out Action */}
-          {!isConnected ? (
-            <Pressable
-              onPress={() => void connectAndSignIn()}
-              disabled={isConnecting || isRestoring}
-              style={({ pressed }) => [
-                styles.primaryButton,
-                (isConnecting || isRestoring) && styles.buttonDisabled,
-                pressed && styles.buttonPressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Connect Solana Wallet"
-            >
-              {isConnecting ? (
-                <View style={styles.inlineRow}>
-                  <ActivityIndicator color={pirateTheme.colors.ink} />
-                  <Text style={styles.primaryButtonText}>
-                    AWAITING WALLET SIGNATURE...
-                  </Text>
-                </View>
-              ) : (
-                <Text style={styles.primaryButtonText}>
-                  CONNECT WALLET (SIWS)
-                </Text>
-              )}
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={() => void signOut()}
-              style={({ pressed }) => [
-                styles.signOutButton,
-                pressed && styles.buttonPressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Sign Out"
-            >
-              <Text style={styles.signOutButtonText}>ABANDON SHIP (SIGN OUT)</Text>
-            </Pressable>
-          )}
-        </View>
-
-        {/* Seeker SGT Perks + Devnet Debug Override Card */}
-        <View style={styles.hullCard}>
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.sectionTitle}>SEEKER HAKI PERKS</Text>
-            <View
-              style={[
-                styles.hakiPill,
-                hasSeekerSgt ? styles.hakiPillActive : styles.hakiPillInactive,
-              ]}
-            >
-              <Text style={styles.hakiPillText}>
-                {hasSeekerSgt ? 'SGT ACTIVE • 2X PTS' : '1X STANDARD'}
-              </Text>
-            </View>
+          </>
+        ) : (
+          <View style={styles.hero}>
+            <Sprite name="flagWave" width={132} />
+            <Text style={styles.logo}>RugRush</Text>
+            <Text style={styles.tagline}>Swipe memecoins. Dodge rugs.</Text>
           </View>
+        )}
 
-          <Text style={styles.hullBodyText}>
-            {hasSeekerSgt
-              ? 'Seeker Genesis Token detected! Enjoy 2x bounty points and complimentary Spyglass X-Ray security scans.'
-              : 'Hold a Solana Seeker SGT/SKR token — or enable the Devnet debug override below — to activate 2x points and Spyglass X-Ray.'}
-          </Text>
-
-          <View style={styles.toggleRow}>
-            <View style={styles.toggleTextCol}>
-              <Text style={styles.toggleLabel}>Devnet SGT Debug Override</Text>
-              <Text style={styles.toggleHint}>
-                Syncs 2x Seeker multiplier on Devnet API
-              </Text>
-            </View>
-            <Switch
-              value={debugSgtEnabled}
-              onValueChange={(val) => void toggleDebugSgt(val)}
-              disabled={isTogglingSgt}
-              trackColor={{
-                false: pirateTheme.colors.abyssalSea,
-                true: pirateTheme.colors.seekerHakiViolet,
-              }}
-              thumbColor={
-                debugSgtEnabled
-                  ? pirateTheme.colors.treasureGold
-                  : pirateTheme.colors.slate
-              }
-            />
-          </View>
-        </View>
-
-        {/* Devnet Faucet Airdrop Card */}
-        <View style={styles.hullCard}>
-          <Text style={styles.sectionTitle}>DEVNET TREASURY CHEST</Text>
-          <Text style={styles.hullBodyText}>
-            Need Devnet SOL for 0.05 SOL Live Blitz wagers? Request a 1.0 SOL
-            Devnet faucet drop directly to your connected wallet.
-          </Text>
-
-          <Pressable
-            onPress={() => void requestDevnetAirdrop()}
-            disabled={!isConnected || airdrop.loading}
-            style={({ pressed }) => [
-              styles.airdropButton,
-              (!isConnected || airdrop.loading) && styles.buttonDisabled,
-              pressed && styles.buttonPressed,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Request Devnet Airdrop"
-          >
-            {airdrop.loading ? (
-              <View style={styles.inlineRow}>
-                <ActivityIndicator color={pirateTheme.colors.ink} />
-                <Text style={styles.airdropButtonText}>
-                  MINTING DEVNET SOL...
-                </Text>
-              </View>
-            ) : (
-              <Text style={styles.airdropButtonText}>
-                REQUEST DEVNET AIRDROP (1 SOL)
-              </Text>
-            )}
-          </Pressable>
-
-          {airdrop.message ? (
-            <View style={styles.feedbackSuccess}>
-              <Text style={styles.feedbackSuccessText}>{airdrop.message}</Text>
-              {airdrop.signature ? (
-                <Text style={styles.feedbackSigText} numberOfLines={1}>
-                  Tx: {airdrop.signature}
-                </Text>
-              ) : null}
-            </View>
-          ) : null}
-
-          {airdrop.error ? (
-            <View style={styles.feedbackError}>
-              <Text style={styles.feedbackErrorText}>{airdrop.error}</Text>
-            </View>
-          ) : null}
-        </View>
-
-        {/* Error Toast / Alert */}
         {error ? (
           <Pressable
             onPress={clearError}
-            style={styles.globalErrorCard}
+            style={styles.errorNote}
             accessibilityRole="button"
+            accessibilityLabel={`${error}. Tap to dismiss`}
           >
-            <Text style={styles.globalErrorTitle}>ANCHOR SNAG</Text>
-            <Text style={styles.globalErrorText}>{error}</Text>
-            <Text style={styles.globalErrorDismiss}>Tap to dismiss</Text>
+            <Text style={styles.errorText}>{error}</Text>
+            <Text style={styles.errorDismiss}>Dismiss</Text>
           </Pressable>
         ) : null}
+
+        <View style={styles.settings}>
+          <SettingRow
+            title="Seeker perks"
+            detail="Genesis Token holders earn double points and a free X-ray each session."
+            trailing={
+              <Text style={[styles.rowValue, hasSeekerSgt && styles.rowValueOn]}>
+                {hasSeekerSgt ? '2× on' : 'Off'}
+              </Text>
+            }
+          />
+          <SettingRow
+            title="Devnet perk override"
+            detail="Switches the Seeker perks on for testing."
+            trailing={
+              <Switch
+                value={debugSgtEnabled}
+                onValueChange={(val) => void toggleDebugSgt(val)}
+                disabled={isTogglingSgt}
+                trackColor={{
+                  false: pirateTheme.colors.hullHighlight,
+                  true: pirateTheme.colors.seekerHakiViolet,
+                }}
+                thumbColor={
+                  debugSgtEnabled ? pirateTheme.colors.treasureGold : pirateTheme.colors.slate
+                }
+                accessibilityLabel="Devnet perk override"
+              />
+            }
+          />
+          <SettingRow
+            title="Get Devnet SOL"
+            detail={
+              lowOnSol
+                ? 'Your balance is below one 0.05 SOL wager. The faucet is free.'
+                : `Free from ${FAUCET_URL.replace('https://', '')}. A Blitz wager costs 0.05 SOL.`
+            }
+            detailTone={lowOnSol ? 'warn' : 'muted'}
+            onPress={() => void openFaucet()}
+            accessibilityRole="link"
+            trailing={<Text style={styles.rowChevron}>↗</Text>}
+          />
+          {isConnected ? (
+            <SettingRow
+              title="Sign out"
+              destructive
+              last
+              onPress={() => void signOut()}
+              accessibilityRole="button"
+            />
+          ) : null}
+        </View>
+
+        <Text style={styles.footnote}>Solana Devnet · Mobile Wallet Adapter</Text>
       </ScrollView>
-    </SafeAreaView>
+
+      {/* Signing in is the one thing to do here until it is done: keep it under the thumb */}
+      {!isConnected ? (
+        <View style={styles.dock}>
+          <Text style={styles.dockText}>
+            {isRestoring
+              ? 'Checking for a saved session…'
+              : 'Sign in with your Solana wallet to place wagers and post a bounty.'}
+          </Text>
+          <ChunkyButton
+            label={CONNECT_PHASE_LABEL[connectPhase]}
+            onPress={() => void connectAndSignIn()}
+            busy={isConnecting || isRestoring}
+            accessibilityLabel="Connect Solana Wallet"
+          />
+          {connectPhase === 'wallet' ? (
+            <Pressable
+              onPress={cancelConnect}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel sign in"
+            >
+              <Text style={styles.dockCancel}>Wallet not responding? Cancel</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.stat} accessible accessibilityLabel={`${label} ${value}`}>
+      <Text style={styles.statLabel}>{label}</Text>
+      <Text style={styles.statValue}>{value}</Text>
+    </View>
+  );
+}
+
+function SettingRow({
+  title,
+  detail,
+  detailTone = 'muted',
+  trailing,
+  onPress,
+  destructive = false,
+  last = false,
+  accessibilityRole,
+}: {
+  title: string;
+  detail?: string;
+  detailTone?: 'muted' | 'warn';
+  trailing?: React.ReactNode;
+  onPress?: () => void;
+  destructive?: boolean;
+  last?: boolean;
+  accessibilityRole?: 'button' | 'link';
+}) {
+  const body = (
+    <>
+      <View style={styles.rowText}>
+        <Text style={[styles.rowTitle, destructive && styles.rowTitleDestructive]}>{title}</Text>
+        {detail ? (
+          <Text style={[styles.rowDetail, detailTone === 'warn' && styles.rowDetailWarn]}>
+            {detail}
+          </Text>
+        ) : null}
+      </View>
+      {trailing}
+    </>
+  );
+  const rowStyle = [styles.row, !last && styles.rowDivider];
+  if (!onPress) return <View style={rowStyle}>{body}</View>;
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole={accessibilityRole}
+      accessibilityLabel={title}
+      android_ripple={{ color: 'rgba(255,255,255,0.06)' }}
+      style={rowStyle}
+    >
+      {body}
+    </Pressable>
   );
 }
 
@@ -313,342 +301,251 @@ export function ConnectScreen(props: ConnectScreenProps) {
 
 export default ConnectScreen;
 
+const { colors, type, fonts } = pirateTheme;
+
 const styles = StyleSheet.create({
-  safeArea: {
+  root: {
     flex: 1,
-    backgroundColor: pirateTheme.colors.abyssalSea,
   },
-  scrollContent: {
-    padding: pirateTheme.spacing.lg,
-    gap: pirateTheme.spacing.lg,
-    paddingBottom: pirateTheme.spacing.xxl,
+  scroll: {
+    flexGrow: 1,
+    paddingBottom: 20,
   },
-  headerBlock: {
-    alignItems: 'center',
-    gap: pirateTheme.spacing.xs,
-    marginTop: pirateTheme.spacing.sm,
-  },
-  devnetPill: {
-    backgroundColor: pirateTheme.colors.pirateHull,
-    paddingHorizontal: pirateTheme.spacing.md,
-    paddingVertical: pirateTheme.spacing.xs,
-    borderRadius: pirateTheme.radii.pill,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.treasureGold),
-  },
-  devnetPillText: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1,
-    color: pirateTheme.colors.treasureGold,
-  },
-  brandTitle: {
-    ...pirateTheme.typography.heroTitle,
-    fontSize: 36,
-    letterSpacing: 2.5,
-    color: pirateTheme.colors.treasureGold,
-    marginTop: pirateTheme.spacing.xs,
-  },
-  brandSubtitle: {
-    ...pirateTheme.typography.muted,
-    textAlign: 'center',
-    maxWidth: 320,
-  },
-  wantedPosterCard: {
-    ...pirateTheme.surfaces.wantedPoster,
-    padding: pirateTheme.spacing.lg,
-    gap: pirateTheme.spacing.md,
-  },
-  posterBannerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  posterStamp: {
-    ...pirateTheme.typography.posterTitle,
-    fontSize: 24,
-  },
-  statusBadge: {
-    paddingHorizontal: pirateTheme.spacing.sm,
-    paddingVertical: pirateTheme.spacing.xs,
-    borderRadius: pirateTheme.radii.sm,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-  },
-  statusConnected: {
-    backgroundColor: pirateTheme.colors.seaDevilEmerald,
-  },
-  statusDisconnected: {
-    backgroundColor: pirateTheme.colors.parchmentEdge,
-  },
-  statusBadgeText: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    letterSpacing: 0.7,
-  },
-  posterDivider: {
-    height: 2,
-    backgroundColor: pirateTheme.colors.ink,
-    opacity: 0.25,
-  },
-  loadingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: pirateTheme.spacing.sm,
-    paddingVertical: pirateTheme.spacing.md,
-  },
-  posterMutedText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: pirateTheme.colors.ink,
-  },
-  connectedSection: {
-    gap: pirateTheme.spacing.sm,
-  },
-  posterLabel: {
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 1,
-    color: pirateTheme.colors.ink,
-    opacity: 0.75,
-  },
-  walletBadge: {
-    backgroundColor: pirateTheme.colors.abyssalSea,
-    padding: pirateTheme.spacing.md,
-    borderRadius: pirateTheme.radii.md,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-    gap: 2,
-  },
-  walletBadgeText: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: pirateTheme.colors.treasureGold,
-    fontVariant: ['tabular-nums'],
-  },
-  walletFullAddress: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: pirateTheme.colors.slate,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    gap: pirateTheme.spacing.sm,
-    marginTop: pirateTheme.spacing.xs,
-  },
-  statBox: {
+  grow: {
     flex: 1,
-    backgroundColor: pirateTheme.colors.parchmentEdge,
-    borderRadius: pirateTheme.radii.sm,
-    padding: pirateTheme.spacing.sm,
+  },
+
+  // ---- signed out
+  hero: {
+    flexGrow: 1,
+    minHeight: 250,
     alignItems: 'center',
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+    paddingTop: 24,
+    paddingBottom: 12,
   },
-  statLabel: {
-    fontSize: 10,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    opacity: 0.75,
+  logo: {
+    fontFamily: fonts.display,
+    fontSize: 48,
+    lineHeight: 58,
+    color: colors.treasureGold,
+    marginTop: 4,
   },
-  statValue: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    fontVariant: ['tabular-nums'],
-  },
-  disconnectedSection: {
-    gap: pirateTheme.spacing.xs,
-  },
-  posterHeadline: {
+  tagline: {
+    ...type.body,
     fontSize: 17,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
+    lineHeight: 23,
+    color: colors.ivory,
+    textAlign: 'center',
   },
-  posterBodyText: {
+  dock: {
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 14,
+  },
+  dockText: {
+    ...type.body,
+    color: colors.slate,
+    textAlign: 'center',
+  },
+  dockCancel: {
+    ...type.label,
+    color: colors.ivory,
+    textAlign: 'center',
+    textDecorationLine: 'underline',
+  },
+
+  // ---- captain poster
+  poster: {
+    marginHorizontal: 22,
+    marginTop: 14,
+    paddingHorizontal: 18,
+    paddingTop: 22,
+    paddingBottom: 16,
+    borderRadius: 6,
+    borderWidth: 3,
+    borderColor: colors.ink,
+    backgroundColor: colors.parchment,
+    transform: [{ rotate: '-0.8deg' }],
+  },
+  pin: {
+    position: 'absolute',
+    top: -9,
+    alignSelf: 'center',
+    width: 24,
+    height: 24,
+  },
+  seal: {
+    position: 'absolute',
+    top: 12,
+    right: 10,
+    width: 58,
+    height: 58,
+    transform: [{ rotate: '10deg' }],
+  },
+  posterKicker: {
+    ...type.label,
+    color: colors.ink,
+    opacity: 0.62,
+  },
+  posterWallet: {
+    ...type.poster,
+    color: colors.ink,
+    marginRight: 64,
+  },
+  posterAddress: {
+    ...type.mono,
     fontSize: 13,
-    fontWeight: '600',
-    lineHeight: 19,
-    color: pirateTheme.colors.ink,
-    opacity: 0.85,
+    lineHeight: 17,
+    color: colors.ink,
+    opacity: 0.6,
+    marginTop: 4,
   },
-  primaryButton: {
-    ...pirateTheme.surfaces.goldAction,
-    paddingVertical: 14,
-    paddingHorizontal: pirateTheme.spacing.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
+  posterRule: {
+    height: 3,
+    backgroundColor: colors.ink,
+    marginVertical: 12,
   },
-  primaryButtonText: {
-    fontSize: 15,
-    fontWeight: '900',
-    letterSpacing: 0.8,
-    color: pirateTheme.colors.ink,
-  },
-  signOutButton: {
-    ...pirateTheme.surfaces.crimsonAction,
-    paddingVertical: 12,
-    paddingHorizontal: pirateTheme.spacing.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  signOutButtonText: {
-    fontSize: 13,
-    fontWeight: '900',
-    letterSpacing: 0.8,
-    color: pirateTheme.colors.ivory,
-  },
-  buttonDisabled: {
-    opacity: 0.55,
-  },
-  buttonPressed: {
-    transform: [{ translateX: 2 }, { translateY: 2 }],
-  },
-  inlineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: pirateTheme.spacing.sm,
-  },
-  hullCard: {
-    ...pirateTheme.surfaces.hullCard,
-    padding: pirateTheme.spacing.lg,
-    gap: pirateTheme.spacing.md,
-  },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: pirateTheme.spacing.sm,
-  },
-  sectionTitle: {
-    ...pirateTheme.typography.sectionHeading,
-  },
-  hakiPill: {
-    paddingHorizontal: pirateTheme.spacing.sm,
-    paddingVertical: 4,
-    borderRadius: pirateTheme.radii.pill,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-  },
-  hakiPillActive: {
-    backgroundColor: pirateTheme.colors.seekerHakiViolet,
-  },
-  hakiPillInactive: {
-    backgroundColor: pirateTheme.colors.abyssalSea,
-  },
-  hakiPillText: {
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 0.6,
-    color: pirateTheme.colors.ivory,
-  },
-  hullBodyText: {
-    ...pirateTheme.typography.muted,
-    lineHeight: 19,
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: pirateTheme.colors.abyssalSea,
-    padding: pirateTheme.spacing.md,
-    borderRadius: pirateTheme.radii.md,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-    gap: pirateTheme.spacing.sm,
-  },
-  toggleTextCol: {
-    flex: 1,
-    gap: 2,
-  },
-  toggleLabel: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: pirateTheme.colors.ivory,
-  },
-  toggleHint: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: pirateTheme.colors.slate,
-  },
-  airdropButton: {
-    ...pirateTheme.surfaces.emeraldAction,
-    paddingVertical: 13,
-    paddingHorizontal: pirateTheme.spacing.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  airdropButtonText: {
-    fontSize: 13,
-    fontWeight: '900',
-    letterSpacing: 0.7,
-    color: pirateTheme.colors.ink,
-  },
-  feedbackSuccess: {
-    backgroundColor: 'rgba(0, 229, 160, 0.14)',
-    borderRadius: pirateTheme.radii.sm,
-    padding: pirateTheme.spacing.sm,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.seaDevilEmerald),
-    gap: 2,
-  },
-  feedbackSuccessText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: pirateTheme.colors.seaDevilEmerald,
-  },
-  feedbackSigText: {
-    fontSize: 11,
-    color: pirateTheme.colors.ivory,
-    fontVariant: ['tabular-nums'],
-  },
-  feedbackError: {
-    backgroundColor: 'rgba(255, 51, 88, 0.16)',
-    borderRadius: pirateTheme.radii.sm,
-    padding: pirateTheme.spacing.sm,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.krakenCrimson),
-  },
-  feedbackErrorText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: pirateTheme.colors.krakenCrimson,
-  },
-  globalErrorCard: {
-    backgroundColor: pirateTheme.colors.krakenCrimson,
-    borderRadius: pirateTheme.radii.md,
-    padding: pirateTheme.spacing.md,
-    ...pirateTheme.celBorder(3, pirateTheme.colors.ink),
-    ...pirateTheme.celShadow(4, 4, pirateTheme.colors.ink),
-    gap: 4,
-  },
-  globalErrorTitle: {
-    fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 1,
-    color: pirateTheme.colors.ivory,
-  },
-  globalErrorText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: pirateTheme.colors.ivory,
-  },
-  deadOrAliveRibbon: {
-    backgroundColor: pirateTheme.colors.strawHatRed,
-    borderRadius: pirateTheme.radii.sm,
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    alignItems: 'center',
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-  },
-  deadOrAliveText: {
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1.4,
-    color: pirateTheme.colors.ivory,
-  },
-  brandRow: {
+  balanceRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  globalErrorDismiss: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: pirateTheme.colors.parchment,
-    marginTop: 2,
+  balance: {
+    ...type.figure,
+    fontSize: 36,
+    lineHeight: 40,
+    color: colors.ink,
+  },
+  balanceLow: {
+    color: colors.strawHatRed,
+  },
+  balanceUnit: {
+    ...type.label,
+    color: colors.ink,
+    opacity: 0.62,
+    marginTop: 8,
+  },
+  refreshGlyph: {
+    fontFamily: fonts.hudBold,
+    fontSize: 26,
+    lineHeight: 28,
+    color: colors.ink,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1.5,
+    borderTopColor: 'rgba(20, 17, 15, 0.3)',
+  },
+  stat: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  statDivider: {
+    width: 1.5,
+    height: 30,
+    backgroundColor: 'rgba(20, 17, 15, 0.3)',
+  },
+  statLabel: {
+    ...type.label,
+    fontSize: 12,
+    color: colors.ink,
+    opacity: 0.62,
+  },
+  statValue: {
+    ...type.value,
+    fontSize: 24,
+    lineHeight: 28,
+    color: colors.ink,
+  },
+
+  // ---- messages
+  errorNote: {
+    marginHorizontal: 20,
+    marginTop: 16,
+    padding: 14,
+    gap: 6,
+    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: colors.krakenCrimson,
+    backgroundColor: 'rgba(255, 51, 88, 0.12)',
+  },
+  errorText: {
+    ...type.body,
+    color: colors.ivory,
+  },
+  errorDismiss: {
+    ...type.label,
+    color: colors.slate,
+  },
+
+  // ---- settings list
+  settings: {
+    marginTop: 22,
+    marginHorizontal: 20,
+    borderRadius: 16,
+    backgroundColor: 'rgba(19, 39, 74, 0.86)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(163, 184, 217, 0.2)',
+    overflow: 'hidden',
+  },
+  row: {
+    minHeight: 60,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  rowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(163, 184, 217, 0.3)',
+  },
+  rowText: {
+    flex: 1,
+    gap: 2,
+  },
+  rowTitle: {
+    ...type.bodyBold,
+    fontSize: 16,
+    color: colors.ivory,
+  },
+  rowTitleDestructive: {
+    color: colors.krakenCrimson,
+  },
+  rowDetail: {
+    ...type.caption,
+    fontSize: 13,
+    lineHeight: 17,
+    color: colors.slate,
+  },
+  rowDetailWarn: {
+    color: colors.krakenCrimson,
+  },
+  rowValue: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    fontSize: 15,
+    color: colors.slate,
+  },
+  rowValueOn: {
+    color: colors.seekerHakiViolet,
+  },
+  rowChevron: {
+    fontFamily: fonts.hudBold,
+    fontSize: 20,
+    color: colors.treasureGold,
+  },
+  footnote: {
+    ...type.caption,
+    color: colors.slate,
+    textAlign: 'center',
+    marginTop: 16,
+    opacity: 0.8,
   },
 });

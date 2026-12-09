@@ -37,7 +37,8 @@ export interface LeaderboardEntry {
 }
 
 export interface AuthNonceRequest {
-  wallet_address: string;
+  /** Optional: the app asks for a nonce before the wallet (and so the address) is known. */
+  wallet_address?: string;
 }
 
 export interface AuthNonceResponse {
@@ -96,13 +97,21 @@ export interface BlitzBetRequest {
 export interface BlitzBetResponse {
   bet_id: string;
   entry_price: number;
+  /** Server timestamp (ms). Compare against serverNow(), not Date.now(). */
   expires_at: number;
   seeker_multiplier: 1 | 2;
+  server_time: number;
+  /** Present when the same wager signature was already registered (lost-response retry). */
+  replayed?: boolean;
+  status?: BlitzStatus;
 }
 
 export interface BlitzSettleRequest {
   debug_sgt?: boolean;
 }
+
+/** null: nothing owed. SENT: payout signed and queued. CONFIRMED: landed on-chain. */
+export type PayoutState = 'SENT' | 'CONFIRMED' | null;
 
 export interface BlitzSettleResponse {
   bet_id: string;
@@ -110,8 +119,12 @@ export interface BlitzSettleResponse {
   entry_price: number;
   exit_price: number;
   payout_tx_sig: string | null;
+  payout_state: PayoutState;
   points_awarded: number;
   current_streak: number;
+  best_streak: number;
+  total_points: number;
+  server_time: number;
 }
 
 export type ArcadeCandle = [number, number, number, number, number, number];
@@ -120,6 +133,15 @@ export interface ArcadeRoundResponse {
   round_id: string;
   timeframe: '1m' | '15m';
   candles: ArcadeCandle[];
+  /**
+   * Groups a guest's rounds so they can be claimed together after connecting a wallet.
+   * null for signed-in players, whose rounds are credited as they are played.
+   */
+  session_id: string | null;
+  guess_seconds: number;
+  /** Server timestamp (ms) after which a guess is refused. */
+  deadline_at: number;
+  server_time: number;
 }
 
 export interface ArcadeGuessRequest {
@@ -141,6 +163,9 @@ export interface ArcadeGuessResponse {
   points_awarded: number;
   current_streak: number;
   credited: boolean;
+  /** Only meaningful when `credited` is true. */
+  total_points?: number;
+  session_id?: string | null;
 }
 
 export interface LeaderboardResponse {
@@ -150,7 +175,8 @@ export interface LeaderboardResponse {
 }
 
 export interface LeaderboardSubmitRequest {
-  round_ids: string[];
+  /** The guest session to credit: every played round in it counts, wins and losses. */
+  session_id: string;
   signature: string;
   message: string;
   debug_sgt?: boolean;
@@ -159,7 +185,10 @@ export interface LeaderboardSubmitRequest {
 export interface LeaderboardSubmitResponse {
   points_credited: number;
   rounds_credited: number;
+  wins_credited: number;
+  losses_credited: number;
   total_points: number;
+  current_streak: number;
   best_streak: number;
   rank: number;
 }

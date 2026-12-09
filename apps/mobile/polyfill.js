@@ -11,7 +11,6 @@ if (typeof global !== 'undefined' && typeof global.Buffer === 'undefined') {
 }
 
 if (Platform.OS !== 'web') {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { install } = require('react-native-quick-crypto');
   install();
 }

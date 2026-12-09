@@ -1,0 +1,12 @@
+{
+  "name": "helm-spin",
+  "file": "helm-spin.png",
+  "frameWidth": 160,
+  "frameHeight": 160,
+  "columns": 3,
+  "rows": 3,
+  "frames": 8,
+  "fps": 12,
+  "loop": true,
+  "loopFrom": 0
+}

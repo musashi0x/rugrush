@@ -86,7 +86,7 @@ export function CoinGeckoAttribution({
       accessibilityRole="link"
       accessibilityLabel={`${COINGECKO_ATTRIBUTION_TEXT}. Opens coingecko.com`}
     >
-      <CoinGeckoBrandMark size={variant === 'card' ? 22 : 18} />
+      <CoinGeckoBrandMark size={variant === 'card' ? 18 : 14} />
       <View style={styles.textWrap}>
         <Text style={styles.attributionText}>{COINGECKO_ATTRIBUTION_TEXT}</Text>
         <Text style={styles.linkHint}>coingecko.com ↗</Text>
@@ -99,41 +99,40 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: pirateTheme.spacing.sm,
-    borderRadius: pirateTheme.radii.md,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
+    justifyContent: 'center',
+    gap: 6,
   },
+  // One quiet line at the foot of a screen
   compactVariant: {
-    backgroundColor: pirateTheme.colors.pirateHull,
-    paddingHorizontal: pirateTheme.spacing.md,
-    paddingVertical: pirateTheme.spacing.xs + 2,
     alignSelf: 'center',
-  },
-  cardVariant: {
-    backgroundColor: pirateTheme.colors.pirateHull,
+    paddingVertical: 5,
     paddingHorizontal: pirateTheme.spacing.md,
+  },
+  // Inside sheets and drawers
+  cardVariant: {
+    alignSelf: 'stretch',
     paddingVertical: pirateTheme.spacing.sm,
-    ...pirateTheme.celShadow(3, 3, pirateTheme.colors.ink),
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(163, 184, 217, 0.22)',
   },
   pressed: {
-    opacity: 0.85,
-    transform: [{ translateX: 1 }, { translateY: 1 }],
+    opacity: 0.6,
   },
   textWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
     gap: 6,
   },
   attributionText: {
+    ...pirateTheme.type.caption,
     fontSize: 11,
-    fontWeight: '700',
-    color: pirateTheme.colors.ivory,
+    lineHeight: 14,
+    color: pirateTheme.colors.slate,
   },
   linkHint: {
+    ...pirateTheme.type.caption,
     fontSize: 11,
-    fontWeight: '800',
+    lineHeight: 14,
     color: pirateTheme.colors.treasureGold,
-    textDecorationLine: 'underline',
   },
 });

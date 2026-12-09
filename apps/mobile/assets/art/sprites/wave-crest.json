@@ -1,0 +1,15 @@
+{
+  "name": "wave-crest",
+  "file": "wave-crest.png",
+  "frameWidth": 540,
+  "frameHeight": 350,
+  "columns": 2,
+  "rows": 3,
+  "frames": 6,
+  "fps": 12,
+  "loop": true,
+  "loopFrom": 0,
+  "meta": {
+    "solidFrom": 300
+  }
+}

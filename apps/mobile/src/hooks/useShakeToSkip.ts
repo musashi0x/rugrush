@@ -72,7 +72,9 @@ export function useShakeToSkip({
   updateIntervalMs = DEFAULT_ACCELEROMETER_INTERVAL_MS,
 }: UseShakeToSkipOptions): void {
   const onShakeRef = useRef(onShake);
-  onShakeRef.current = onShake;
+  useEffect(() => {
+    onShakeRef.current = onShake;
+  }, [onShake]);
 
   const prevMeasurementRef = useRef<ShakeSample | null>(null);
   const lastShakeAtRef = useRef<number>(0);

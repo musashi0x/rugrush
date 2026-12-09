@@ -1,0 +1,12 @@
+{
+  "name": "fuse-spark",
+  "file": "fuse-spark.png",
+  "frameWidth": 96,
+  "frameHeight": 96,
+  "columns": 2,
+  "rows": 3,
+  "frames": 6,
+  "fps": 15,
+  "loop": true,
+  "loopFrom": 0
+}

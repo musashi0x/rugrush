@@ -1,4 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ApiError,
+  JWT_STORAGE_KEY,
+  apiClient,
+  createApiClient,
+} from '../src/services/apiClient';
 
 const secureStoreMocks = vi.hoisted(() => ({
   store: new Map<string, string>(),
@@ -18,13 +24,6 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: secureStoreMocks.setItemAsync,
   deleteItemAsync: secureStoreMocks.deleteItemAsync,
 }));
-
-import {
-  ApiError,
-  JWT_STORAGE_KEY,
-  apiClient,
-  createApiClient,
-} from '../src/services/apiClient';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

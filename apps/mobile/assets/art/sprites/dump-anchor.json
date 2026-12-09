@@ -1,0 +1,12 @@
+{
+  "name": "dump-anchor",
+  "file": "dump-anchor.png",
+  "frameWidth": 96,
+  "frameHeight": 96,
+  "columns": 3,
+  "rows": 3,
+  "frames": 8,
+  "fps": 12,
+  "loop": true,
+  "loopFrom": 0
+}

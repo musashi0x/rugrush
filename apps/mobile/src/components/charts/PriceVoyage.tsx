@@ -1,0 +1,222 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import Svg, { Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
+import { pirateTheme } from '../../theme/pirateTheme';
+import type { Direction } from '../../types/api';
+import { Sprite } from '../art/Sprite';
+import { SPRITES, type SpriteSheet } from '../art/sprites';
+import {
+  buildSparklineChartData,
+  computeSafeYRange,
+  getSparklineTrendColor,
+  type PriceSample,
+} from './chartData';
+
+const { colors, type } = pirateTheme;
+const SHIP = 58;
+const PAD_TOP = 34;
+const PAD_BOTTOM = 20;
+const PAD_RIGHT = 34;
+/** Room for the ship's bow at the start, so it never sails in half off the screen */
+const PAD_LEFT = SHIP / 2 + 6;
+
+export interface PriceVoyageProps {
+  samples: PriceSample[];
+  entryPrice?: number;
+  direction?: Direction;
+  /**
+   * When the round opened, on the same clock as the samples. The left edge is this moment, so a
+   * round picked up halfway through shows the ship halfway across. Defaults to the first sample.
+   */
+  startAt?: number;
+  /** Length of the round; the line crosses the full width over this time. */
+  windowMs?: number;
+  style?: StyleProp<ViewStyle>;
+}
+
+/**
+ * The live round drawn as a voyage: the price line is the surface of the sea, a little ship
+ * rides its leading edge from the left side of the screen to the right over the 60 seconds,
+ * and the entry price is a rope stretched across the water.
+ */
+export function PriceVoyage({
+  samples,
+  entryPrice,
+  direction,
+  startAt,
+  windowMs = 60_000,
+  style,
+}: PriceVoyageProps) {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const onLayout = (event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setSize((prev) =>
+      Math.abs(prev.width - width) > 1 || Math.abs(prev.height - height) > 1
+        ? { width, height }
+        : prev,
+    );
+  };
+
+  const points = useMemo(() => buildSparklineChartData(samples, entryPrice), [samples, entryPrice]);
+  const range = useMemo(() => computeSafeYRange(points, entryPrice), [points, entryPrice]);
+
+  const geometry = useMemo(() => {
+    const { width, height } = size;
+    if (width <= 0 || height <= 0 || points.length === 0) return null;
+    const plotWidth = width - PAD_LEFT - PAD_RIGHT;
+    const plotHeight = height - PAD_TOP - PAD_BOTTOM;
+    const t0 = startAt ?? points[0].timestamp;
+    const span =
+      startAt === undefined
+        ? Math.max(windowMs, points[points.length - 1].timestamp - t0, 1)
+        : Math.max(windowMs, 1);
+    const yOf = (value: number) =>
+      PAD_TOP + (1 - (value - range.min) / (range.max - range.min)) * plotHeight;
+    const xy = points.map((p) => ({
+      x: PAD_LEFT + Math.min(1, Math.max(0, (p.timestamp - t0) / span)) * plotWidth,
+      y: yOf(p.value),
+    }));
+
+    // Calm water from the left edge to where the ship set sail, then rounded corners between
+    // ticks so the surface reads as water, not a stock chart
+    let line = `M 0 ${xy[0].y.toFixed(1)} L ${xy[0].x.toFixed(1)} ${xy[0].y.toFixed(1)}`;
+    for (let i = 1; i < xy.length - 1; i += 1) {
+      const midX = (xy[i].x + xy[i + 1].x) / 2;
+      const midY = (xy[i].y + xy[i + 1].y) / 2;
+      line += ` Q ${xy[i].x.toFixed(1)} ${xy[i].y.toFixed(1)} ${midX.toFixed(1)} ${midY.toFixed(1)}`;
+    }
+    const last = xy[xy.length - 1];
+    line += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+    const area = `${line} L ${last.x.toFixed(1)} ${height} L 0 ${height} Z`;
+    const entryY =
+      typeof entryPrice === 'number' && Number.isFinite(entryPrice) ? yOf(entryPrice) : null;
+    return { line, area, last, entryY };
+  }, [entryPrice, points, range.max, range.min, size, startAt, windowMs]);
+
+  const latest = points.length > 0 ? points[points.length - 1].value : entryPrice;
+  const stroke = getSparklineTrendColor(latest, entryPrice, direction);
+
+  const shipSheet: SpriteSheet = SPRITES.shipRide;
+  const anchorX = ((shipSheet.meta?.anchorX ?? shipSheet.frameWidth / 2) / shipSheet.frameWidth) * SHIP;
+  const anchorY =
+    ((shipSheet.meta?.anchorY ?? shipSheet.frameHeight * 0.72) / shipSheet.frameHeight) * SHIP;
+
+  const shipX = useSharedValue(0);
+  const shipY = useSharedValue(0);
+  // The first position is a placement, not a voyage: the ship appears there without sailing
+  const shipPlaced = useSharedValue(false);
+  const lastX = geometry?.last.x;
+  const lastY = geometry?.last.y;
+  useEffect(() => {
+    if (lastX === undefined || lastY === undefined) return;
+    if (!shipPlaced.get()) {
+      shipX.set(lastX);
+      shipY.set(lastY);
+      shipPlaced.set(true);
+      return;
+    }
+    // The ship sails to each new tick; this is travel, not decoration
+    const glide = { duration: 900, easing: Easing.inOut(Easing.quad) };
+    shipX.set(withTiming(lastX, glide));
+    shipY.set(withTiming(lastY, glide));
+  }, [lastX, lastY, shipPlaced, shipX, shipY]);
+
+  const shipStyle = useAnimatedStyle(() => ({
+    opacity: shipPlaced.value ? 1 : 0,
+    transform: [{ translateX: shipX.value - anchorX }, { translateY: shipY.value - anchorY }],
+  }));
+
+  return (
+    <View style={[styles.box, style]} onLayout={onLayout}>
+      {geometry ? (
+        <>
+          <Svg width={size.width} height={size.height}>
+            <Defs>
+              <LinearGradient id="voyageSea" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor={colors.logPoseCyan} stopOpacity={0.3} />
+                <Stop offset="1" stopColor={colors.logPoseCyan} stopOpacity={0.03} />
+              </LinearGradient>
+            </Defs>
+            <Path d={geometry.area} fill="url(#voyageSea)" />
+            {geometry.entryY !== null ? (
+              <Line
+                x1={0}
+                x2={size.width}
+                y1={geometry.entryY}
+                y2={geometry.entryY}
+                stroke={colors.treasureGold}
+                strokeWidth={2}
+                strokeDasharray="8 7"
+                strokeLinecap="round"
+              />
+            ) : null}
+            <Path
+              d={geometry.line}
+              stroke={colors.ink}
+              strokeWidth={7}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <Path
+              d={geometry.line}
+              stroke={stroke}
+              strokeWidth={3.5}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              fill="none"
+            />
+          </Svg>
+          {geometry.entryY !== null ? (
+            <Text
+              style={[
+                styles.entryTag,
+                // Sit above the rope, at the far end the ship sails towards, unless that would
+                // leave the chart
+                { top: geometry.entryY > 26 ? geometry.entryY - 20 : geometry.entryY + 5 },
+              ]}
+            >
+              ENTRY
+            </Text>
+          ) : null}
+          <Animated.View pointerEvents="none" style={[styles.ship, shipStyle]}>
+            <Sprite name="shipRide" width={SHIP} />
+          </Animated.View>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  box: {
+    flex: 1,
+    overflow: 'hidden',
+  },
+  entryTag: {
+    ...type.label,
+    position: 'absolute',
+    right: 8,
+    fontSize: 11,
+    lineHeight: 14,
+    color: colors.treasureGold,
+  },
+  ship: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+  },
+});

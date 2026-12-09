@@ -1,0 +1,12 @@
+{
+  "name": "scene-timeout",
+  "file": "scene-timeout.png",
+  "frameWidth": 600,
+  "frameHeight": 280,
+  "columns": 2,
+  "rows": 6,
+  "frames": 12,
+  "fps": 12,
+  "loop": true,
+  "loopFrom": 6
+}

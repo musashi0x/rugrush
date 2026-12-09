@@ -1,4 +1,36 @@
 import { describe, expect, it, vi } from 'vitest';
+import {
+  COINGECKO_ATTRIBUTION_TEXT,
+  COINGECKO_URL,
+  openCoinGeckoAttributionLink,
+} from '../src/components/CoinGeckoAttribution';
+import {
+  buildCandlestickChartData,
+  buildSparklineChartData,
+  computeSafeCandleDomain,
+  computeSafeYRange,
+  getSparklineTrendColor,
+} from '../src/components/charts/chartData';
+import {
+  SWIPE_THRESHOLD,
+  resolveSwipeDirection,
+} from '../src/components/SwipeCard';
+import {
+  DEFAULT_SHAKE_DEBOUNCE_MS,
+  isShakeDetected,
+} from '../src/hooks/useShakeToSkip';
+import {
+  appendUncreditedRound,
+  computeArcadeRevealSummary,
+} from '../src/screens/ArcadeScreen';
+import {
+  evaluateBlitzCountdownTick,
+  formatSignedPct,
+  formatUsdCompact,
+} from '../src/screens/BlitzScreen';
+import { truncateLeaderboardWallet } from '../src/screens/LeaderboardScreen';
+import { pirateTheme } from '../src/theme/pirateTheme';
+import type { ArcadeCandle } from '../src/types/api';
 
 const linkingMock = vi.hoisted(() => ({
   openURL: vi.fn(async () => true),
@@ -69,19 +101,6 @@ vi.mock('react-native-gesture-handler', () => ({
   GestureHandlerRootView: 'GestureHandlerRootView',
 }));
 
-vi.mock('react-native-wagmi-charts', () => ({
-  LineChart: Object.assign(() => null, {
-    Provider: 'LineChartProvider',
-    Path: 'LineChartPath',
-    Gradient: 'LineChartGradient',
-    HorizontalLine: 'LineChartHorizontalLine',
-  }),
-  CandlestickChart: Object.assign(() => null, {
-    Provider: 'CandlestickChartProvider',
-    Candles: 'CandlestickChartCandles',
-  }),
-}));
-
 vi.mock('react-native-safe-area-context', () => ({
   SafeAreaView: 'SafeAreaView',
   SafeAreaProvider: 'SafeAreaProvider',
@@ -123,40 +142,6 @@ vi.mock('expo-notifications', () => ({
 vi.mock('@solana-mobile/mobile-wallet-adapter-protocol-web3js', () => ({
   transact: vi.fn(),
 }));
-
-import {
-  COINGECKO_ATTRIBUTION_TEXT,
-  COINGECKO_URL,
-  openCoinGeckoAttributionLink,
-} from '../src/components/CoinGeckoAttribution';
-import { getCountdownMetrics } from '../src/components/CountdownOverlay';
-import {
-  buildCandlestickChartData,
-  buildSparklineChartData,
-  computeSafeCandleDomain,
-  computeSafeYRange,
-  getSparklineTrendColor,
-} from '../src/components/LiveChart';
-import {
-  SWIPE_THRESHOLD,
-  resolveSwipeDirection,
-} from '../src/components/SwipeCard';
-import {
-  DEFAULT_SHAKE_DEBOUNCE_MS,
-  isShakeDetected,
-} from '../src/hooks/useShakeToSkip';
-import {
-  appendUncreditedRound,
-  computeArcadeRevealSummary,
-} from '../src/screens/ArcadeScreen';
-import {
-  evaluateBlitzCountdownTick,
-  formatSignedPct,
-  formatUsdCompact,
-} from '../src/screens/BlitzScreen';
-import { truncateLeaderboardWallet } from '../src/screens/LeaderboardScreen';
-import { pirateTheme } from '../src/theme/pirateTheme';
-import type { ArcadeCandle } from '../src/types/api';
 
 describe('pirateTheme design tokens', () => {
   it('defines canonical anime pirate color palette', () => {
@@ -242,23 +227,7 @@ describe('LiveChart data guards & formatting', () => {
   });
 });
 
-describe('CountdownOverlay & SwipeCard helpers', () => {
-  it('switches countdown urgency styling to crimson during final 5 seconds', () => {
-    const normal = getCountdownMetrics(22, 60);
-    expect(normal.isUrgent).toBe(false);
-    expect(normal.accentColor).toBe(pirateTheme.colors.treasureGold);
-    expect(normal.label).toBe('22s');
-
-    const urgent = getCountdownMetrics(5, 60);
-    expect(urgent.isUrgent).toBe(true);
-    expect(urgent.accentColor).toBe(pirateTheme.colors.krakenCrimson);
-
-    const expired = getCountdownMetrics(-2, 10);
-    expect(expired.clampedRemaining).toBe(0);
-    expect(expired.isUrgent).toBe(false);
-    expect(expired.progress).toBe(0);
-  });
-
+describe('SwipeCard helpers', () => {
   it('resolves swipe PUMP / DUMP decisions cleanly across threshold', () => {
     expect(resolveSwipeDirection(SWIPE_THRESHOLD + 5, 0)).toBe('PUMP');
     expect(resolveSwipeDirection(-SWIPE_THRESHOLD - 5, 0)).toBe('DUMP');

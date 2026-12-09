@@ -1,0 +1,12 @@
+{
+  "name": "tab-bounties",
+  "file": "tab-bounties.png",
+  "frameWidth": 120,
+  "frameHeight": 120,
+  "columns": 3,
+  "rows": 4,
+  "frames": 10,
+  "fps": 15,
+  "loop": false,
+  "loopFrom": 0
+}

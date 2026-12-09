@@ -13,16 +13,22 @@ export const ENV: MobilePublicConfig = {
     ? rawApiUrl.replace('://10.0.2.2', '://localhost')
     : rawApiUrl,
   solanaRpcUrl: process.env.EXPO_PUBLIC_SOLANA_RPC_URL || 'https://api.devnet.solana.com',
-  vaultPublicKey:
-    process.env.EXPO_PUBLIC_VAULT_PUBLIC_KEY || '11111111111111111111111111111111',
+  // No default on purpose: a placeholder address here would silently receive real wagers.
+  vaultPublicKey: (process.env.EXPO_PUBLIC_VAULT_PUBLIC_KEY ?? '').trim(),
 };
+
+/** False when the build was made without EXPO_PUBLIC_VAULT_PUBLIC_KEY; wagers are refused. */
+export function isVaultConfigured(): boolean {
+  return ENV.vaultPublicKey.length >= 32 && !/^1+$/.test(ENV.vaultPublicKey);
+}
 
 export const SOLANA_CONSTANTS = {
   SPL_MEMO_PROGRAM_ID: 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
   BLITZ_WAGER_LAMPORTS: 50_000_000,
   BLITZ_WIN_PAYOUT_LAMPORTS: 95_000_000,
   BLITZ_TIE_REFUND_LAMPORTS: 50_000_000,
-  AIRDROP_LAMPORTS: 1_000_000_000,
+  /** Wager plus a margin for the transaction fee. */
+  BLITZ_MIN_BALANCE_LAMPORTS: 50_010_000,
   MWA_CHAIN: 'solana:devnet' as const,
 } as const;
 

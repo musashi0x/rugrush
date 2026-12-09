@@ -1,0 +1,12 @@
+{
+  "name": "flag-wave",
+  "file": "flag-wave.png",
+  "frameWidth": 144,
+  "frameHeight": 120,
+  "columns": 3,
+  "rows": 3,
+  "frames": 8,
+  "fps": 10,
+  "loop": true,
+  "loopFrom": 0
+}

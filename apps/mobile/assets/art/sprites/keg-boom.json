@@ -1,0 +1,12 @@
+{
+  "name": "keg-boom",
+  "file": "keg-boom.png",
+  "frameWidth": 256,
+  "frameHeight": 256,
+  "columns": 3,
+  "rows": 4,
+  "frames": 12,
+  "fps": 18,
+  "loop": false,
+  "loopFrom": 0
+}
