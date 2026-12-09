@@ -47,3 +47,8 @@ CREATE TABLE IF NOT EXISTS arcade_rounds (
 CREATE INDEX IF NOT EXISTS idx_blitz_wallet ON blitz_bets(wallet_address, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_blitz_status ON blitz_bets(status, expires_at);
 CREATE INDEX IF NOT EXISTS idx_users_points ON users(total_points DESC);
+
+CREATE TABLE IF NOT EXISTS used_nonces (
+  nonce_key TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL
+);

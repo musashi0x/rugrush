@@ -158,9 +158,8 @@ function extractMemoText(
   ix: ParsedInstruction | PartiallyDecodedInstruction | Record<string, any>
 ): string | null {
   const programId = getInstructionProgramId(ix);
-  const program = (ix as { program?: string }).program;
 
-  if (program !== 'spl-memo' && programId !== SPL_MEMO_PROGRAM_ID) {
+  if (programId !== SPL_MEMO_PROGRAM_ID) {
     return null;
   }
 

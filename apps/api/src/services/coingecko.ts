@@ -200,7 +200,7 @@ export async function getTokenSecurityInfo(
     };
 
     await env.CACHE.put(key, JSON.stringify(normalized), {
-      expirationTtl: TOKEN_INFO_TTL_SECONDS,
+      expirationTtl: TOKEN_INFO_TTL_SECONDS * 2,
     });
 
     return {
@@ -542,9 +542,11 @@ export async function getArcadeOhlcv(
     candles: buildStaticCandles(selectedPool, timeframe),
   };
 
-  await env.CACHE.put(cacheKey, JSON.stringify(fallbackPayload), {
-    expirationTtl: OHLCV_TTL_SECONDS,
-  });
+  if (!env.COINGECKO_API_KEY) {
+    await env.CACHE.put(cacheKey, JSON.stringify(fallbackPayload), {
+      expirationTtl: OHLCV_TTL_SECONDS,
+    });
+  }
 
   return fallbackPayload;
 }

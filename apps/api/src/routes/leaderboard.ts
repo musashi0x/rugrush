@@ -237,6 +237,10 @@ leaderboardRoutes.post('/submit', requireAuth, async (c) => {
     }
   }
 
+  if (roundsCredited === 0) {
+    return c.json({ error: 'Rounds were already credited' }, 409);
+  }
+
   const now = Date.now();
   await c.env.DB.prepare(
     `UPDATE users

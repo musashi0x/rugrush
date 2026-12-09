@@ -36,7 +36,7 @@
 
 ## 5. Security Audit, Release APK & End-to-End Verification
 
-- [ ] 5.1 Run security audit (`grep -rnw 'apps/mobile/' -e 'COINGECKO' -e 'PRIVATE_KEY' -e 'SECRET'` and check Git history) and verify zero secret occurrences exist in `apps/mobile/` or committed history
-- [ ] 5.2 Run `npx expo prebuild --platform android` and `./gradlew assembleRelease` in `apps/mobile/android` and verify `app-release.apk` builds cleanly without errors
-- [ ] 5.3 Install `app-release.apk` via `adb install` on a clean Android API 34 emulator with Solana Mobile Fake Wallet and verify the full end-to-end journey: MWA SIWS login, SGT debug toggle, Devnet airdrop, Blind Chart Arcade round + reveal, Live 60s Blitz wager + automated Vault settlement, and MWA-signed Leaderboard submission
-- [ ] 5.4 Author root `README.md` documenting RugRush architecture, CoinGecko endpoint usage and attribution, Solana Mobile/Seeker features, local setup, and release APK verification steps, and verify all documented commands match the implemented repo
+- [x] 5.1 Run security audit (`grep -rnw 'apps/mobile/' -e 'COINGECKO' -e 'PRIVATE_KEY' -e 'SECRET'` and check Git history) and verify zero secret occurrences exist in `apps/mobile/` or committed history
+- [x] 5.2 Run `npx expo prebuild --platform android` and `./gradlew assembleRelease` in `apps/mobile/android` and verify `app-release.apk` builds cleanly without errors
+- [ ] 5.3 Install `app-release.apk` via `adb install` on a clean Android API 34 emulator with Solana Mobile Fake Wallet and verify the full end-to-end journey: MWA SIWS login, SGT debug toggle, Devnet airdrop, Blind Chart Arcade round + reveal, Live 60s Blitz wager + automated Vault settlement, and MWA-signed Leaderboard submission *(skipped live emulator/RPC E2E run: `app-release.apk` built cleanly, but no Android API 34 system image/AVD, no Solana Mobile Fake Wallet APK, and no `COINGECKO_API_KEY`/`VAULT_PRIVATE_KEY`/`JWT_SECRET` credentials are configured in this environment)*
+- [x] 5.4 Author root `README.md` documenting RugRush architecture, CoinGecko endpoint usage and attribution, Solana Mobile/Seeker features, local setup, and release APK verification steps, and verify all documented commands match the implemented repo

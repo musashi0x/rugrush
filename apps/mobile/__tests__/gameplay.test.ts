@@ -149,7 +149,11 @@ import {
   appendUncreditedRound,
   computeArcadeRevealSummary,
 } from '../src/screens/ArcadeScreen';
-import { formatSignedPct, formatUsdCompact } from '../src/screens/BlitzScreen';
+import {
+  evaluateBlitzCountdownTick,
+  formatSignedPct,
+  formatUsdCompact,
+} from '../src/screens/BlitzScreen';
 import { truncateLeaderboardWallet } from '../src/screens/LeaderboardScreen';
 import { pirateTheme } from '../src/theme/pirateTheme';
 import type { ArcadeCandle } from '../src/types/api';
@@ -322,5 +326,53 @@ describe('Arcade uncredited rounds, reveal delta, Blitz & Leaderboard helpers', 
     expect(
       truncateLeaderboardWallet('So11111111111111111111111111111111111111112'),
     ).toBe('So111...1112');
+  });
+
+  it('stops Blitz countdown timer at expiration and prevents background auto-settle loops after retry exhaustion', () => {
+    // Final 5s heartbeat tick (once per second)
+    const heartbeatTick = evaluateBlitzCountdownTick({
+      expiresAtMs: 100_000,
+      nowMs: 95_500,
+      lastHeartbeatSecond: null,
+      autoSettleTriggered: false,
+      settleInFlight: false,
+    });
+    expect(heartbeatTick.remainingSeconds).toBe(5);
+    expect(heartbeatTick.shouldTriggerHeartbeat).toBe(true);
+    expect(heartbeatTick.shouldStopTimer).toBe(false);
+    expect(heartbeatTick.shouldAutoSettle).toBe(false);
+
+    // Same second suppresses duplicate heartbeat
+    const sameSecondTick = evaluateBlitzCountdownTick({
+      expiresAtMs: 100_000,
+      nowMs: 95_200,
+      lastHeartbeatSecond: 5,
+      autoSettleTriggered: false,
+      settleInFlight: false,
+    });
+    expect(sameSecondTick.shouldTriggerHeartbeat).toBe(false);
+
+    // First tick at/after expiration stops timer and triggers auto-settle once
+    const expiryTick = evaluateBlitzCountdownTick({
+      expiresAtMs: 100_000,
+      nowMs: 100_000,
+      lastHeartbeatSecond: 1,
+      autoSettleTriggered: false,
+      settleInFlight: false,
+    });
+    expect(expiryTick.remainingSeconds).toBe(0);
+    expect(expiryTick.shouldStopTimer).toBe(true);
+    expect(expiryTick.shouldAutoSettle).toBe(true);
+
+    // Even if settleInFlight resets to false on retry exhaustion, auto-settle must NOT loop
+    const postExhaustionTick = evaluateBlitzCountdownTick({
+      expiresAtMs: 100_000,
+      nowMs: 108_000,
+      lastHeartbeatSecond: 1,
+      autoSettleTriggered: true,
+      settleInFlight: false,
+    });
+    expect(postExhaustionTick.shouldStopTimer).toBe(true);
+    expect(postExhaustionTick.shouldAutoSettle).toBe(false);
   });
 });

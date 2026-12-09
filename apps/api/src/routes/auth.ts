@@ -11,6 +11,7 @@ import type { AppEnv, UserProfile, UserRow } from '../types';
 const SIGN_IN_STATEMENT =
   'Sign in to RugRush Arcade. This request will not trigger a blockchain transaction or cost any gas fees.';
 const NONCE_TTL_SECONDS = 300;
+const inflightNonces = new Set<string>();
 
 function toUserProfile(row: UserRow): UserProfile {
   return {
@@ -89,9 +90,6 @@ authRoutes.post('/verify', async (c) => {
     return c.json({ error: 'Missing, expired, or replayed nonce' }, 401);
   }
 
-  // Single-use nonce: delete immediately
-  await c.env.CACHE.delete(nonceKey);
-
   let issuedAt = 0;
   try {
     const parsed = JSON.parse(rawNonce) as { issued_at?: number };
@@ -108,6 +106,28 @@ authRoutes.post('/verify', async (c) => {
   const isValidSig = verifyEd25519Signature(walletAddress, expectedMessage, signature);
   if (!isValidSig) {
     return c.json({ error: 'Invalid Ed25519 signature' }, 401);
+  }
+
+  // Atomically claim single-use redemption across concurrent callers
+  if (inflightNonces.has(nonceKey)) {
+    return c.json({ error: 'Nonce already used' }, 401);
+  }
+  inflightNonces.add(nonceKey);
+
+  try {
+    try {
+      await c.env.DB.prepare(
+        'INSERT INTO used_nonces (nonce_key, expires_at) VALUES (?, ?)'
+      )
+        .bind(nonceKey, issuedAt + NONCE_TTL_SECONDS * 1000)
+        .run();
+    } catch {
+      return c.json({ error: 'Nonce already used' }, 401);
+    }
+
+    await c.env.CACHE.delete(nonceKey);
+  } finally {
+    inflightNonces.delete(nonceKey);
   }
 
   const hasSgtBool = await checkSeekerSgtOwnership(c.env, walletAddress, debugSgt);

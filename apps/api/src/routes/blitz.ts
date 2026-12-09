@@ -76,6 +76,10 @@ export async function settleSingleBet(
     };
   }
 
+  if (bet.payout_tx_sig?.startsWith('PENDING:')) {
+    throw new SettlementConflictError({ error: 'Settlement in progress' });
+  }
+
   if (Date.now() < bet.expires_at) {
     throw new SettlementConflictError({
       error: 'Round has not expired',
@@ -92,98 +96,121 @@ export async function settleSingleBet(
   await env.CACHE.put(lockKey, '1', { expirationTtl: SETTLE_LOCK_TTL_SECONDS });
 
   try {
-    // 1. Strict live CoinGecko lookup (bypasses KV cache, max 2s timeout)
-    const { price_usd: exitPrice } = await getSettlementPrice(env, bet.token_address);
+    // 1. Atomic D1 claim before calling CoinGecko or Vault SOL transfer
+    const claimToken = `PENDING:${crypto.randomUUID()}`;
+    const claimResult = await env.DB.prepare(
+      `UPDATE blitz_bets
+       SET payout_tx_sig = ?
+       WHERE id = ? AND status = 'ACTIVE' AND payout_tx_sig IS NULL`
+    )
+      .bind(claimToken, bet.id)
+      .run();
 
-    // 2. Re-read status === 'ACTIVE' immediately before broadcasting any Vault SOL transfer
-    const freshBet = await env.DB.prepare('SELECT * FROM blitz_bets WHERE id = ?')
-      .bind(bet.id)
-      .first<BlitzBetRow>();
+    if (Number(claimResult.meta?.changes ?? 0) !== 1) {
+      const current = await env.DB.prepare('SELECT * FROM blitz_bets WHERE id = ?')
+        .bind(bet.id)
+        .first<BlitzBetRow>();
 
-    if (!freshBet) {
-      throw new Error('Bet disappeared during settlement');
+      if (current && current.status !== 'ACTIVE') {
+        const user = await env.DB.prepare(
+          'SELECT current_streak FROM users WHERE wallet_address = ?'
+        )
+          .bind(current.wallet_address)
+          .first<{ current_streak: number }>();
+
+        return {
+          bet_id: current.id,
+          status: current.status,
+          entry_price: current.entry_price,
+          exit_price: current.exit_price ?? current.entry_price,
+          payout_tx_sig: current.payout_tx_sig,
+          points_awarded: current.points_awarded,
+          current_streak: Number(user?.current_streak ?? 0),
+        };
+      }
+
+      throw new SettlementConflictError({ error: 'Settlement in progress' });
     }
 
-    if (freshBet.status !== 'ACTIVE') {
-      const user = await env.DB.prepare(
-        'SELECT current_streak FROM users WHERE wallet_address = ?'
-      )
-        .bind(freshBet.wallet_address)
-        .first<{ current_streak: number }>();
-
-      return {
-        bet_id: freshBet.id,
-        status: freshBet.status,
-        entry_price: freshBet.entry_price,
-        exit_price: freshBet.exit_price ?? freshBet.entry_price,
-        payout_tx_sig: freshBet.payout_tx_sig,
-        points_awarded: freshBet.points_awarded,
-        current_streak: Number(user?.current_streak ?? 0),
-      };
-    }
-
-    const user = await env.DB.prepare('SELECT * FROM users WHERE wallet_address = ?')
-      .bind(freshBet.wallet_address)
-      .first<UserRow>();
-
-    const hasSgt =
-      user?.has_seeker_sgt === 1 ||
-      (env.ENVIRONMENT === 'development' && options?.debugSgt === true);
-    const seekerMultiplier = hasSgt ? 2 : 1;
-
-    const isWin =
-      (freshBet.direction === 'PUMP' && exitPrice > freshBet.entry_price) ||
-      (freshBet.direction === 'DUMP' && exitPrice < freshBet.entry_price);
-    const isTie = exitPrice === freshBet.entry_price;
-
-    const nextStatus: Exclude<BlitzStatus, 'ACTIVE'> = isWin
-      ? 'WON'
-      : isTie
-      ? 'TIE'
-      : 'LOST';
-    const pointsAwarded = nextStatus === 'WON' ? 100 * seekerMultiplier : 0;
-
-    // 3. Vault SOL transfer for WIN / TIE
+    let exitPrice: number;
+    let nextStatus: Exclude<BlitzStatus, 'ACTIVE'>;
+    let pointsAwarded: number;
     let payoutTxSig: string | null = null;
-    if (nextStatus === 'WON') {
-      payoutTxSig = await sendVaultSolTransfer(
-        env,
-        freshBet.wallet_address,
-        WIN_PAYOUT_LAMPORTS
-      );
-    } else if (nextStatus === 'TIE') {
-      payoutTxSig = await sendVaultSolTransfer(
-        env,
-        freshBet.wallet_address,
-        TIE_REFUND_LAMPORTS
-      );
+    let user: UserRow | null = null;
+
+    try {
+      // 2. Strict live CoinGecko lookup (bypasses KV cache, max 2s timeout)
+      const priceResult = await getSettlementPrice(env, bet.token_address);
+      exitPrice = priceResult.price_usd;
+
+      user = await env.DB.prepare('SELECT * FROM users WHERE wallet_address = ?')
+        .bind(bet.wallet_address)
+        .first<UserRow>();
+
+      const hasSgt =
+        user?.has_seeker_sgt === 1 ||
+        (env.ENVIRONMENT === 'development' && options?.debugSgt === true);
+      const seekerMultiplier = hasSgt ? 2 : 1;
+
+      const isWin =
+        (bet.direction === 'PUMP' && exitPrice > bet.entry_price) ||
+        (bet.direction === 'DUMP' && exitPrice < bet.entry_price);
+      const isTie = exitPrice === bet.entry_price;
+
+      nextStatus = isWin ? 'WON' : isTie ? 'TIE' : 'LOST';
+      pointsAwarded = nextStatus === 'WON' ? 100 * seekerMultiplier : 0;
+
+      // 3. Vault SOL transfer for WIN / TIE
+      if (nextStatus === 'WON') {
+        payoutTxSig = await sendVaultSolTransfer(
+          env,
+          bet.wallet_address,
+          WIN_PAYOUT_LAMPORTS
+        );
+      } else if (nextStatus === 'TIE') {
+        payoutTxSig = await sendVaultSolTransfer(
+          env,
+          bet.wallet_address,
+          TIE_REFUND_LAMPORTS
+        );
+      }
+    } catch (err) {
+      // Release D1 claim if price lookup or Vault transfer fails so retry/cron can settle later
+      await env.DB.prepare(
+        `UPDATE blitz_bets
+         SET payout_tx_sig = NULL
+         WHERE id = ? AND status = 'ACTIVE' AND payout_tx_sig = ?`
+      )
+        .bind(bet.id, claimToken)
+        .run();
+      throw err;
     }
 
-    // 4. Atomic D1 update checking meta.changes === 1
+    // 4. Finalize atomic D1 update checking status = 'ACTIVE' AND payout_tx_sig = claimToken
     const updateRes = await env.DB.prepare(
       `UPDATE blitz_bets
        SET status = ?, exit_price = ?, payout_tx_sig = ?, points_awarded = ?
-       WHERE id = ? AND status = 'ACTIVE'`
+       WHERE id = ? AND status = 'ACTIVE' AND payout_tx_sig = ?`
     )
-      .bind(nextStatus, exitPrice, payoutTxSig, pointsAwarded, freshBet.id)
+      .bind(nextStatus, exitPrice, payoutTxSig, pointsAwarded, bet.id, claimToken)
       .run();
 
     const changes = Number(updateRes.meta?.changes ?? 0);
     if (changes !== 1) {
       const racedBet = await env.DB.prepare('SELECT * FROM blitz_bets WHERE id = ?')
-        .bind(freshBet.id)
+        .bind(bet.id)
         .first<BlitzBetRow>();
       const racedUser = await env.DB.prepare(
         'SELECT current_streak FROM users WHERE wallet_address = ?'
       )
-        .bind(freshBet.wallet_address)
+        .bind(bet.wallet_address)
         .first<{ current_streak: number }>();
 
       return {
-        bet_id: freshBet.id,
+        bet_id: bet.id,
         status:
           racedBet && racedBet.status !== 'ACTIVE' ? racedBet.status : nextStatus,
-        entry_price: freshBet.entry_price,
+        entry_price: bet.entry_price,
         exit_price: racedBet?.exit_price ?? exitPrice,
         payout_tx_sig: racedBet?.payout_tx_sig ?? payoutTxSig,
         points_awarded: racedBet?.points_awarded ?? pointsAwarded,
@@ -203,7 +230,7 @@ export async function settleSingleBet(
          SET current_streak = ?, best_streak = ?, total_points = total_points + ?, wins = wins + 1, updated_at = ?
          WHERE wallet_address = ?`
       )
-        .bind(newStreak, newBest, pointsAwarded, now, freshBet.wallet_address)
+        .bind(newStreak, newBest, pointsAwarded, now, bet.wallet_address)
         .run();
       await env.CACHE.delete('leaderboard:top50');
     } else if (nextStatus === 'LOST') {
@@ -213,23 +240,23 @@ export async function settleSingleBet(
          SET current_streak = 0, losses = losses + 1, updated_at = ?
          WHERE wallet_address = ?`
       )
-        .bind(now, freshBet.wallet_address)
+        .bind(now, bet.wallet_address)
         .run();
       await env.CACHE.delete('leaderboard:top50');
     }
 
     // 6. Dispatch Expo Push Notification if user registered a token
     await sendBlitzSettlementNotification(user?.expo_push_token, {
-      betId: freshBet.id,
-      tokenSymbol: freshBet.token_symbol,
+      betId: bet.id,
+      tokenSymbol: bet.token_symbol,
       status: nextStatus,
       pointsAwarded,
     });
 
     return {
-      bet_id: freshBet.id,
+      bet_id: bet.id,
       status: nextStatus,
-      entry_price: freshBet.entry_price,
+      entry_price: bet.entry_price,
       exit_price: exitPrice,
       payout_tx_sig: payoutTxSig,
       points_awarded: pointsAwarded,
@@ -244,7 +271,7 @@ export async function settleExpiredBets(env: Bindings): Promise<number> {
   const now = Date.now();
   const expired = await env.DB.prepare(
     `SELECT * FROM blitz_bets
-     WHERE status = 'ACTIVE' AND expires_at <= ?
+     WHERE status = 'ACTIVE' AND expires_at <= ? AND payout_tx_sig IS NULL
      ORDER BY expires_at ASC
      LIMIT 25`
   )

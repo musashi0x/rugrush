@@ -63,6 +63,38 @@ export function formatSignedPct(pct: number): string {
   return `${prefix}${pct.toFixed(2)}%`;
 }
 
+export interface BlitzCountdownTickResult {
+  remainingSeconds: number;
+  shouldTriggerHeartbeat: boolean;
+  shouldStopTimer: boolean;
+  shouldAutoSettle: boolean;
+}
+
+export function evaluateBlitzCountdownTick(params: {
+  expiresAtMs: number;
+  nowMs: number;
+  lastHeartbeatSecond: number | null;
+  autoSettleTriggered: boolean;
+  settleInFlight: boolean;
+}): BlitzCountdownTickResult {
+  const msLeft = params.expiresAtMs - params.nowMs;
+  const remainingSeconds = Math.max(0, Math.ceil(msLeft / 1000));
+  const shouldTriggerHeartbeat =
+    remainingSeconds > 0 &&
+    remainingSeconds <= 5 &&
+    params.lastHeartbeatSecond !== remainingSeconds;
+  const shouldStopTimer = msLeft <= 0;
+  const shouldAutoSettle =
+    msLeft <= 0 && !params.autoSettleTriggered && !params.settleInFlight;
+
+  return {
+    remainingSeconds,
+    shouldTriggerHeartbeat,
+    shouldStopTimer,
+    shouldAutoSettle,
+  };
+}
+
 function truncateAddress(address: string): string {
   if (address.length <= 12) return address;
   return `${address.slice(0, 6)}...${address.slice(-4)}`;
@@ -256,34 +288,59 @@ function BlitzScreenContent({
     [debugSgtEnabled, refreshProfile, user],
   );
 
+  const executeSettleRef = useRef(executeSettle);
+  executeSettleRef.current = executeSettle;
+
   // Active 60s countdown + final-5s heartbeat haptics + auto-settle at t >= expires_at
   useEffect(() => {
     if (!activeRound) return;
 
     settleStartedRef.current = false;
     lastHeartbeatSecondRef.current = null;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let autoSettleTriggered = false;
 
     const updateTick = () => {
-      const msLeft = activeRound.expiresAt - Date.now();
-      const secs = Math.max(0, Math.ceil(msLeft / 1000));
-      setRemainingSeconds(secs);
+      const tick = evaluateBlitzCountdownTick({
+        expiresAtMs: activeRound.expiresAt,
+        nowMs: Date.now(),
+        lastHeartbeatSecond: lastHeartbeatSecondRef.current,
+        autoSettleTriggered,
+        settleInFlight: settleStartedRef.current,
+      });
 
-      if (secs > 0 && secs <= 5 && lastHeartbeatSecondRef.current !== secs) {
-        lastHeartbeatSecondRef.current = secs;
+      setRemainingSeconds(tick.remainingSeconds);
+
+      if (tick.shouldTriggerHeartbeat) {
+        lastHeartbeatSecondRef.current = tick.remainingSeconds;
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(
           () => {},
         );
       }
 
-      if (msLeft <= 0 && !settleStartedRef.current) {
-        void executeSettle(activeRound);
+      if (tick.shouldStopTimer && timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+
+      if (tick.shouldAutoSettle) {
+        autoSettleTriggered = true;
+        void executeSettleRef.current(activeRound);
       }
     };
 
     updateTick();
-    const timer = setInterval(updateTick, 500);
-    return () => clearInterval(timer);
-  }, [activeRound, executeSettle]);
+    if (!autoSettleTriggered) {
+      timer = setInterval(updateTick, 500);
+    }
+
+    return () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+  }, [activeRound]);
 
   // 3-second CoinGecko proxy price polling during active Blitz round
   useEffect(() => {
