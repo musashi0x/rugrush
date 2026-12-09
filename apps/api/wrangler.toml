@@ -1,0 +1,23 @@
+name = "rugrush-api"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+ENVIRONMENT = "development"
+SOLANA_RPC_URL = "https://api.devnet.solana.com"
+VAULT_PUBLIC_KEY = "11111111111111111111111111111111"
+SGT_MINT_ADDRESSES = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rugrush-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "00000000000000000000000000000000"
+
+[triggers]
+crons = ["* * * * *"]

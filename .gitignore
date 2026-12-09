@@ -1,5 +1,34 @@
+# OS & Editor
 .DS_Store
+
+# Environment & Secrets (NEVER commit secrets)
 .env
 .env.*
 !.env.example
+.dev.vars
+.dev.vars.*
+
+# Android Keystores & Signing Credentials
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Dependencies & Build Artifacts
 node_modules/
+dist/
+apps/api/dist/
+apps/api/.wrangler/
+.wrangler/
+.expo/
+*.tsbuildinfo
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*

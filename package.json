@@ -1,0 +1,19 @@
+{
+  "name": "rugrush-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/api",
+    "apps/mobile"
+  ],
+  "scripts": {
+    "dev:api": "npm --prefix apps/api run dev",
+    "dev:mobile": "npm --prefix apps/mobile run start",
+    "typecheck:api": "npm --prefix apps/api run typecheck",
+    "typecheck:mobile": "npm --prefix apps/mobile run typecheck",
+    "typecheck": "npm run typecheck:api && npm run typecheck:mobile",
+    "test:api": "npm --prefix apps/api test --if-present",
+    "test:mobile": "npm --prefix apps/mobile test --if-present",
+    "test": "npm run test:api && npm run test:mobile"
+  }
+}

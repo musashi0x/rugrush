@@ -2,10 +2,10 @@
 
 ## 1. Monorepo & Environment Setup
 
-- [ ] 1.1 Scaffold `apps/mobile` via `npx solana-mobile@latest create` (Expo React Native TypeScript template) and verify the generated Android project structure and `package.json` install cleanly
-- [ ] 1.2 Scaffold `apps/api` via `npm create hono@latest` (`cloudflare-workers` TypeScript profile), enable `nodejs_compat` in `wrangler.toml`, and verify `wrangler dev` starts cleanly
-- [ ] 1.3 Configure root monorepo `package.json`, `.env.example` (non-sensitive templates only), and `.gitignore` (excluding `.env`, `.dev.vars`, Wrangler secret overrides, and Android release keystores), and verify `git status` shows no ignored secret artifacts
-- [ ] 1.4 Verify Android SDK platform-tools (`adb devices`), Node v18+, and an Android API 34 emulator equipped with the Solana Mobile Fake Wallet APK are reachable for MWA testing
+- [x] 1.1 Scaffold `apps/mobile` via `npx solana-mobile@latest create` (Expo React Native TypeScript template) and verify the generated Android project structure and `package.json` install cleanly
+- [x] 1.2 Scaffold `apps/api` via `npm create hono@latest` (`cloudflare-workers` TypeScript profile), enable `nodejs_compat` in `wrangler.toml`, and verify `wrangler dev` starts cleanly
+- [x] 1.3 Configure root monorepo `package.json`, `.env.example` (non-sensitive templates only), and `.gitignore` (excluding `.env`, `.dev.vars`, Wrangler secret overrides, and Android release keystores), and verify `git status` shows no ignored secret artifacts
+- [ ] 1.4 Verify Android SDK platform-tools (`adb devices`), Node v18+, and an Android API 34 emulator equipped with the Solana Mobile Fake Wallet APK are reachable for MWA testing *(partial: Node v22.21.1, Java 21.0.10, `adb` 37.0.0, and `platforms/android-34` verified; no API 34 system image/AVD, no booted emulator in `adb devices`, and no Solana Mobile Fake Wallet APK are present in this environment)*
 
 ## 2. Backend API, D1 Schema & CoinGecko Proxy (`apps/api`)
 
