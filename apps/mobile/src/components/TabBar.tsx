@@ -1,0 +1,138 @@
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { pirateTheme } from '../theme/pirateTheme';
+import { Sprite, spriteHeight } from './art/Sprite';
+import { SPRITES, type SpriteName, type SpriteSheet } from './art/sprites';
+
+const { colors, type } = pirateTheme;
+const WAVE_TILE = 240;
+
+export interface TabSpec<T extends string> {
+  id: T;
+  label: string;
+  sprite: SpriteName;
+}
+
+export interface TabBarProps<T extends string> {
+  tabs: readonly TabSpec<T>[];
+  selected: T;
+  onSelect: (tab: T) => void;
+  bottomInset: number;
+  /** Small status light on one tab (wallet connected). */
+  badge?: { tab: T; color: string } | null;
+}
+
+/**
+ * The dock is the waterline: a strip of rolling sea runs along its top edge and the hull
+ * colour fills everything beneath. Each icon is a short hand-drawn animation that plays once
+ * when its tab is chosen and rests on its neutral pose otherwise.
+ */
+export function TabBar<T extends string>({
+  tabs,
+  selected,
+  onSelect,
+  bottomInset,
+  badge,
+}: TabBarProps<T>) {
+  const { width } = useWindowDimensions();
+  // Bumped on every selection so re-selecting after a round trip replays the icon
+  const [playSeq, setPlaySeq] = useState(0);
+
+  const strip: SpriteSheet = SPRITES.seaStrip;
+  const stripHeight = spriteHeight('seaStrip', WAVE_TILE);
+  // Rows below `solidFrom` are plain hull colour; tuck them behind the dock itself
+  const solidFrom = strip.meta?.solidFrom ?? strip.frameHeight;
+  const overlap = Math.floor(stripHeight * (1 - solidFrom / strip.frameHeight));
+
+  return (
+    <View>
+      <Sprite
+        name="seaStrip"
+        width={WAVE_TILE}
+        repeatX={Math.ceil(width / WAVE_TILE) + 1}
+        style={{ marginBottom: -overlap }}
+      />
+      <View
+        style={[styles.dock, { paddingBottom: Math.max(bottomInset, 6) }]}
+        accessibilityRole="tablist"
+      >
+        {tabs.map((tab) => {
+          const active = tab.id === selected;
+          return (
+            <Pressable
+              key={tab.id}
+              style={styles.tab}
+              onPress={() => {
+                if (active) return;
+                setPlaySeq((n) => n + 1);
+                onSelect(tab.id);
+              }}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={tab.label}
+              android_ripple={{ color: 'rgba(255,255,255,0.06)', borderless: true, radius: 44 }}
+            >
+              <View style={[styles.iconBox, active && styles.iconBoxActive]}>
+                {active ? (
+                  <Sprite name={tab.sprite} width={38} playKey={playSeq} />
+                ) : (
+                  <Sprite name={tab.sprite} width={30} frame={0} style={styles.iconIdle} />
+                )}
+                {badge && badge.tab === tab.id ? (
+                  <View style={[styles.badge, { backgroundColor: badge.color }]} />
+                ) : null}
+              </View>
+              <Text style={[styles.label, active && styles.labelActive]}>{tab.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  dock: {
+    flexDirection: 'row',
+    backgroundColor: colors.pirateHull,
+    paddingTop: 2,
+  },
+  tab: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 1,
+    paddingBottom: 4,
+  },
+  iconBox: {
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  // The chosen icon rides a little higher, up into the waves
+  iconBoxActive: {
+    transform: [{ translateY: -6 }],
+  },
+  iconIdle: {
+    opacity: 0.5,
+  },
+  badge: {
+    position: 'absolute',
+    top: 4,
+    right: -6,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: colors.ink,
+  },
+  label: {
+    ...type.label,
+    fontSize: 12,
+    lineHeight: 15,
+    color: colors.slate,
+  },
+  labelActive: {
+    color: colors.treasureGold,
+  },
+});

@@ -1,0 +1,12 @@
+{
+  "name": "keg",
+  "file": "keg.png",
+  "frameWidth": 128,
+  "frameHeight": 128,
+  "columns": 2,
+  "rows": 3,
+  "frames": 6,
+  "fps": 8,
+  "loop": true,
+  "loopFrom": 0
+}

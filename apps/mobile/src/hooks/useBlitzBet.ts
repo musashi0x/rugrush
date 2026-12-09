@@ -1,32 +1,69 @@
 import { useCallback, useState } from 'react';
 import { transact } from '@solana-mobile/mobile-wallet-adapter-protocol-web3js';
 import {
-  Connection,
   PublicKey,
   SystemProgram,
   Transaction,
   TransactionInstruction,
 } from '@solana/web3.js';
 import { Buffer } from 'buffer';
-import { APP_IDENTITY, ENV, SOLANA_CONSTANTS } from '../config/env';
+import { APP_IDENTITY, ENV, SOLANA_CONSTANTS, isVaultConfigured } from '../config/env';
 import { ApiError, apiClient } from '../services/apiClient';
-import type { BlitzBetResponse, Direction } from '../types/api';
+import {
+  clearPendingWager,
+  loadPendingWager,
+  savePendingWager,
+  type PendingWager,
+} from '../services/blitzSession';
+import { TimeoutError, describeError, withTimeout } from '../services/errors';
+import { getConnection, waitForSignature } from '../services/solanaRpc';
+import type { BlitzBetResponse, BlitzToken, Direction } from '../types/api';
 
 export interface PlaceBlitzBetParams {
-  tokenAddress: string;
-  tokenSymbol: string;
+  token: BlitzToken;
   direction: Direction;
   walletAddress: string;
   mwaAuthToken?: string | null;
   debugSgt?: boolean;
 }
 
+export type BlitzBetPhase = 'idle' | 'signing' | 'confirming' | 'registering';
+
+export interface PlacedBlitzBet {
+  bet: BlitzBetResponse;
+  token: BlitzToken;
+  direction: Direction;
+}
+
+/**
+ * The wager left the wallet (or may have) but the server has not registered the bet. The stake
+ * is NOT lost: the signature is saved on the device and `resumePendingWager` retries it.
+ */
+export class PendingWagerError extends Error {
+  public readonly wager: PendingWager;
+
+  constructor(message: string, wager: PendingWager) {
+    super(message);
+    this.name = 'PendingWagerError';
+    this.wager = wager;
+    Object.setPrototypeOf(this, PendingWagerError.prototype);
+  }
+}
+
 export interface UseBlitzBetReturn {
   isPlacingBet: boolean;
-  lastBet: BlitzBetResponse | null;
+  phase: BlitzBetPhase;
+  pendingWager: PendingWager | null;
   lastTxSignature: string | null;
   error: string | null;
-  placeBet: (params: PlaceBlitzBetParams) => Promise<BlitzBetResponse>;
+  placeBet: (params: PlaceBlitzBetParams) => Promise<PlacedBlitzBet>;
+  /** Retries the saved wager for this wallet, if any. Resolves null when there is none. */
+  resumePendingWager: (
+    walletAddress: string,
+    options?: { debugSgt?: boolean },
+  ) => Promise<PlacedBlitzBet | null>;
+  /** Forgets the saved wager (the player gives up on it). */
+  discardPendingWager: () => Promise<void>;
   clearError: () => void;
 }
 
@@ -60,27 +97,145 @@ export function buildBlitzWagerTransaction(params: {
   return tx;
 }
 
+/** Whether `POST /api/blitz/bet` is worth sending again for the same signature. */
+export function isRetryableBetError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return true;
+  if (err.status === 0 || err.status === 429 || err.status >= 500) return true;
+  // The server's RPC node may simply not have seen the transaction yet
+  return err.status === 400 && err.message.toLowerCase().includes('not found or not confirmed');
+}
+
+const REGISTER_BACKOFF_MS = [1_500, 3_000, 5_000, 8_000];
+const WALLET_SESSION_TIMEOUT_MS = 120_000;
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Registers an already-sent wager with the server, retrying transient failures.
+ * The endpoint is idempotent on the signature, so repeating it can never create two bets.
+ */
+export async function registerWagerWithRetry(
+  wager: PendingWager,
+  options: {
+    debugSgt?: boolean;
+    backoffMs?: number[];
+    post?: typeof apiClient.placeBlitzBet;
+    wait?: (ms: number) => Promise<void>;
+  } = {},
+): Promise<BlitzBetResponse> {
+  const backoff = options.backoffMs ?? REGISTER_BACKOFF_MS;
+  const post = options.post ?? ((payload) => apiClient.placeBlitzBet(payload));
+  const wait = options.wait ?? sleep;
+
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= backoff.length; attempt += 1) {
+    try {
+      return await post({
+        token_address: wager.token.token_address,
+        token_symbol: wager.token.symbol,
+        direction: wager.direction,
+        bet_tx_sig: wager.txSignature,
+        debug_sgt: options.debugSgt || undefined,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (!isRetryableBetError(err) || attempt === backoff.length) break;
+      await wait(backoff[attempt]);
+    }
+  }
+  throw lastErr;
+}
+
+/** Player-facing text for anything `placeBet` / `resumePendingWager` can throw. */
+export function describeBetError(err: unknown): string {
+  if (err instanceof PendingWagerError || err instanceof TimeoutError) {
+    return err.message;
+  }
+  if (err instanceof Error) {
+    if (
+      err.message.startsWith('This build has no prize vault') ||
+      err.message.endsWith('No SOL left your wallet.') ||
+      err.message.startsWith('Connect your Solana wallet')
+    ) {
+      return err.message;
+    }
+  }
+  return describeError(err, 'The wager could not be placed. Nothing was sent.');
+}
+
 export function useBlitzBet(): UseBlitzBetReturn {
-  const [isPlacingBet, setIsPlacingBet] = useState(false);
-  const [lastBet, setLastBet] = useState<BlitzBetResponse | null>(null);
+  const [phase, setPhase] = useState<BlitzBetPhase>('idle');
+  const [pendingWager, setPendingWager] = useState<PendingWager | null>(null);
   const [lastTxSignature, setLastTxSignature] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  /** Confirm on-chain (HTTP polling), then register with the server. */
+  const settleWagerWithServer = useCallback(
+    async (wager: PendingWager, debugSgt?: boolean): Promise<PlacedBlitzBet> => {
+      setPendingWager(wager);
+      setPhase('confirming');
+
+      const outcome = await waitForSignature(wager.txSignature, wager.lastValidBlockHeight, {
+        timeoutMs: 40_000,
+      });
+
+      if (outcome === 'failed' || outcome === 'expired') {
+        // Definitive: the transfer did not happen, so there is nothing to recover.
+        await clearPendingWager();
+        setPendingWager(null);
+        throw new Error(
+          outcome === 'failed'
+            ? 'The wager transaction failed on Devnet. No SOL left your wallet.'
+            : 'The wager never reached Devnet and has expired. No SOL left your wallet.',
+        );
+      }
+
+      setPhase('registering');
+      try {
+        const bet = await registerWagerWithRetry(wager, { debugSgt });
+        await clearPendingWager();
+        setPendingWager(null);
+        return { bet, token: wager.token, direction: wager.direction };
+      } catch (err) {
+        const reason = describeError(
+          err,
+          'The server could not register your wager yet.',
+        );
+        const updated: PendingWager = { ...wager, lastError: reason };
+        await savePendingWager(updated);
+        setPendingWager(updated);
+        throw new PendingWagerError(reason, updated);
+      }
+    },
+    [],
+  );
+
   const placeBet = useCallback(
-    async (params: PlaceBlitzBetParams): Promise<BlitzBetResponse> => {
+    async (params: PlaceBlitzBetParams): Promise<PlacedBlitzBet> => {
       if (!params.walletAddress) {
         const msg = 'Connect your Solana wallet before placing a Blitz wager.';
         setError(msg);
         throw new Error(msg);
       }
 
-      setIsPlacingBet(true);
       setError(null);
 
       try {
+        // Never sign a second wager while an earlier one is still unregistered.
+        const existing = await loadPendingWager(params.walletAddress);
+        if (existing) {
+          return await settleWagerWithServer(existing, params.debugSgt);
+        }
+
+        if (!isVaultConfigured()) {
+          throw new Error(
+            'This build has no prize vault configured (EXPO_PUBLIC_VAULT_PUBLIC_KEY), so wagers are disabled.',
+          );
+        }
+
+        setPhase('signing');
         const payerPubkey = new PublicKey(params.walletAddress);
         const vaultPubkey = new PublicKey(ENV.vaultPublicKey);
-        const connection = new Connection(ENV.solanaRpcUrl, 'confirmed');
+        const connection = getConnection();
 
         const {
           context: { slot: minContextSlot },
@@ -90,90 +245,114 @@ export function useBlitzBet(): UseBlitzBetReturn {
         const transaction = buildBlitzWagerTransaction({
           payer: payerPubkey,
           vault: vaultPubkey,
-          tokenAddress: params.tokenAddress,
+          tokenAddress: params.token.token_address,
           direction: params.direction,
           recentBlockhash: latestBlockhash.blockhash,
         });
 
-        const txSignature = await transact(async (wallet) => {
-          if (params.mwaAuthToken) {
-            try {
-              await wallet.authorize({
-                chain: SOLANA_CONSTANTS.MWA_CHAIN,
-                identity: APP_IDENTITY,
-                auth_token: params.mwaAuthToken,
-              });
-            } catch {
+        const txSignature = await withTimeout(
+          transact(async (wallet) => {
+            if (params.mwaAuthToken) {
+              try {
+                await wallet.authorize({
+                  chain: SOLANA_CONSTANTS.MWA_CHAIN,
+                  identity: APP_IDENTITY,
+                  auth_token: params.mwaAuthToken,
+                });
+              } catch {
+                await wallet.authorize({
+                  chain: SOLANA_CONSTANTS.MWA_CHAIN,
+                  identity: APP_IDENTITY,
+                });
+              }
+            } else {
               await wallet.authorize({
                 chain: SOLANA_CONSTANTS.MWA_CHAIN,
                 identity: APP_IDENTITY,
               });
             }
-          } else {
-            await wallet.authorize({
-              chain: SOLANA_CONSTANTS.MWA_CHAIN,
-              identity: APP_IDENTITY,
+
+            const signatures = await wallet.signAndSendTransactions({
+              transactions: [transaction],
+              minContextSlot,
+              commitment: 'confirmed',
             });
-          }
 
-          const signatures = await wallet.signAndSendTransactions({
-            transactions: [transaction],
-            minContextSlot,
-            commitment: 'confirmed',
-          });
+            if (!signatures[0]) {
+              throw new Error('Wallet returned no transaction signature.');
+            }
 
-          if (!signatures[0]) {
-            throw new Error('Wallet returned no transaction signature.');
-          }
-
-          return signatures[0];
-        });
-
-        setLastTxSignature(txSignature);
-
-        await connection.confirmTransaction(
-          {
-            signature: txSignature,
-            blockhash: latestBlockhash.blockhash,
-            lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
-          },
-          'confirmed',
+            return signatures[0];
+          }),
+          WALLET_SESSION_TIMEOUT_MS,
+          'The wallet did not answer in time. Nothing was sent — try again.',
         );
 
-        const betResponse = await apiClient.placeBlitzBet({
-          token_address: params.tokenAddress,
-          token_symbol: params.tokenSymbol,
+        // From here on SOL may have left the wallet: persist BEFORE any further network call.
+        const wager: PendingWager = {
+          txSignature,
+          walletAddress: params.walletAddress,
           direction: params.direction,
-          bet_tx_sig: txSignature,
-          debug_sgt: params.debugSgt || undefined,
-        });
+          token: params.token,
+          lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
+          createdAt: Date.now(),
+          lastError: null,
+        };
+        await savePendingWager(wager);
+        setLastTxSignature(txSignature);
 
-        setLastBet(betResponse);
-        return betResponse;
+        return await settleWagerWithServer(wager, params.debugSgt);
       } catch (err) {
-        const message =
-          err instanceof ApiError
-            ? err.message
-            : err instanceof Error
-              ? err.message
-              : 'Blitz wager transaction failed.';
+        const message = describeBetError(err);
         setError(message);
         throw err;
       } finally {
-        setIsPlacingBet(false);
+        setPhase('idle');
       }
     },
-    [],
+    [settleWagerWithServer],
   );
+
+  const resumePendingWager = useCallback(
+    async (
+      walletAddress: string,
+      options?: { debugSgt?: boolean },
+    ): Promise<PlacedBlitzBet | null> => {
+      const existing = await loadPendingWager(walletAddress);
+      if (!existing) {
+        setPendingWager(null);
+        return null;
+      }
+      setError(null);
+      try {
+        return await settleWagerWithServer(existing, options?.debugSgt);
+      } catch (err) {
+        setError(describeBetError(err));
+        throw err;
+      } finally {
+        setPhase('idle');
+      }
+    },
+    [settleWagerWithServer],
+  );
+
+  const discardPendingWager = useCallback(async () => {
+    await clearPendingWager();
+    setPendingWager(null);
+    setError(null);
+  }, []);
 
   const clearError = useCallback(() => setError(null), []);
 
   return {
-    isPlacingBet,
-    lastBet,
+    isPlacingBet: phase !== 'idle',
+    phase,
+    pendingWager,
     lastTxSignature,
     error,
     placeBet,
+    resumePendingWager,
+    discardPendingWager,
     clearError,
   };
 }

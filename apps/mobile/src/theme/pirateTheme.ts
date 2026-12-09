@@ -16,6 +16,9 @@ export const pirateColors = {
 
   // Bold anime ink outline
   ink: '#14110F',
+  // Ink-weight versions of the accents, legible as text on parchment
+  emeraldInk: '#00795F',
+  goldInk: '#A66300',
 
   // Straw Hat & Grand Line signature accents
   strawHatRed: '#D92B2B',
@@ -153,7 +156,70 @@ export const pirateTypography = {
   } satisfies TextStyle,
 } as const;
 
+/**
+ * Bundled typefaces (assets/fonts, loaded in App.tsx). Android picks the face from the family
+ * name alone, so never combine these with `fontWeight`.
+ */
+export const pirateFonts = {
+  /** Wood-type slab: titles, token symbols, results. */
+  display: 'AlfaSlabOne-Regular',
+  /** Condensed grotesque: HUD labels and every number. */
+  hud: 'BarlowCondensed-SemiBold',
+  hudBold: 'BarlowCondensed-Bold',
+  hudMedium: 'BarlowCondensed-Medium',
+  /** Running text. */
+  body: 'Barlow-Medium',
+  bodyBold: 'Barlow-SemiBold',
+} as const;
+
+/** Text scale of the redesigned UI. Colours are set at the call site. */
+export const pirateType = {
+  title: { fontFamily: pirateFonts.display, fontSize: 24, lineHeight: 30, letterSpacing: 0.4 },
+  hero: { fontFamily: pirateFonts.display, fontSize: 36, lineHeight: 42, letterSpacing: 0.3 },
+  poster: { fontFamily: pirateFonts.display, fontSize: 30, lineHeight: 36 },
+  /** Big numerals: prices, timers, balances. */
+  figure: {
+    fontFamily: pirateFonts.hudBold,
+    fontSize: 30,
+    lineHeight: 34,
+    fontVariant: ['tabular-nums'],
+  },
+  value: {
+    fontFamily: pirateFonts.hudBold,
+    fontSize: 20,
+    lineHeight: 24,
+    fontVariant: ['tabular-nums'],
+  },
+  /** Small caps style label that sits above or beside a value. */
+  label: {
+    fontFamily: pirateFonts.hud,
+    fontSize: 13,
+    lineHeight: 16,
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
+  },
+  button: {
+    fontFamily: pirateFonts.hudBold,
+    fontSize: 20,
+    lineHeight: 24,
+    letterSpacing: 1.4,
+    textTransform: 'uppercase',
+  },
+  body: { fontFamily: pirateFonts.body, fontSize: 15, lineHeight: 21 },
+  bodyBold: { fontFamily: pirateFonts.bodyBold, fontSize: 15, lineHeight: 21 },
+  caption: { fontFamily: pirateFonts.body, fontSize: 12, lineHeight: 16 },
+  mono: {
+    fontFamily: pirateFonts.hudMedium,
+    fontSize: 14,
+    lineHeight: 18,
+    letterSpacing: 0.3,
+    fontVariant: ['tabular-nums'],
+  },
+} satisfies Record<string, TextStyle>;
+
 export const pirateTheme = {
+  fonts: pirateFonts,
+  type: pirateType,
   colors: pirateColors,
   spacing: pirateSpacing,
   radii: pirateRadii,

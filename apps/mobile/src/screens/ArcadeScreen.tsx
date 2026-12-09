@@ -1,37 +1,30 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Burst } from '../components/art/Burst';
+import { Sprite } from '../components/art/Sprite';
+import { SPRITES } from '../components/art/sprites';
+import { SealedCandles } from '../components/charts/SealedCandles';
 import { CoinGeckoAttribution } from '../components/CoinGeckoAttribution';
-import { CountdownOverlay } from '../components/CountdownOverlay';
-import { LiveChart, formatChartPrice } from '../components/LiveChart';
-import {
-  CutlassIcon,
-  LogPoseIcon,
-  MeraFlameIcon,
-  SkullCrossIcon,
-} from '../components/OnePieceIcons';
+import { formatChartPrice } from '../components/charts/chartData';
 import { SwipeCard } from '../components/SwipeCard';
+import { ChunkyButton, DuelBar, GhostButton } from '../components/ui/Buttons';
+import { HudStat, LedgerRow, ScreenHeader } from '../components/ui/Hud';
 import {
   useMwaAuth,
   useOptionalMwaAuthContext,
   type UseMwaAuthReturn,
 } from '../hooks/useMwaAuth';
 import { ApiError, apiClient } from '../services/apiClient';
+import {
+  clearArcadeSession,
+  loadArcadeSession,
+  saveArcadeSession,
+} from '../services/arcadeSession';
+import { describeError } from '../services/errors';
+import { serverNow } from '../services/serverClock';
 import { pirateTheme } from '../theme/pirateTheme';
+import { formatMovePct } from '../utils/format';
 import type {
   ArcadeGuessResponse,
   ArcadeRoundResponse,
@@ -71,21 +64,19 @@ export function computeArcadeRevealSummary(
   nextClosePrice: number,
   serverPctChange?: number,
 ): ArcadeRevealSummary {
-  const computedPct =
-    typeof serverPctChange === 'number' && Number.isFinite(serverPctChange)
+  const pct =
+    typeof serverPctChange === 'number' &&
+    Number.isFinite(serverPctChange) &&
+    // A rounded server value of 0 for a candle that did move is not trusted
+    (serverPctChange !== 0 || nextClosePrice === entryClosePrice)
       ? serverPctChange
       : entryClosePrice > 0
-        ? Number(
-            (
-              ((nextClosePrice - entryClosePrice) / entryClosePrice) *
-              100
-            ).toFixed(2),
-          )
+        ? ((nextClosePrice - entryClosePrice) / entryClosePrice) * 100
         : 0;
-  const prefix = computedPct > 0 ? '+' : '';
   return {
-    pctChange: computedPct,
-    formattedPct: `${prefix}${computedPct.toFixed(2)}%`,
+    pctChange: Number(pct.toFixed(4)),
+    // Never "0.00%" for a candle that moved: tiny moves get more decimals
+    formattedPct: formatMovePct(pct),
     isPositiveMove: nextClosePrice >= entryClosePrice,
     entryPriceText: formatChartPrice(entryClosePrice),
     nextPriceText: formatChartPrice(nextClosePrice),
@@ -136,7 +127,6 @@ function ArcadeScreenContent({
   const [sessionStreak, setSessionStreak] = useState(0);
   const [sessionPoints, setSessionPoints] = useState(0);
   const [uncreditedRoundIds, setUncreditedRoundIds] = useState<string[]>([]);
-  const [hasLiveCreditedRounds, setHasLiveCreditedRounds] = useState(false);
 
   // Leaderboard submission state
   const [isSubmittingBoard, setIsSubmittingBoard] = useState(false);
@@ -144,60 +134,75 @@ function ArcadeScreenContent({
     null,
   );
   const [boardSubmitError, setBoardSubmitError] = useState<string | null>(null);
+  // The flare / splash that marks a call being locked in
+  const [burst, setBurst] = useState<{ direction: Direction; seq: number } | null>(null);
 
   const phaseRef = useRef<ArcadePhase>(phase);
-  phaseRef.current = phase;
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+  // The session id the next round request should carry (kept in a ref so fetching a round
+  // never depends on render timing).
+  const guestSessionIdRef = useRef<string | null>(null);
 
-  // Reanimated reveal stamp animation
-  const revealScale = useSharedValue(0.85);
-  const revealOpacity = useSharedValue(0);
+  const fetchRound = useCallback(async () => {
+    try {
+      const nextRound = await apiClient.getArcadeRound(guestSessionIdRef.current);
+      if (nextRound.session_id && nextRound.session_id !== guestSessionIdRef.current) {
+        guestSessionIdRef.current = nextRound.session_id;
+      }
+      setRound(nextRound);
+      setRemainingSeconds(nextRound.guess_seconds ?? ARCADE_ROUND_SECONDS);
+      setCardResetKey((prev) => prev + 1);
+      phaseRef.current = 'PLAYING';
+      setPhase('PLAYING');
+    } catch (err) {
+      setErrorMessage(describeError(err, 'Could not deal a new mystery chart.'));
+      setPhase('ERROR');
+    }
+  }, []);
 
-  const revealAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: revealOpacity.value,
-    transform: [{ scale: revealScale.value }],
-  }));
-
-  const loadNextRound = useCallback(async () => {
+  const loadNextRound = useCallback(() => {
     setPhase('LOADING');
     setErrorMessage(null);
     setGuessResult(null);
     setLastGuessDirection(null);
-    setRemainingSeconds(ARCADE_ROUND_SECONDS);
-    revealScale.value = 0.85;
-    revealOpacity.value = 0;
+    void fetchRound();
+  }, [fetchRound]);
 
-    try {
-      const nextRound = await apiClient.getArcadeRound();
-      setRound(nextRound);
-      setCardResetKey((prev) => prev + 1);
-      setPhase('PLAYING');
-    } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : 'Failed to load anonymized OHLCV chart.';
-      setErrorMessage(msg);
-      setPhase('ERROR');
-    }
-  }, [revealOpacity, revealScale]);
-
+  // First round: restore the guest session (so rounds played earlier can still be claimed),
+  // then deal a chart.
   useEffect(() => {
-    void loadNextRound();
-  }, [loadNextRound]);
+    let cancelled = false;
+    void (async () => {
+      const stored = await loadArcadeSession();
+      if (cancelled) return;
+      if (stored) {
+        guestSessionIdRef.current = stored.sessionId;
+        setUncreditedRoundIds(stored.roundIds);
+      }
+      await fetchRound();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchRound]);
 
-  // 10-second countdown timer while PLAYING
+  // Countdown while PLAYING. The round's start is a server timestamp, so the timer runs on the
+  // server clock and shows exactly the seconds the server will still accept a guess for.
   useEffect(() => {
     if (phase !== 'PLAYING' || !round) return;
 
-    const deadlineMs = Date.now() + ARCADE_ROUND_SECONDS * 1000;
-    setRemainingSeconds(ARCADE_ROUND_SECONDS);
+    const guessSeconds = round.guess_seconds ?? ARCADE_ROUND_SECONDS;
+    const deadlineMs =
+      Number.isFinite(round.server_time) && round.server_time > 0
+        ? round.server_time + guessSeconds * 1000
+        : serverNow() + guessSeconds * 1000;
 
     const timer = setInterval(() => {
       if (phaseRef.current !== 'PLAYING') return;
-      const msLeft = deadlineMs - Date.now();
-      const secs = Math.max(0, Math.ceil(msLeft / 1000));
+      const msLeft = deadlineMs - serverNow();
+      const secs = Math.min(guessSeconds, Math.max(0, Math.ceil(msLeft / 1000)));
       setRemainingSeconds(secs);
 
       if (msLeft <= 0) {
@@ -217,8 +222,10 @@ function ArcadeScreenContent({
     async (direction: Direction) => {
       if (phaseRef.current !== 'PLAYING' || !round) return;
 
+      phaseRef.current = 'SUBMITTING';
       setPhase('SUBMITTING');
       setLastGuessDirection(direction);
+      setBurst((prev) => ({ direction, seq: (prev?.seq ?? 0) + 1 }));
       setErrorMessage(null);
       setBoardSubmitMessage(null);
       setBoardSubmitError(null);
@@ -232,8 +239,8 @@ function ArcadeScreenContent({
 
         setGuessResult(res);
         setPhase('REVEALED');
-        revealOpacity.value = withTiming(1, { duration: 240 });
-        revealScale.value = withSpring(1, { damping: 12, stiffness: 180 });
+        // A swiped chart card flew off the table; bring it back to show candle 31
+        setCardResetKey((prev) => prev + 1);
 
         if (res.is_correct) {
           void Haptics.notificationAsync(
@@ -251,33 +258,43 @@ function ArcadeScreenContent({
         }
 
         if (res.credited) {
-          setHasLiveCreditedRounds(true);
           if (user) {
             await refreshProfile({
               ...user,
-              total_points: user.total_points + res.points_awarded,
+              total_points:
+                typeof res.total_points === 'number'
+                  ? res.total_points
+                  : user.total_points + res.points_awarded,
               current_streak: res.current_streak,
               best_streak: Math.max(user.best_streak, res.current_streak),
             });
           }
         } else {
-          setUncreditedRoundIds((prev) =>
-            appendUncreditedRound(prev, round.round_id, res.credited),
-          );
+          const sessionId = res.session_id ?? guestSessionIdRef.current;
+          setUncreditedRoundIds((prev) => {
+            const next = appendUncreditedRound(prev, round.round_id, res.credited);
+            if (sessionId) {
+              void saveArcadeSession({ sessionId, roundIds: next });
+            }
+            return next;
+          });
         }
       } catch (err) {
-        const msg =
-          err instanceof ApiError
-            ? err.message
-            : err instanceof Error
-              ? err.message
-              : 'Failed to submit Arcade prediction.';
-        setErrorMessage(msg);
+        if (err instanceof ApiError && err.status === 410) {
+          // The server's clock ran out first: same outcome as the on-screen timer expiring
+          setSessionStreak(0);
+          setPhase('TIMED_OUT');
+          void Haptics.notificationAsync(
+            Haptics.NotificationFeedbackType.Warning,
+          ).catch(() => {});
+          return;
+        }
+        setErrorMessage(describeError(err, 'Your call could not be submitted.'));
         setCardResetKey((prev) => prev + 1);
         setPhase('ERROR');
       }
     },
-    [debugSgtEnabled, refreshProfile, revealOpacity, revealScale, round, user],
+    [debugSgtEnabled, refreshProfile, round, user],
   );
 
   const handleSubmitLeaderboard = useCallback(async () => {
@@ -286,17 +303,27 @@ function ArcadeScreenContent({
       onNavigateToConnect?.();
       return;
     }
+    const sessionId = guestSessionIdRef.current;
+    if (!sessionId) {
+      setBoardSubmitError('There are no guest rounds to claim on this device.');
+      return;
+    }
 
     setIsSubmittingBoard(true);
     setBoardSubmitError(null);
     setBoardSubmitMessage(null);
 
+    const forgetGuestSession = () => {
+      guestSessionIdRef.current = null;
+      setUncreditedRoundIds([]);
+      void clearArcadeSession();
+    };
+
     try {
-      const { message, signature } =
-        await signLeaderboardSubmission(uncreditedRoundIds);
+      const { message, signature } = await signLeaderboardSubmission(sessionId);
 
       const submitRes = await apiClient.submitLeaderboard({
-        round_ids: uncreditedRoundIds,
+        session_id: sessionId,
         signature,
         message,
         debug_sgt: debugSgtEnabled || undefined,
@@ -306,27 +333,28 @@ function ArcadeScreenContent({
         Haptics.NotificationFeedbackType.Success,
       ).catch(() => {});
 
-      setUncreditedRoundIds([]);
-      setHasLiveCreditedRounds(true);
+      forgetGuestSession();
+      setSessionStreak(submitRes.current_streak);
       setBoardSubmitMessage(
-        `Credited +${submitRes.points_credited} pts across ${submitRes.rounds_credited} round(s) • Global Rank #${submitRes.rank}!`,
+        `Claimed ${submitRes.rounds_credited} guest round(s): ${submitRes.wins_credited} hit, ${submitRes.losses_credited} missed • +${submitRes.points_credited} pts • Global Rank #${submitRes.rank}`,
       );
 
       if (user) {
         await refreshProfile({
           ...user,
           total_points: submitRes.total_points,
+          current_streak: submitRes.current_streak,
           best_streak: submitRes.best_streak,
         });
       }
     } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : 'Leaderboard submission cancelled or failed.';
-      setBoardSubmitError(msg);
+      if (err instanceof ApiError && err.status === 409) {
+        // Already credited (e.g. claimed from this wallet before): nothing left to claim
+        forgetGuestSession();
+      }
+      setBoardSubmitError(
+        describeError(err, 'The guest rounds could not be claimed. Try again.'),
+      );
     } finally {
       setIsSubmittingBoard(false);
     }
@@ -349,372 +377,212 @@ function ArcadeScreenContent({
       )
     : null;
 
-  const isFullScreenPlay = phase === 'PLAYING' || phase === 'SUBMITTING';
+  // Signed in: show the real bounty total. Guest: what this session would be worth.
+  const headerPoints = isConnected && user ? user.total_points : sessionPoints;
+  const headerStreak = isConnected && user ? user.current_streak : sessionStreak;
+  const roundSeconds = round?.guess_seconds ?? ARCADE_ROUND_SECONDS;
+
+  const inPlay = phase === 'PLAYING' || phase === 'SUBMITTING';
+  const urgent = phase === 'PLAYING' && remainingSeconds <= 3;
+  const hourglassFrames = SPRITES.hourglass.frames;
+  const hourglassFrame =
+    phase === 'PLAYING'
+      ? Math.round((1 - remainingSeconds / roundSeconds) * (hourglassFrames - 1))
+      : phase === 'LOADING'
+        ? 0
+        : hourglassFrames - 1;
+  const pointsPerHit = hasSeekerSgt ? 100 : 50;
+  const guestRounds = uncreditedRoundIds.length;
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <View style={isFullScreenPlay ? styles.hudRoot : styles.flexRoot}>
-        {/* Top Arcade HUD Bar */}
-        <View style={styles.headerRow}>
-          <View style={styles.headerLeft}>
-            <View style={styles.titleIconRow}>
-              <LogPoseIcon size={20} />
-              <Text style={styles.screenTitle}>BLIND ARCADE</Text>
-            </View>
-            <Text style={styles.screenSubtitle}>
-              30 Mystery Candles • Predict #31
-            </Text>
-          </View>
-          <View style={styles.streakBox}>
-            <View style={styles.inlineIconRow}>
-              <Text style={styles.streakValue}>{sessionStreak}</Text>
-              <MeraFlameIcon size={16} />
-              <Text style={styles.streakValue}> / {sessionPoints}p</Text>
-            </View>
-            <Text style={styles.streakLabel}>
-              {hasSeekerSgt ? 'SGT 2X READY' : 'STREAK / PTS'}
-            </Text>
-          </View>
+    <View style={styles.root}>
+      <ScreenHeader title="Arcade">
+        <HudStat
+          sprite="flame"
+          value={`${headerStreak}`}
+          playing={headerStreak > 0}
+          accessibilityLabel={`Streak ${headerStreak}`}
+        />
+        <HudStat
+          sprite="coinSpin"
+          value={`${headerPoints}`}
+          unit="pts"
+          accessibilityLabel={`${headerPoints} bounty points`}
+        />
+      </ScreenHeader>
+
+      <View style={styles.promptRow}>
+        <View style={styles.promptText}>
+          <Text style={styles.prompt}>Candle 31: higher or lower?</Text>
+          <Text style={styles.promptMeta}>
+            {round ? `${round.timeframe.toUpperCase()} candles · ` : ''}token hidden until you
+            call it
+          </Text>
         </View>
+        <View
+          style={styles.clock}
+          accessible
+          accessibilityRole="timer"
+          accessibilityLabel={`${remainingSeconds} seconds left`}
+        >
+          <Sprite name="hourglass" width={46} frame={hourglassFrame} />
+          <Text style={[styles.clockSeconds, urgent && styles.clockUrgent]}>
+            {phase === 'PLAYING' ? remainingSeconds : '–'}
+          </Text>
+        </View>
+      </View>
 
-        {/* Active 30-Candle Full-Screen Arcade HUD */}
-        {isFullScreenPlay && round ? (
-          <View style={styles.playHudStage}>
-            <View style={styles.timerStrip}>
-              <View style={styles.timerInfoCol}>
-                <View style={styles.roundBadge}>
-                  <Text style={styles.roundIdLabel}>
-                    ROUND #{round.round_id.slice(0, 8).toUpperCase()}
-                  </Text>
-                </View>
-                <Text style={styles.timerPrompt}>
-                  Will Candle 31 close ABOVE or BELOW Candle 30?
-                </Text>
-              </View>
-              <CountdownOverlay
-                remainingSeconds={remainingSeconds}
-                totalSeconds={ARCADE_ROUND_SECONDS}
-                size={74}
-              />
-            </View>
-
-            {/* Chart directly inside SwipeCard */}
-            <View style={styles.swipeStageCenter}>
-              <SwipeCard
-                onSwipe={(dir) => void handleSwipeGuess(dir)}
-                disabled={phase === 'SUBMITTING'}
-                resetKey={cardResetKey}
-                style={styles.chartSwipeCard}
-              >
-                <View style={styles.blindPosterHeader}>
-                  <Text style={styles.blindPosterHeadline}>
-                    MYSTERY SOLANA POOL
-                  </Text>
-                  <Text style={styles.blindTimeframePill}>
-                    {round.timeframe.toUpperCase()}
-                  </Text>
-                </View>
-
-                <LiveChart
-                  mode="candlestick"
-                  candles={round.candles}
-                  timeframe={round.timeframe}
-                  height={196}
-                />
-
-                <View style={styles.blindPosterFooter}>
-                  {phase === 'SUBMITTING' ? (
-                    <View style={styles.inlineSpinnerRow}>
-                      <ActivityIndicator color={pirateTheme.colors.ink} />
-                      <Text style={styles.submittingText}>
-                        Resolving Candle 31 ({lastGuessDirection})...
-                      </Text>
-                    </View>
-                  ) : (
-                    <Text style={styles.blindPosterSub}>
-                      ◀ SWIPE DUMP • SWIPE PUMP ▶
-                    </Text>
-                  )}
-                </View>
-              </SwipeCard>
-            </View>
-
-            {/* Thumb-Zone Arcade Triggers */}
-            <View style={styles.quickActionRow}>
-              <Pressable
-                onPress={() => void handleSwipeGuess('DUMP')}
-                disabled={phase === 'SUBMITTING'}
-                style={({ pressed }) => [
-                  styles.quickDumpButton,
-                  phase === 'SUBMITTING' && styles.disabled,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.quickDumpText}>◀ DUMP</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void handleSwipeGuess('PUMP')}
-                disabled={phase === 'SUBMITTING'}
-                style={({ pressed }) => [
-                  styles.quickPumpButton,
-                  phase === 'SUBMITTING' && styles.disabled,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.quickPumpText}>PUMP ▶</Text>
-              </Pressable>
-            </View>
-
-            {uncreditedRoundIds.length > 0 ? (
-              <Pressable
-                onPress={() => void handleSubmitLeaderboard()}
-                disabled={isSubmittingBoard}
-                style={({ pressed }) => [
-                  styles.compactClaimBanner,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.compactClaimText}>
-                  {isConnected
-                    ? `CLAIM ${uncreditedRoundIds.length} GUEST ROUND(S) TO BOUNTY BOARD ▶`
-                    : `CONNECT WALLET TO CLAIM ${uncreditedRoundIds.length} GUEST ROUND(S) ▶`}
-                </Text>
-              </Pressable>
-            ) : null}
-
-            <View style={styles.attributionFooter}>
-              <CoinGeckoAttribution />
-            </View>
+      <View style={styles.chartStage}>
+        {/* What is left on the table while the chart card is in flight */}
+        <View style={styles.chartUnderlay}>
+          <Sprite name="helmSpin" width={56} playing={phase === 'SUBMITTING'} />
+        </View>
+        <SwipeCard
+          onSwipe={(dir) => void handleSwipeGuess(dir)}
+          disabled={phase !== 'PLAYING'}
+          resetKey={cardResetKey}
+          style={styles.chartSlot}
+        >
+          <View style={styles.chartCard}>
+            <SealedCandles
+              candles={phase === 'LOADING' || !round ? [] : round.candles}
+              outcome={
+                phase === 'REVEALED' && revealSummary
+                  ? { movePct: revealSummary.pctChange }
+                  : null
+              }
+            />
           </View>
-        ) : (
-          <ScrollView
-            contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
+        </SwipeCard>
+        <Burst shot={burst} size={240} />
+      </View>
+
+      {guestRounds > 0 || boardSubmitMessage || boardSubmitError ? (
+        <View style={styles.claimRow}>
+          <Text
+            style={[styles.claimText, boardSubmitError ? styles.claimTextError : null]}
+            numberOfLines={2}
           >
-            {/* Loading State */}
-            {phase === 'LOADING' ? (
-              <View style={styles.loadingCard}>
-                <LogPoseIcon size={42} />
-                <ActivityIndicator size="large" color={pirateTheme.colors.treasureGold} />
-                <Text style={styles.loadingTitle}>DEALING MYSTERY CHART...</Text>
-                <Text style={styles.loadingSubtitle}>
-                  Stripping token identity & timestamps
-                </Text>
-              </View>
-            ) : null}
+            {boardSubmitError ??
+              boardSubmitMessage ??
+              `${guestRounds} guest ${guestRounds === 1 ? 'round' : 'rounds'} not on the board yet`}
+          </Text>
+          {guestRounds > 0 ? (
+            <GhostButton
+              onPress={() => void handleSubmitLeaderboard()}
+              disabled={isSubmittingBoard}
+              label={isSubmittingBoard ? 'Signing…' : isConnected ? 'Claim' : 'Connect'}
+              accessibilityLabel={
+                isConnected
+                  ? 'Sign once to add your guest rounds to the leaderboard'
+                  : 'Connect a wallet to claim your guest rounds'
+              }
+            >
+              {isSubmittingBoard ? <Sprite name="helmSpin" width={20} /> : null}
+            </GhostButton>
+          ) : boardSubmitMessage && onNavigateToLeaderboard ? (
+            <GhostButton
+              onPress={onNavigateToLeaderboard}
+              label="Bounties"
+              accessibilityLabel="Open the bounty board"
+            >
+              {null}
+            </GhostButton>
+          ) : null}
+        </View>
+      ) : null}
 
-            {/* Error State */}
-            {phase === 'ERROR' ? (
-              <View style={styles.errorCard}>
-                <Text style={styles.errorTitle}>CHART SQUALL</Text>
-                <Text style={styles.errorText}>
-                  {errorMessage ?? 'Unable to load Blind Chart Arcade round.'}
-                </Text>
-                <Pressable
-                  onPress={() => void loadNextRound()}
-                  style={styles.goldButton}
-                >
-                  <Text style={styles.goldButtonText}>NEXT CHART</Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-            {/* Timeout View */}
-            {phase === 'TIMED_OUT' ? (
-              <View style={styles.timeoutCard}>
-                <View style={styles.inlineIconRow}>
-                  <LogPoseIcon size={22} />
-                  <Text style={styles.timeoutTitle}>TIME&apos;S UP — MISSED CHART!</Text>
-                </View>
-                <Text style={styles.timeoutBody}>
-                  The 10-second Log Pose expired before you locked a call. Your
-                  session streak has been reset to 0.
-                </Text>
-                <Pressable
-                  onPress={() => void loadNextRound()}
-                  style={({ pressed }) => [
-                    styles.goldButton,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.goldButtonText}>NEXT CHART ▶</Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-        {/* Wanted Poster Identity & % Delta Reveal View */}
-        {phase === 'REVEALED' && guessResult && revealSummary ? (
-          <Animated.View style={[styles.revealPosterCard, revealAnimatedStyle]}>
-            <View style={styles.revealTopBanner}>
-              <View style={styles.inlineIconRow}>
-                {guessResult.is_correct ? (
-                  <CutlassIcon size={20} color={pirateTheme.colors.ink} />
-                ) : (
-                  <SkullCrossIcon size={20} color={pirateTheme.colors.ivory} />
-                )}
-                <Text style={styles.revealVerdict}>
-                  {guessResult.is_correct ? 'DIRECT HIT!' : 'RUGGED CALL!'}
-                </Text>
-              </View>
-              <View
+      {phase === 'REVEALED' && guessResult && revealSummary ? (
+        <View style={styles.verdictPanel}>
+          <View style={styles.verdictTop}>
+            <View style={styles.verdictText}>
+              <Text
                 style={[
-                  styles.creditPill,
-                  guessResult.credited
-                    ? styles.creditedLivePill
-                    : styles.guestPendingPill,
+                  styles.verdictHeadline,
+                  { color: guessResult.is_correct ? EMERALD_INK : colors.strawHatRed },
                 ]}
               >
-                <Text style={styles.creditPillText}>
-                  {guessResult.credited
-                    ? 'CREDITED LIVE'
-                    : 'GUEST ROUND • CLAIM BELOW'}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.revealedTokenBox}>
-              <Text style={styles.revealedLabel}>REVEALED TOKEN IDENTITY</Text>
-              <Text style={styles.revealedSymbol}>
-                ${guessResult.revealed_token.symbol}
+                {guessResult.is_correct ? 'Direct hit' : 'Rugged'}
               </Text>
-              <Text style={styles.revealedName}>
-                {guessResult.revealed_token.name}
+              <Text style={styles.verdictToken} numberOfLines={1}>
+                ${guessResult.revealed_token.symbol} · {guessResult.revealed_token.name}
               </Text>
-              <Text style={styles.revealedAddress}>
+              <Text style={styles.verdictAddress}>
                 {truncateAddress(guessResult.revealed_token.address)}
               </Text>
             </View>
-
-            <View style={styles.deltaCompareGrid}>
-              <View style={styles.deltaCell}>
-                <Text style={styles.deltaCellLabel}>CANDLE 30</Text>
-                <Text style={styles.deltaCellValue}>
-                  {revealSummary.entryPriceText}
-                </Text>
-              </View>
-              <View style={styles.deltaCell}>
-                <Text style={styles.deltaCellLabel}>CANDLE 31</Text>
-                <Text style={styles.deltaCellValue}>
-                  {revealSummary.nextPriceText}
-                </Text>
-              </View>
-              <View
-                style={[
-                  styles.deltaCell,
-                  revealSummary.isPositiveMove
-                    ? styles.deltaCellGreen
-                    : styles.deltaCellRed,
-                ]}
-              >
-                <Text style={styles.deltaCellLabel}>MOVE</Text>
-                <Text style={styles.deltaCellValue}>
-                  {revealSummary.formattedPct}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.rewardSummaryRow}>
-              <Text style={styles.rewardText}>
-                Points: +{guessResult.points_awarded}
-              </Text>
-              <View style={styles.inlineIconRow}>
-                <Text style={styles.rewardText}>
-                  Streak: {sessionStreak}
-                </Text>
-                <MeraFlameIcon size={15} />
-              </View>
-            </View>
-
-            <Pressable
-              onPress={() => void loadNextRound()}
-              style={({ pressed }) => [
-                styles.goldButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.goldButtonText}>NEXT CHART ▶</Text>
-            </Pressable>
-          </Animated.View>
-        ) : null}
-
-        {/* MWA-Signed Leaderboard Reconciliation Card */}
-        <View style={styles.leaderboardSubmitCard}>
-          <View style={styles.submitHeaderRow}>
-            <Text style={styles.submitTitle}>GRAND LINE SCORE LEDGER</Text>
-            <View style={styles.statusChip}>
-              <Text style={styles.statusChipText}>
-                {uncreditedRoundIds.length > 0
-                  ? `${uncreditedRoundIds.length} UNCREDITED`
-                  : hasLiveCreditedRounds
-                    ? 'ALREADY CREDITED LIVE'
-                    : 'PLAY TO SCORE'}
-              </Text>
-            </View>
+            {lastGuessDirection ? (
+              <Sprite
+                key={round?.round_id ?? 'stamp'}
+                name={lastGuessDirection === 'PUMP' ? 'stampPump' : 'stampDump'}
+                width={132}
+              />
+            ) : null}
           </View>
 
-          {uncreditedRoundIds.length > 0 ? (
-            <>
-              <Text style={styles.submitBody}>
-                {isConnected
-                  ? `You have ${uncreditedRoundIds.length} guest round(s) ready to verify with an MWA Ed25519 signature and credit to the global leaderboard.`
-                  : `You played ${uncreditedRoundIds.length} round(s) as a guest! Connect your Solana wallet to sign & claim those points onto the leaderboard.`}
+          <View style={styles.verdictLedger}>
+            <LedgerRow label="Candle 30" value={revealSummary.entryPriceText} />
+            <LedgerRow label="Candle 31" value={revealSummary.nextPriceText} />
+            <LedgerRow
+              label="Move"
+              value={revealSummary.formattedPct}
+              valueStyle={{
+                color: revealSummary.isPositiveMove ? EMERALD_INK : colors.strawHatRed,
+              }}
+            />
+          </View>
+
+          <View style={styles.verdictReward}>
+            <View style={styles.rewardItem}>
+              <Sprite name="coinSpin" width={22} playing={guessResult.points_awarded > 0} />
+              <Text style={styles.rewardValue}>+{guessResult.points_awarded}</Text>
+            </View>
+            <View style={styles.rewardItem}>
+              <Sprite name="flame" width={22} playing={guessResult.is_correct} />
+              <Text style={styles.rewardValue}>
+                {guessResult.credited ? guessResult.current_streak : sessionStreak}
               </Text>
-              <Pressable
-                onPress={() => void handleSubmitLeaderboard()}
-                disabled={isSubmittingBoard}
-                style={({ pressed }) => [
-                  styles.hakiButton,
-                  isSubmittingBoard && styles.disabled,
-                  pressed && styles.pressed,
-                ]}
-              >
-                {isSubmittingBoard ? (
-                  <View style={styles.inlineSpinnerRow}>
-                    <ActivityIndicator color={pirateTheme.colors.ivory} />
-                    <Text style={styles.hakiButtonText}>
-                      SIGNING VIA MWA...
-                    </Text>
-                  </View>
-                ) : (
-                  <Text style={styles.hakiButtonText}>
-                    {isConnected
-                      ? `SIGN & SUBMIT ${uncreditedRoundIds.length} ROUND(S)`
-                      : 'CONNECT WALLET TO CLAIM SCORE'}
-                  </Text>
-                )}
-              </Pressable>
-            </>
-          ) : (
-            <Text style={styles.submitBody}>
-              {hasLiveCreditedRounds
-                ? 'Already credited live — signed-in Arcade guesses credit automatically to your Grand Line bounty.'
-                : 'Make your first prediction above! Guest rounds can be claimed anytime with an MWA signature.'}
+            </View>
+            <Text style={styles.rewardNote} numberOfLines={1}>
+              {guessResult.credited ? 'Added to your bounty' : 'Guest round'}
             </Text>
-          )}
+          </View>
 
-          {boardSubmitMessage ? (
-            <View style={styles.successBanner}>
-              <Text style={styles.successBannerText}>{boardSubmitMessage}</Text>
-              {onNavigateToLeaderboard ? (
-                <Pressable onPress={onNavigateToLeaderboard}>
-                  <Text style={styles.viewBoardLink}>VIEW BOUNTY BOARD →</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          ) : null}
-
-          {boardSubmitError ? (
-            <View style={styles.errorBanner}>
-              <Text style={styles.errorBannerText}>{boardSubmitError}</Text>
-            </View>
-          ) : null}
+          <ChunkyButton label="Next chart" onPress={loadNextRound} />
         </View>
+      ) : phase === 'TIMED_OUT' ? (
+        <View style={styles.verdictPanel}>
+          <View style={styles.timeoutScene}>
+            <Sprite name="sceneTimeout" width={236} loopFps={6} />
+          </View>
+          <Text style={[styles.verdictHeadline, styles.centered]}>Out of time</Text>
+          <Text style={[styles.verdictBody, styles.centered]}>
+            No call was locked, so this chart does not count. Your streak is back to 0.
+          </Text>
+          <ChunkyButton label="Next chart" onPress={loadNextRound} />
+        </View>
+      ) : phase === 'ERROR' ? (
+        <View style={styles.verdictPanel}>
+          <Text style={[styles.verdictHeadline, styles.centered]}>Chart squall</Text>
+          <Text style={[styles.verdictBody, styles.centered]}>
+            {errorMessage ?? 'Could not deal a new mystery chart.'}
+          </Text>
+          <ChunkyButton label="Try again" onPress={loadNextRound} />
+        </View>
+      ) : (
+        <View style={styles.actionDock}>
+          <DuelBar
+            onPump={() => void handleSwipeGuess('PUMP')}
+            onDump={() => void handleSwipeGuess('DUMP')}
+            disabled={!inPlay}
+            busyLabel={phase === 'SUBMITTING' ? 'Lifting the fog…' : null}
+            note={`+${pointsPerHit} pts`}
+          />
+        </View>
+      )}
 
-        <CoinGeckoAttribution />
-      </ScrollView>
-        )}
-      </View>
-    </SafeAreaView>
+      <CoinGeckoAttribution />
+    </View>
   );
 }
 
@@ -759,467 +627,169 @@ export function ArcadeScreen(props: ArcadeScreenProps) {
 
 export default ArcadeScreen;
 
+const { colors, type, fonts } = pirateTheme;
+const EMERALD_INK = colors.emeraldInk;
+
 const styles = StyleSheet.create({
-  safeArea: {
+  root: {
     flex: 1,
-    backgroundColor: pirateTheme.colors.abyssalSea,
   },
-  hudRoot: {
-    flex: 1,
-    paddingHorizontal: pirateTheme.spacing.lg,
-    paddingTop: pirateTheme.spacing.sm,
-    paddingBottom: pirateTheme.spacing.xs,
-    gap: pirateTheme.spacing.sm,
-  },
-  flexRoot: {
-    flex: 1,
-    paddingHorizontal: pirateTheme.spacing.lg,
-    paddingTop: pirateTheme.spacing.sm,
-  },
-  titleIconRow: {
+  promptRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-  },
-  playHudStage: {
-    flex: 1,
     justifyContent: 'space-between',
-    gap: pirateTheme.spacing.sm,
+    paddingHorizontal: 20,
+    gap: 12,
+    marginTop: 2,
   },
-  roundBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: pirateTheme.colors.strawHatRed,
-    borderRadius: pirateTheme.radii.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-  },
-  swipeStageCenter: {
+  promptText: {
     flex: 1,
+  },
+  prompt: {
+    ...type.bodyBold,
+    fontSize: 19,
+    lineHeight: 24,
+    color: colors.ivory,
+  },
+  promptMeta: {
+    ...type.caption,
+    color: colors.slate,
+    marginTop: 1,
+  },
+  clock: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  clockSeconds: {
+    ...type.figure,
+    minWidth: 30,
+    textAlign: 'right',
+    color: colors.treasureGold,
+  },
+  clockUrgent: {
+    color: colors.krakenCrimson,
+  },
+
+  chartStage: {
+    flex: 1,
+    marginHorizontal: 16,
+    marginTop: 10,
+    marginBottom: 10,
+  },
+  chartUnderlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: 'rgba(163, 184, 217, 0.18)',
+    borderStyle: 'dashed',
   },
-  chartSwipeCard: {
-    gap: pirateTheme.spacing.xs,
+  chartSlot: {
+    flex: 1,
   },
-  blindPosterHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  blindTimeframePill: {
-    fontSize: 10,
-    fontWeight: '900',
-    color: pirateTheme.colors.ivory,
-    backgroundColor: pirateTheme.colors.ink,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: pirateTheme.radii.pill,
+  chartCard: {
+    flex: 1,
+    borderRadius: 6,
+    borderWidth: 3,
+    borderColor: colors.ink,
+    backgroundColor: '#0E2140',
     overflow: 'hidden',
   },
-  blindPosterFooter: {
-    alignItems: 'center',
-    paddingTop: 2,
-  },
-  compactClaimBanner: {
-    backgroundColor: pirateTheme.colors.seekerHakiViolet,
-    borderRadius: pirateTheme.radii.md,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-    ...pirateTheme.celShadow(2, 2, pirateTheme.colors.ink),
-  },
-  compactClaimText: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: pirateTheme.colors.ivory,
-    letterSpacing: 0.6,
-  },
-  attributionFooter: {
-    alignItems: 'center',
-  },
-  scrollContent: {
-    padding: pirateTheme.spacing.lg,
-    gap: pirateTheme.spacing.md,
-    paddingBottom: pirateTheme.spacing.xxl,
-  },
-  headerRow: {
+
+  claimRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: pirateTheme.spacing.sm,
+    gap: 12,
+    paddingHorizontal: 20,
+    marginBottom: 8,
   },
-  headerLeft: {
-    flex: 1,
-    gap: 2,
-  },
-  screenTitle: {
-    ...pirateTheme.typography.heroTitle,
-    fontSize: 22,
-    color: pirateTheme.colors.treasureGold,
-  },
-  screenSubtitle: {
-    ...pirateTheme.typography.muted,
-    fontSize: 12,
-  },
-  streakBox: {
-    backgroundColor: pirateTheme.colors.pirateHull,
-    borderRadius: pirateTheme.radii.md,
-    paddingHorizontal: pirateTheme.spacing.sm + 2,
-    paddingVertical: 6,
-    alignItems: 'flex-end',
-    ...pirateTheme.celBorder(2, pirateTheme.colors.treasureGold),
-  },
-  streakValue: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: pirateTheme.colors.treasureGold,
-    fontVariant: ['tabular-nums'],
-  },
-  streakLabel: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: pirateTheme.colors.slate,
-    letterSpacing: 0.6,
-  },
-  loadingCard: {
-    ...pirateTheme.surfaces.hullCard,
-    padding: pirateTheme.spacing.xl,
-    alignItems: 'center',
-    gap: pirateTheme.spacing.sm,
-  },
-  loadingTitle: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: pirateTheme.colors.treasureGold,
-    letterSpacing: 1,
-  },
-  loadingSubtitle: {
-    ...pirateTheme.typography.muted,
-    textAlign: 'center',
-  },
-  errorCard: {
-    ...pirateTheme.surfaces.hullCard,
-    borderColor: pirateTheme.colors.krakenCrimson,
-    padding: pirateTheme.spacing.lg,
-    gap: pirateTheme.spacing.md,
-  },
-  errorTitle: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: pirateTheme.colors.krakenCrimson,
-    letterSpacing: 1,
-  },
-  errorText: {
+  claimText: {
+    ...type.caption,
     fontSize: 13,
-    fontWeight: '700',
-    color: pirateTheme.colors.ivory,
-  },
-  playSection: {
-    gap: pirateTheme.spacing.md,
-  },
-  timerStrip: {
-    ...pirateTheme.surfaces.hullCard,
-    paddingHorizontal: pirateTheme.spacing.md,
-    paddingVertical: pirateTheme.spacing.sm,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: pirateTheme.spacing.sm,
-  },
-  timerInfoCol: {
+    lineHeight: 17,
     flex: 1,
-    gap: 4,
+    color: colors.ivory,
   },
-  roundIdLabel: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: pirateTheme.colors.treasureGold,
-    letterSpacing: 1,
+  claimTextError: {
+    color: colors.krakenCrimson,
   },
-  timerPrompt: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: pirateTheme.colors.ivory,
-    lineHeight: 18,
+
+  actionDock: {
+    paddingHorizontal: 16,
   },
-  blindPosterBody: {
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: pirateTheme.spacing.xs,
+
+  // The verdict is written on parchment that takes the place of the controls
+  verdictPanel: {
+    marginHorizontal: 16,
+    padding: 14,
+    gap: 10,
+    borderRadius: 6,
+    borderWidth: 3,
+    borderColor: colors.ink,
+    backgroundColor: colors.parchment,
   },
-  blindPosterHeadline: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    letterSpacing: 0.8,
-  },
-  blindPosterSub: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: pirateTheme.colors.ink,
-    opacity: 0.8,
-    textAlign: 'center',
-  },
-  inlineSpinnerRow: {
+  verdictTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: pirateTheme.spacing.sm,
-    marginTop: 4,
+    gap: 8,
   },
-  submittingText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: pirateTheme.colors.ink,
-  },
-  quickActionRow: {
-    flexDirection: 'row',
-    gap: pirateTheme.spacing.md,
-  },
-  quickDumpButton: {
+  verdictText: {
     flex: 1,
-    ...pirateTheme.surfaces.crimsonAction,
-    paddingVertical: 13,
-    alignItems: 'center',
   },
-  quickDumpText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: pirateTheme.colors.ivory,
-    letterSpacing: 0.8,
-  },
-  quickPumpButton: {
-    flex: 1,
-    ...pirateTheme.surfaces.emeraldAction,
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
-  quickPumpText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    letterSpacing: 0.8,
-  },
-  timeoutCard: {
-    ...pirateTheme.surfaces.hullCard,
-    borderColor: pirateTheme.colors.treasureGold,
-    padding: pirateTheme.spacing.lg,
-    gap: pirateTheme.spacing.md,
-  },
-  timeoutTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: pirateTheme.colors.treasureGold,
-    letterSpacing: 0.8,
-  },
-  timeoutBody: {
-    ...pirateTheme.typography.muted,
-    lineHeight: 20,
-  },
-  revealPosterCard: {
-    ...pirateTheme.surfaces.wantedPoster,
-    padding: pirateTheme.spacing.lg,
-    gap: pirateTheme.spacing.md,
-  },
-  revealTopBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: pirateTheme.spacing.sm,
-    flexWrap: 'wrap',
-  },
-  revealVerdict: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    letterSpacing: 0.8,
-  },
-  creditPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: pirateTheme.radii.sm,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-  },
-  creditedLivePill: {
-    backgroundColor: pirateTheme.colors.seaDevilEmerald,
-  },
-  guestPendingPill: {
-    backgroundColor: pirateTheme.colors.treasureGold,
-  },
-  creditPillText: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    letterSpacing: 0.6,
-  },
-  revealedTokenBox: {
-    backgroundColor: pirateTheme.colors.abyssalSea,
-    borderRadius: pirateTheme.radii.md,
-    padding: pirateTheme.spacing.md,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-    gap: 2,
-  },
-  revealedLabel: {
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 1,
-    color: pirateTheme.colors.treasureGold,
-  },
-  revealedSymbol: {
+  verdictHeadline: {
+    ...type.title,
     fontSize: 26,
-    fontWeight: '900',
-    color: pirateTheme.colors.ivory,
+    lineHeight: 32,
+    color: colors.ink,
   },
-  revealedName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: pirateTheme.colors.parchment,
+  verdictToken: {
+    ...type.bodyBold,
+    color: colors.ink,
   },
-  revealedAddress: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: pirateTheme.colors.slate,
-    fontVariant: ['tabular-nums'],
-  },
-  deltaCompareGrid: {
-    flexDirection: 'row',
-    gap: pirateTheme.spacing.xs + 2,
-  },
-  deltaCell: {
-    flex: 1,
-    backgroundColor: pirateTheme.colors.parchmentEdge,
-    borderRadius: pirateTheme.radii.sm,
-    padding: pirateTheme.spacing.sm,
-    alignItems: 'center',
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-    gap: 2,
-  },
-  deltaCellGreen: {
-    backgroundColor: pirateTheme.colors.seaDevilEmerald,
-  },
-  deltaCellRed: {
-    backgroundColor: pirateTheme.colors.krakenCrimson,
-  },
-  deltaCellLabel: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    opacity: 0.75,
-  },
-  deltaCellValue: {
-    fontSize: 12,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    fontVariant: ['tabular-nums'],
-  },
-  rewardSummaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  rewardText: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-  },
-  goldButton: {
-    ...pirateTheme.surfaces.goldAction,
-    paddingVertical: 13,
-    paddingHorizontal: pirateTheme.spacing.lg,
-    alignItems: 'center',
-  },
-  goldButtonText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    letterSpacing: 0.8,
-  },
-  leaderboardSubmitCard: {
-    ...pirateTheme.surfaces.hullCard,
-    padding: pirateTheme.spacing.md,
-    gap: pirateTheme.spacing.sm,
-  },
-  submitHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: pirateTheme.spacing.sm,
-  },
-  submitTitle: {
-    ...pirateTheme.typography.sectionHeading,
+  verdictAddress: {
+    ...type.mono,
     fontSize: 13,
+    color: colors.ink,
+    opacity: 0.55,
   },
-  statusChip: {
-    backgroundColor: pirateTheme.colors.abyssalSea,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: pirateTheme.radii.pill,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
+  verdictBody: {
+    ...type.body,
+    color: colors.ink,
   },
-  statusChipText: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: pirateTheme.colors.ivory,
-    letterSpacing: 0.5,
+  centered: {
+    textAlign: 'center',
   },
-  submitBody: {
-    ...pirateTheme.typography.muted,
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  hakiButton: {
-    backgroundColor: pirateTheme.colors.seekerHakiViolet,
-    borderRadius: pirateTheme.radii.md,
-    paddingVertical: 12,
-    paddingHorizontal: pirateTheme.spacing.md,
-    alignItems: 'center',
-    ...pirateTheme.celBorder(3, pirateTheme.colors.ink),
-    ...pirateTheme.celShadow(3, 3, pirateTheme.colors.ink),
-  },
-  hakiButtonText: {
-    fontSize: 12,
-    fontWeight: '900',
-    color: pirateTheme.colors.ivory,
-    letterSpacing: 0.8,
-  },
-  successBanner: {
-    backgroundColor: 'rgba(0, 229, 160, 0.14)',
-    borderRadius: pirateTheme.radii.sm,
-    padding: pirateTheme.spacing.sm,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.seaDevilEmerald),
+  verdictLedger: {
     gap: 4,
+    paddingTop: 8,
+    borderTopWidth: 2,
+    borderTopColor: colors.ink,
   },
-  successBannerText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: pirateTheme.colors.seaDevilEmerald,
+  verdictReward: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
   },
-  viewBoardLink: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: pirateTheme.colors.treasureGold,
-    textDecorationLine: 'underline',
-  },
-  errorBanner: {
-    backgroundColor: 'rgba(255, 51, 88, 0.16)',
-    borderRadius: pirateTheme.radii.sm,
-    padding: pirateTheme.spacing.sm,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.krakenCrimson),
-  },
-  errorBannerText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: pirateTheme.colors.krakenCrimson,
-  },
-  inlineIconRow: {
+  rewardItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
   },
-  pressed: {
-    transform: [{ translateX: 2 }, { translateY: 2 }],
+  rewardValue: {
+    ...type.value,
+    color: colors.ink,
   },
-  disabled: {
-    opacity: 0.55,
+  rewardNote: {
+    ...type.label,
+    flex: 1,
+    textAlign: 'right',
+    color: colors.ink,
+    opacity: 0.62,
+    fontFamily: fonts.hud,
+  },
+  timeoutScene: {
+    alignItems: 'center',
   },
 });

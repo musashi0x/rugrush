@@ -1,0 +1,12 @@
+{
+  "name": "fog-clear",
+  "file": "fog-clear.png",
+  "frameWidth": 240,
+  "frameHeight": 360,
+  "columns": 4,
+  "rows": 2,
+  "frames": 8,
+  "fps": 18,
+  "loop": false,
+  "loopFrom": 0
+}

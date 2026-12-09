@@ -1,0 +1,12 @@
+{
+  "name": "fog",
+  "file": "fog.png",
+  "frameWidth": 240,
+  "frameHeight": 360,
+  "columns": 4,
+  "rows": 2,
+  "frames": 8,
+  "fps": 8,
+  "loop": true,
+  "loopFrom": 0
+}

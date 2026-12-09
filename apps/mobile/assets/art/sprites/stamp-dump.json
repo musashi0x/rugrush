@@ -1,0 +1,12 @@
+{
+  "name": "stamp-dump",
+  "file": "stamp-dump.png",
+  "frameWidth": 480,
+  "frameHeight": 240,
+  "columns": 2,
+  "rows": 4,
+  "frames": 8,
+  "fps": 24,
+  "loop": false,
+  "loopFrom": 0
+}

@@ -1,17 +1,22 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
   SafeAreaProvider,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
-import {
-  HakiBoltIcon,
-  JollyRogerIcon,
-  LogPoseIcon,
-  StrawHatIcon,
-} from './components/OnePieceIcons';
+import seaChart from '../assets/art/bg-seachart.png';
+import alfaSlabOne from '../assets/fonts/AlfaSlabOne-Regular.ttf';
+import barlowMedium from '../assets/fonts/Barlow-Medium.ttf';
+import barlowSemiBold from '../assets/fonts/Barlow-SemiBold.ttf';
+import barlowCondensedBold from '../assets/fonts/BarlowCondensed-Bold.ttf';
+import barlowCondensedMedium from '../assets/fonts/BarlowCondensed-Medium.ttf';
+import barlowCondensedSemiBold from '../assets/fonts/BarlowCondensed-SemiBold.ttf';
+import { TabBar, type TabSpec } from './components/TabBar';
+import { Tiled } from './components/art/Tiled';
+import { WaveWipe } from './components/art/WaveWipe';
 import { MwaAuthProvider, useMwaAuthContext } from './hooks/useMwaAuth';
 import { ArcadeScreen } from './screens/ArcadeScreen';
 import { BlitzScreen } from './screens/BlitzScreen';
@@ -21,152 +26,101 @@ import { pirateTheme } from './theme/pirateTheme';
 
 export type AppTab = 'arcade' | 'blitz' | 'leaderboard' | 'connect';
 
-interface TabConfig {
-  id: AppTab;
-  label: string;
-}
-
-const TABS: TabConfig[] = [
-  { id: 'arcade', label: 'Arcade' },
-  { id: 'blitz', label: 'Blitz' },
-  { id: 'leaderboard', label: 'Bounties' },
-  { id: 'connect', label: 'Crew' },
+const TABS: readonly TabSpec<AppTab>[] = [
+  { id: 'arcade', label: 'Arcade', sprite: 'tabArcade' },
+  { id: 'blitz', label: 'Blitz', sprite: 'tabBlitz' },
+  { id: 'leaderboard', label: 'Bounties', sprite: 'tabBounties' },
+  { id: 'connect', label: 'Crew', sprite: 'tabCrew' },
 ];
 
-function renderTabIcon(id: AppTab, selected: boolean) {
-  const size = 20;
-  const ink = pirateTheme.colors.ink;
-  switch (id) {
-    case 'arcade':
-      return (
-        <LogPoseIcon
-          size={size}
-          color={selected ? pirateTheme.colors.ivory : pirateTheme.colors.logPoseCyan}
-          accentColor={selected ? pirateTheme.colors.strawHatRed : pirateTheme.colors.treasureGold}
-          inkColor={ink}
-        />
-      );
-    case 'blitz':
-      return (
-        <HakiBoltIcon
-          size={size}
-          color={selected ? pirateTheme.colors.ivory : pirateTheme.colors.treasureGold}
-          accentColor={selected ? pirateTheme.colors.strawHatRed : pirateTheme.colors.seekerHakiViolet}
-          inkColor={ink}
-        />
-      );
-    case 'leaderboard':
-      return (
-        <JollyRogerIcon
-          size={size}
-          color={pirateTheme.colors.ivory}
-          accentColor={pirateTheme.colors.strawHatRed}
-          inkColor={ink}
-        />
-      );
-    case 'connect':
-      return (
-        <StrawHatIcon
-          size={size}
-          color={selected ? pirateTheme.colors.ivory : pirateTheme.colors.treasureGold}
-          accentColor={pirateTheme.colors.strawHatRed}
-          inkColor={ink}
-        />
-      );
-  }
-}
+// Keys are the PostScript names the theme refers to
+const FONTS = {
+  'AlfaSlabOne-Regular': alfaSlabOne,
+  'Barlow-Medium': barlowMedium,
+  'Barlow-SemiBold': barlowSemiBold,
+  'BarlowCondensed-Bold': barlowCondensedBold,
+  'BarlowCondensed-Medium': barlowCondensedMedium,
+  'BarlowCondensed-SemiBold': barlowCondensedSemiBold,
+};
 
 function AppShell() {
+  // `selectedTab` is what the dock highlights the instant it is tapped; `activeTab` is the
+  // screen actually mounted, which changes while the wave covers the stage.
+  const [selectedTab, setSelectedTab] = useState<AppTab>('arcade');
   const [activeTab, setActiveTab] = useState<AppTab>('arcade');
+  const [wipeSeq, setWipeSeq] = useState(0);
   const insets = useSafeAreaInsets();
   const auth = useMwaAuthContext();
 
+  const goToTab = useCallback(
+    (tab: AppTab) => {
+      if (tab === selectedTab) return;
+      setSelectedTab(tab);
+      setWipeSeq((n) => n + 1);
+    },
+    [selectedTab],
+  );
+  const goToConnect = useCallback(() => goToTab('connect'), [goToTab]);
+  const goToLeaderboard = useCallback(() => goToTab('leaderboard'), [goToTab]);
+  const showSelectedTab = useCallback(
+    () => setActiveTab(selectedTab),
+    [selectedTab],
+  );
+
   return (
-    <View style={styles.root}>
+    <Tiled source={seaChart} tileWidth={256} tileHeight={256} style={styles.root}>
       <StatusBar style="light" />
 
-      <View style={styles.screenStage}>
+      <View style={[styles.screenStage, { paddingTop: insets.top }]}>
         {activeTab === 'arcade' ? (
           <ArcadeScreen
             auth={auth}
-            onNavigateToConnect={() => setActiveTab('connect')}
-            onNavigateToLeaderboard={() => setActiveTab('leaderboard')}
+            onNavigateToConnect={goToConnect}
+            onNavigateToLeaderboard={goToLeaderboard}
           />
         ) : activeTab === 'blitz' ? (
-          <BlitzScreen
-            auth={auth}
-            onNavigateToConnect={() => setActiveTab('connect')}
-          />
+          <BlitzScreen auth={auth} onNavigateToConnect={goToConnect} />
         ) : activeTab === 'leaderboard' ? (
-          <LeaderboardScreen
-            auth={auth}
-            onNavigateToConnect={() => setActiveTab('connect')}
-          />
+          <LeaderboardScreen auth={auth} onNavigateToConnect={goToConnect} />
         ) : (
           <ConnectScreen auth={auth} />
         )}
+        <WaveWipe trigger={wipeSeq} onCovered={showSelectedTab} />
       </View>
 
-      <View
-        style={[
-          styles.dockWrapper,
-          { paddingBottom: Math.max(insets.bottom, pirateTheme.spacing.sm) },
-        ]}
-      >
-        <View style={styles.tabBar}>
-          {TABS.map((tab) => {
-            const selected = activeTab === tab.id;
-            const showConnectedDot = tab.id === 'connect' && auth.isConnected;
-            return (
-              <Pressable
-                key={tab.id}
-                onPress={() => setActiveTab(tab.id)}
-                style={({ pressed }) => [
-                  styles.tabItem,
-                  selected && styles.tabItemSelected,
-                  pressed && styles.tabPressed,
-                ]}
-                accessibilityRole="tab"
-                accessibilityState={{ selected }}
-                accessibilityLabel={tab.label}
-              >
-                <View style={styles.tabIconRow}>
-                  {renderTabIcon(tab.id, selected)}
-                  {showConnectedDot ? (
-                    <View
-                      style={[
-                        styles.statusDot,
-                        auth.hasSeekerSgt
-                          ? styles.statusDotSgt
-                          : styles.statusDotConnected,
-                      ]}
-                    />
-                  ) : null}
-                </View>
-                <Text
-                  style={[
-                    styles.tabLabel,
-                    selected && styles.tabLabelSelected,
-                  ]}
-                >
-                  {tab.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-    </View>
+      <TabBar
+        tabs={TABS}
+        selected={selectedTab}
+        onSelect={goToTab}
+        bottomInset={insets.bottom}
+        badge={
+          auth.isConnected
+            ? {
+                tab: 'connect',
+                color: auth.hasSeekerSgt
+                  ? pirateTheme.colors.seekerHakiViolet
+                  : pirateTheme.colors.seaDevilEmerald,
+              }
+            : null
+        }
+      />
+    </Tiled>
   );
 }
 
 export function App() {
+  const [fontsLoaded, fontError] = useFonts(FONTS);
+  // A font that fails to load must not brick the app: fall back to system faces
+  const ready = fontsLoaded || Boolean(fontError);
+
   return (
     <GestureHandlerRootView style={styles.gestureRoot}>
       <SafeAreaProvider>
-        <MwaAuthProvider>
-          <AppShell />
-        </MwaAuthProvider>
+        {ready ? (
+          <MwaAuthProvider>
+            <AppShell />
+          </MwaAuthProvider>
+        ) : null}
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
@@ -185,66 +139,6 @@ const styles = StyleSheet.create({
   },
   screenStage: {
     flex: 1,
-  },
-  dockWrapper: {
-    paddingHorizontal: pirateTheme.spacing.md,
-    paddingTop: pirateTheme.spacing.xs,
-    backgroundColor: pirateTheme.colors.abyssalSea,
-  },
-  tabBar: {
-    flexDirection: 'row',
-    backgroundColor: pirateTheme.colors.pirateHull,
-    borderRadius: pirateTheme.radii.xl,
-    padding: 6,
-    gap: 6,
-    ...pirateTheme.celBorder(3, pirateTheme.colors.ink),
-    ...pirateTheme.celShadow(4, 4, pirateTheme.colors.ink),
-  },
-  tabItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    borderRadius: pirateTheme.radii.lg,
-    borderWidth: 2,
-    borderColor: 'transparent',
-    gap: 3,
-  },
-  tabItemSelected: {
-    backgroundColor: pirateTheme.colors.treasureGold,
-    borderColor: pirateTheme.colors.ink,
-    ...pirateTheme.celShadow(2, 2, pirateTheme.colors.ink),
-  },
-  tabPressed: {
-    transform: [{ translateY: 1 }],
-    opacity: 0.9,
-  },
-  tabIconRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  statusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: pirateTheme.colors.ink,
-  },
-  statusDotConnected: {
-    backgroundColor: pirateTheme.colors.seaDevilEmerald,
-  },
-  statusDotSgt: {
-    backgroundColor: pirateTheme.colors.seekerHakiViolet,
-  },
-  tabLabel: {
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 0.6,
-    color: pirateTheme.colors.slate,
-    textTransform: 'uppercase',
-  },
-  tabLabelSelected: {
-    color: pirateTheme.colors.ink,
+    overflow: 'hidden',
   },
 });

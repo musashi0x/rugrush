@@ -1,8 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+} from 'react';
 import {
   Dimensions,
   StyleSheet,
-  Text,
   View,
   type StyleProp,
   type ViewStyle,
@@ -10,6 +15,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  type SharedValue,
   Extrapolation,
   interpolate,
   runOnJS,
@@ -18,8 +24,10 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { pirateTheme } from '../theme/pirateTheme';
 import type { Direction } from '../types/api';
+import { SPRITES, type SpriteSheet } from './art/sprites';
+
+const STAMP_WIDTH = 190;
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 export const SWIPE_THRESHOLD = Math.min(125, Math.round(SCREEN_WIDTH * 0.28));
@@ -47,8 +55,6 @@ export interface SwipeCardProps {
   resetKey?: number | string;
   threshold?: number;
   style?: StyleProp<ViewStyle>;
-  pumpLabel?: string;
-  dumpLabel?: string;
 }
 
 export function SwipeCard({
@@ -58,30 +64,40 @@ export function SwipeCard({
   resetKey,
   threshold = SWIPE_THRESHOLD,
   style,
-  pumpLabel = 'PUMP',
-  dumpLabel = 'DUMP',
 }: SwipeCardProps) {
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
   const isCommitted = useSharedValue(false);
   const lastCrossedDirection = useSharedValue<'LEFT' | 'RIGHT' | 'NONE'>('NONE');
-  const onSwipeRef = useRef(onSwipe);
-  onSwipeRef.current = onSwipe;
+  // A finished swipe is handed from the UI thread to React as state, and an effect delivers it
+  // to the parent's latest `onSwipe`. The gesture therefore depends only on stable values and
+  // is not rebuilt on every parent render (parents re-render several times a second while a
+  // countdown runs, which would interrupt an in-flight swipe).
+  const [committedSwipe, setCommittedSwipe] = useState<{
+    direction: Direction;
+    seq: number;
+  } | null>(null);
+  const emitSwipe = useEffectEvent((direction: Direction) => {
+    onSwipe(direction);
+  });
+  useEffect(() => {
+    if (committedSwipe) emitSwipe(committedSwipe.direction);
+  }, [committedSwipe]);
 
   const triggerThresholdHaptic = useCallback(() => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
   }, []);
 
   const handleCommit = useCallback((direction: Direction) => {
-    onSwipeRef.current(direction);
+    setCommittedSwipe((prev) => ({ direction, seq: (prev?.seq ?? 0) + 1 }));
   }, []);
 
   // Reset card smoothly back to center when resetKey changes (e.g. MWA cancel or next card)
   useEffect(() => {
-    isCommitted.value = false;
-    lastCrossedDirection.value = 'NONE';
-    translateX.value = withSpring(0, { damping: 18, stiffness: 220 });
-    translateY.value = withSpring(0, { damping: 18, stiffness: 220 });
+    isCommitted.set(false);
+    lastCrossedDirection.set('NONE');
+    translateX.set(withSpring(0, { damping: 18, stiffness: 220 }));
+    translateY.set(withSpring(0, { damping: 18, stiffness: 220 }));
   }, [resetKey, isCommitted, lastCrossedDirection, translateX, translateY]);
 
   const panGesture = useMemo(
@@ -91,28 +107,28 @@ export function SwipeCard({
         .activeOffsetX([-12, 12])
         .failOffsetY([-24, 24])
         .onUpdate((event) => {
-          if (isCommitted.value) return;
-          translateX.value = event.translationX;
-          translateY.value = event.translationY * 0.18;
+          if (isCommitted.get()) return;
+          translateX.set(event.translationX);
+          translateY.set(event.translationY * 0.18);
 
-          if (event.translationX >= threshold && lastCrossedDirection.value !== 'RIGHT') {
-            lastCrossedDirection.value = 'RIGHT';
+          if (event.translationX >= threshold && lastCrossedDirection.get() !== 'RIGHT') {
+            lastCrossedDirection.set('RIGHT');
             runOnJS(triggerThresholdHaptic)();
           } else if (
             event.translationX <= -threshold &&
-            lastCrossedDirection.value !== 'LEFT'
+            lastCrossedDirection.get() !== 'LEFT'
           ) {
-            lastCrossedDirection.value = 'LEFT';
+            lastCrossedDirection.set('LEFT');
             runOnJS(triggerThresholdHaptic)();
           } else if (
             Math.abs(event.translationX) < threshold * 0.75 &&
-            lastCrossedDirection.value !== 'NONE'
+            lastCrossedDirection.get() !== 'NONE'
           ) {
-            lastCrossedDirection.value = 'NONE';
+            lastCrossedDirection.set('NONE');
           }
         })
         .onEnd((event) => {
-          if (isCommitted.value) return;
+          if (isCommitted.get()) return;
           const projected = event.translationX + event.velocityX * 0.12;
           let decision: Direction | null = null;
           if (
@@ -128,19 +144,21 @@ export function SwipeCard({
           }
 
           if (decision) {
-            isCommitted.value = true;
+            isCommitted.set(true);
             const targetX =
               decision === 'PUMP' ? OFFSCREEN_DISTANCE : -OFFSCREEN_DISTANCE;
-            translateX.value = withTiming(targetX, { duration: 210 }, (finished) => {
-              if (finished) {
-                runOnJS(handleCommit)(decision);
-              }
-            });
-            translateY.value = withTiming(event.translationY * 0.25, { duration: 210 });
+            translateX.set(
+              withTiming(targetX, { duration: 210 }, (finished) => {
+                if (finished) {
+                  runOnJS(handleCommit)(decision);
+                }
+              }),
+            );
+            translateY.set(withTiming(event.translationY * 0.25, { duration: 210 }));
           } else {
-            lastCrossedDirection.value = 'NONE';
-            translateX.value = withSpring(0, { damping: 16, stiffness: 210 });
-            translateY.value = withSpring(0, { damping: 16, stiffness: 210 });
+            lastCrossedDirection.set('NONE');
+            translateX.set(withSpring(0, { damping: 16, stiffness: 210 }));
+            translateY.set(withSpring(0, { damping: 16, stiffness: 210 }));
           }
         }),
     [
@@ -172,164 +190,76 @@ export function SwipeCard({
     };
   });
 
-  const pumpStampStyle = useAnimatedStyle(() => {
-    const opacity = interpolate(
-      translateX.value,
-      [20, threshold],
-      [0, 1],
-      Extrapolation.CLAMP,
-    );
-    const scale = interpolate(
-      translateX.value,
-      [20, threshold],
-      [0.75, 1.05],
-      Extrapolation.CLAMP,
-    );
-    return {
-      opacity,
-      transform: [{ rotateZ: '-12deg' }, { scale }],
-    };
-  });
-
-  const dumpStampStyle = useAnimatedStyle(() => {
-    const opacity = interpolate(
-      translateX.value,
-      [-threshold, -20],
-      [1, 0],
-      Extrapolation.CLAMP,
-    );
-    const scale = interpolate(
-      translateX.value,
-      [-threshold, -20],
-      [1.05, 0.75],
-      Extrapolation.CLAMP,
-    );
-    return {
-      opacity,
-      transform: [{ rotateZ: '12deg' }, { scale }],
-    };
-  });
-
   return (
     <GestureDetector gesture={panGesture}>
-      <Animated.View style={[styles.posterCard, cardAnimatedStyle, style]}>
-        {/* Decorative wanted-poster inner ink frame */}
-        <View style={styles.innerFrame}>
-          <View style={styles.topHeader}>
-            <View style={styles.nailDot} />
-            <Text style={styles.wantedHeader}>DEAD OR ALIVE • BOUNTY</Text>
-            <View style={styles.nailDot} />
-          </View>
-
-          {children}
-
-          <View style={styles.swipeHintRow}>
-            <Text style={styles.dumpHint}>◀ SWIPE {dumpLabel}</Text>
-            <Text style={styles.pumpHint}>SWIPE {pumpLabel} ▶</Text>
-          </View>
-        </View>
-
-        {/* Comic PUMP stamp (right swipe) */}
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.stampBox, styles.pumpStampBox, pumpStampStyle]}
-        >
-          <Text style={[styles.stampText, styles.pumpStampText]}>{pumpLabel}</Text>
-        </Animated.View>
-
-        {/* Comic DUMP stamp (left swipe) */}
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.stampBox, styles.dumpStampBox, dumpStampStyle]}
-        >
-          <Text style={[styles.stampText, styles.dumpStampText]}>{dumpLabel}</Text>
-        </Animated.View>
+      <Animated.View style={[cardAnimatedStyle, style]}>
+        {children}
+        <DragStamp sheet={SPRITES.stampPump} drag={translateX} threshold={threshold} side={1} />
+        <DragStamp sheet={SPRITES.stampDump} drag={translateX} threshold={threshold} side={-1} />
       </Animated.View>
     </GestureDetector>
   );
 }
 
+/**
+ * The verdict stamp is scrubbed by the drag itself: pulling the card toward a side plays the
+ * stamp's slam frame by frame, and letting go before the threshold lifts it off again.
+ */
+function DragStamp({
+  sheet,
+  drag,
+  threshold,
+  side,
+}: {
+  sheet: SpriteSheet;
+  drag: SharedValue<number>;
+  threshold: number;
+  side: 1 | -1;
+}) {
+  const { columns, rows, frames, frameWidth, frameHeight } = sheet;
+  const height = Math.round((STAMP_WIDTH * frameHeight) / frameWidth);
+
+  const sheetStyle = useAnimatedStyle(() => {
+    const pull = interpolate(drag.value * side, [18, threshold], [0, 1], Extrapolation.CLAMP);
+    const index = Math.round(pull * (frames - 1));
+    return {
+      transform: [
+        { translateX: -(index % columns) * STAMP_WIDTH },
+        { translateY: -Math.floor(index / columns) * height },
+      ],
+    };
+  });
+
+  return (
+    <View
+      pointerEvents="none"
+      style={[
+        styles.stamp,
+        { width: STAMP_WIDTH, height },
+        side === 1 ? styles.stampPump : styles.stampDump,
+      ]}
+    >
+      <Animated.Image
+        source={sheet.source}
+        fadeDuration={0}
+        resizeMode="stretch"
+        style={[{ width: STAMP_WIDTH * columns, height: height * rows }, sheetStyle]}
+      />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  posterCard: {
-    ...pirateTheme.surfaces.wantedPoster,
-    padding: pirateTheme.spacing.sm,
-    position: 'relative',
-  },
-  innerFrame: {
-    borderWidth: 2,
-    borderColor: pirateTheme.colors.ink,
-    borderRadius: pirateTheme.radii.md,
-    padding: pirateTheme.spacing.md,
-    gap: pirateTheme.spacing.sm,
-    backgroundColor: pirateTheme.colors.parchment,
-  },
-  topHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: 2,
-    borderBottomColor: 'rgba(26, 20, 18, 0.25)',
-    paddingBottom: 6,
-  },
-  nailDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: pirateTheme.colors.ink,
-  },
-  wantedHeader: {
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 1.5,
-    color: pirateTheme.colors.ink,
-  },
-  swipeHintRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderTopWidth: 2,
-    borderTopColor: 'rgba(26, 20, 18, 0.2)',
-    paddingTop: 8,
-    marginTop: 2,
-  },
-  dumpHint: {
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 0.6,
-    color: '#B81434',
-  },
-  pumpHint: {
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 0.6,
-    color: '#007E58',
-  },
-  stampBox: {
+  stamp: {
     position: 'absolute',
-    top: 24,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderWidth: 4,
-    borderRadius: pirateTheme.radii.sm,
-    backgroundColor: 'rgba(11, 16, 32, 0.9)',
+    top: 64,
+    overflow: 'hidden',
   },
-  pumpStampBox: {
-    left: 18,
-    borderColor: pirateTheme.colors.seaDevilEmerald,
+  // A right swipe stamps the left side of the card (the part still on screen), and vice versa
+  stampPump: {
+    left: 14,
   },
-  dumpStampBox: {
-    right: 18,
-    borderColor: pirateTheme.colors.krakenCrimson,
-  },
-  stampText: {
-    fontSize: 24,
-    fontWeight: '900',
-    letterSpacing: 2,
-  },
-  pumpStampText: {
-    color: pirateTheme.colors.seaDevilEmerald,
-  },
-  dumpStampText: {
-    color: pirateTheme.colors.krakenCrimson,
+  stampDump: {
+    right: 14,
   },
 });

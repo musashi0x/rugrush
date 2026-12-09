@@ -1,0 +1,12 @@
+{
+  "name": "scene-loss",
+  "file": "scene-loss.png",
+  "frameWidth": 600,
+  "frameHeight": 280,
+  "columns": 3,
+  "rows": 6,
+  "frames": 18,
+  "fps": 12,
+  "loop": true,
+  "loopFrom": 12
+}

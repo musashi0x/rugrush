@@ -1,0 +1,33 @@
+/**
+ * Formats a percentage move with enough decimals to never show a real move as "0.00%".
+ * Memecoin candles routinely move by thousandths of a percent.
+ */
+export function formatMovePct(pct: number): string {
+  if (!Number.isFinite(pct) || pct === 0) return '0.00%';
+  const sign = pct > 0 ? '+' : '-';
+  const abs = Math.abs(pct);
+  if (abs >= 0.01) return `${sign}${abs.toFixed(2)}%`;
+  if (abs >= 0.0001) return `${sign}${abs.toFixed(4)}%`;
+  return `${sign}<0.0001%`;
+}
+
+/** Percentage change from `from` to `to`, unrounded. */
+export function pctChange(from: number, to: number): number {
+  if (!(from > 0) || !Number.isFinite(to)) return 0;
+  return ((to - from) / from) * 100;
+}
+
+export function formatSol(lamports: number, maxDecimals = 3): string {
+  if (!Number.isFinite(lamports)) return '0';
+  const sol = lamports / 1_000_000_000;
+  const fixed = sol.toFixed(maxDecimals);
+  // Trim trailing zeros but keep at least two decimals: 1.5 -> "1.50", 0.995 -> "0.995"
+  const trimmed = fixed.replace(/0+$/, '');
+  const [whole, frac = ''] = trimmed.split('.');
+  return `${whole}.${frac.padEnd(2, '0')}`;
+}
+
+export function truncateMiddle(value: string, head = 6, tail = 6): string {
+  if (value.length <= head + tail + 3) return value;
+  return `${value.slice(0, head)}...${value.slice(-tail)}`;
+}

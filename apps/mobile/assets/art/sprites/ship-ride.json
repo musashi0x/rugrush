@@ -1,0 +1,16 @@
+{
+  "name": "ship-ride",
+  "file": "ship-ride.png",
+  "frameWidth": 144,
+  "frameHeight": 144,
+  "columns": 3,
+  "rows": 3,
+  "frames": 8,
+  "fps": 10,
+  "loop": true,
+  "loopFrom": 0,
+  "meta": {
+    "anchorX": 72,
+    "anchorY": 104
+  }
+}

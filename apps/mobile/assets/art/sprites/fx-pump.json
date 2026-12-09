@@ -1,0 +1,12 @@
+{
+  "name": "fx-pump",
+  "file": "fx-pump.png",
+  "frameWidth": 360,
+  "frameHeight": 360,
+  "columns": 3,
+  "rows": 4,
+  "frames": 10,
+  "fps": 18,
+  "loop": false,
+  "loopFrom": 0
+}

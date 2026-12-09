@@ -1,21 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  FlatList,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { JollyRogerIcon, MeraFlameIcon } from '../components/OnePieceIcons';
+import { FlatList, Image, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import pinArt from '../../assets/art/pin.png';
+import { Sprite } from '../components/art/Sprite';
+import { ChunkyButton, GhostButton } from '../components/ui/Buttons';
+import { ScreenHeader } from '../components/ui/Hud';
 import {
   useMwaAuth,
   useOptionalMwaAuthContext,
   type UseMwaAuthReturn,
 } from '../hooks/useMwaAuth';
-import { ApiError, apiClient } from '../services/apiClient';
+import { apiClient } from '../services/apiClient';
+import { describeError } from '../services/errors';
 import { pirateTheme } from '../theme/pirateTheme';
 import type { LeaderboardEntry } from '../types/api';
 
@@ -29,123 +24,80 @@ export function truncateLeaderboardWallet(address: string): string {
   return `${address.slice(0, 5)}...${address.slice(-4)}`;
 }
 
-function EmperorPodium({
+const PODIUM_ORDER = [1, 0, 2] as const;
+const PODIUM_TILT = ['-4deg', '0deg', '3.5deg'] as const;
+
+/** The three biggest bounties, pinned up as wanted posters: the top bounty in the middle. */
+function Podium({
   topThree,
   walletAddress,
 }: {
   topThree: LeaderboardEntry[];
   walletAddress: string | null;
 }) {
-  if (topThree.length === 0) return null;
-  const [first, second, third] = topThree;
-  const slots = [
-    second ? { entry: second, tier: '2ND', heightStyle: styles.podiumSilver } : null,
-    first ? { entry: first, tier: '1ST', heightStyle: styles.podiumGold } : null,
-    third ? { entry: third, tier: '3RD', heightStyle: styles.podiumBronze } : null,
-  ].filter(Boolean) as Array<{
-    entry: LeaderboardEntry;
-    tier: string;
-    heightStyle: object;
-  }>;
-
   return (
-    <View style={styles.podiumContainer}>
-      <View style={styles.podiumHeaderRow}>
-        <JollyRogerIcon size={18} />
-        <Text style={styles.podiumHeaderText}>GRAND LINE EMPERORS</Text>
-      </View>
-      <View style={styles.podiumRow}>
-        {slots.map(({ entry, tier, heightStyle }) => {
-          const isMe = Boolean(walletAddress && entry.wallet_address === walletAddress);
-          return (
-            <View
-              key={entry.wallet_address}
-              style={[
-                styles.podiumCard,
-                heightStyle,
-                isMe && styles.podiumCardCaller,
-              ]}
-            >
-              <Text style={styles.podiumTier}>{tier}</Text>
-              <Text style={styles.podiumWallet} numberOfLines={1}>
-                {truncateLeaderboardWallet(entry.wallet_address)}
-              </Text>
-              <Text style={styles.podiumPoints}>{entry.total_points}p</Text>
-              <Text style={styles.podiumRecord}>
-                {entry.wins}W-{entry.losses}L
-              </Text>
-            </View>
-          );
-        })}
-      </View>
+    <View style={styles.podium}>
+      {PODIUM_ORDER.map((entryIndex, slot) => {
+        const entry = topThree[entryIndex];
+        if (!entry) return <View key={slot} style={styles.podiumSlot} />;
+        const first = entryIndex === 0;
+        const isMe = Boolean(walletAddress && entry.wallet_address === walletAddress);
+        return (
+          <View
+            key={entry.wallet_address}
+            style={[
+              styles.podiumSlot,
+              styles.podiumPoster,
+              first && styles.podiumPosterFirst,
+              { transform: [{ rotate: PODIUM_TILT[slot] }] },
+            ]}
+            accessible
+            accessibilityLabel={`Rank ${entry.rank}, ${truncateLeaderboardWallet(
+              entry.wallet_address,
+            )}, ${entry.total_points} points${isMe ? ', you' : ''}`}
+          >
+            <Image source={pinArt} fadeDuration={0} style={styles.podiumPin} />
+            <Text style={styles.podiumKicker}>{isMe ? 'YOU' : 'WANTED'}</Text>
+            <Text style={[styles.podiumRank, first && styles.podiumRankFirst]}>{entry.rank}</Text>
+            <Text style={styles.podiumWallet} numberOfLines={1}>
+              {truncateLeaderboardWallet(entry.wallet_address)}
+            </Text>
+            <View style={styles.podiumRule} />
+            <Text style={styles.podiumPoints}>{entry.total_points}</Text>
+            <Text style={styles.podiumMeta}>
+              {entry.wins}W · {entry.losses}L
+            </Text>
+          </View>
+        );
+      })}
     </View>
   );
 }
 
-function LeaderboardRow({
-  entry,
-  isCaller,
-}: {
-  entry: LeaderboardEntry;
-  isCaller: boolean;
-}) {
-  const isTop3 = entry.rank <= 3;
+/** Everyone below the podium is a line in the ledger, not a card. */
+function LedgerEntry({ entry, isCaller }: { entry: LeaderboardEntry; isCaller: boolean }) {
   return (
     <View
-      style={[
-        styles.entryRow,
-        isTop3 && styles.topThreeRow,
-        isCaller && styles.callerHighlightRow,
-      ]}
+      style={[styles.entry, isCaller && styles.entryCaller]}
+      accessible
+      accessibilityLabel={`Rank ${entry.rank}, ${truncateLeaderboardWallet(
+        entry.wallet_address,
+      )}, ${entry.total_points} points${isCaller ? ', you' : ''}`}
     >
-      <View
-        style={[
-          styles.rankBadge,
-          entry.rank === 1
-            ? styles.rankGold
-            : entry.rank === 2
-              ? styles.rankSilver
-              : entry.rank === 3
-                ? styles.rankBronze
-                : styles.rankDefault,
-        ]}
-      >
-        <Text
-          style={[
-            styles.rankText,
-            isTop3 && styles.rankTextDark,
-          ]}
-        >
-          #{entry.rank}
-        </Text>
-      </View>
-
-      <View style={styles.walletCol}>
-        <View style={styles.walletTopLine}>
-          <Text style={styles.walletText}>
+      <Text style={styles.entryRank}>{entry.rank}</Text>
+      <View style={styles.entryWho}>
+        <View style={styles.entryNameRow}>
+          <Text style={styles.entryWallet}>
             {truncateLeaderboardWallet(entry.wallet_address)}
           </Text>
-          {entry.has_seeker_sgt === 1 ? (
-            <View style={styles.sgtBadge}>
-              <Text style={styles.sgtBadgeText}>SGT 2X</Text>
-            </View>
-          ) : null}
-          {isCaller ? (
-            <View style={styles.youBadge}>
-              <Text style={styles.youBadgeText}>YOU</Text>
-            </View>
-          ) : null}
+          {entry.has_seeker_sgt === 1 ? <Text style={styles.entrySgt}>2×</Text> : null}
+          {isCaller ? <Text style={styles.entryYou}>YOU</Text> : null}
         </View>
-        <Text style={styles.recordText}>
-          {entry.wins}W - {entry.losses}L • Streak {entry.current_streak} (Best{' '}
-          {entry.best_streak})
+        <Text style={styles.entryMeta}>
+          {entry.wins}W · {entry.losses}L · best streak {entry.best_streak}
         </Text>
       </View>
-
-      <View style={styles.pointsCol}>
-        <Text style={styles.pointsValue}>{entry.total_points}</Text>
-        <Text style={styles.pointsUnit}>PTS</Text>
-      </View>
+      <Text style={styles.entryPoints}>{entry.total_points}</Text>
     </View>
   );
 }
@@ -165,182 +117,153 @@ function LeaderboardScreenContent({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchBoard = useCallback(async (refresh = false) => {
-    if (refresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
-    setError(null);
-
+  const loadBoard = useCallback(async (isActive: () => boolean = () => true) => {
     try {
       const res = await apiClient.getLeaderboard();
+      if (!isActive()) return;
       setEntries(res.entries ?? []);
       setCallerRank(res.caller_rank ?? null);
       setUpdatedAt(res.updated_at ?? null);
+      setError(null);
     } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : 'Unable to load Grand Line Bounty Board.';
-      setError(msg);
+      if (!isActive()) return;
+      setError(describeError(err, 'Could not load the Grand Line Bounty Board.'));
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (isActive()) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
+  /** User-initiated reload: `refresh` keeps the list on screen and shows the pull spinner. */
+  const fetchBoard = useCallback(
+    (refresh = false) => {
+      if (refresh) {
+        setIsRefreshing(true);
+      } else {
+        setIsLoading(true);
+      }
+      setError(null);
+      return loadBoard();
+    },
+    [loadBoard],
+  );
+
+  // Initial load, and again when the signed-in wallet changes (the pinned rank depends on it)
   useEffect(() => {
-    void fetchBoard(false);
-  }, [fetchBoard, walletAddress]);
+    let active = true;
+    void (async () => {
+      await loadBoard(() => active);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadBoard, walletAddress]);
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <View style={styles.container}>
-        {/* Header */}
-        <View style={styles.headerRow}>
-          <View style={styles.headerTextCol}>
-            <Text style={styles.screenTitle}>GRAND LINE BOUNTY BOARD</Text>
-            <Text style={styles.screenSubtitle}>
-              Top 50 Pirates • Seeker SGT Grants 2x Bounty Points
-            </Text>
-          </View>
-          <Pressable
-            onPress={() => void fetchBoard(true)}
-            style={({ pressed }) => [
-              styles.refreshChip,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.refreshChipText}>↻ SYNC</Text>
-          </Pressable>
+    <View style={styles.root}>
+      <ScreenHeader title="Bounties">
+        <GhostButton
+          onPress={() => void fetchBoard(true)}
+          accessibilityLabel="Refresh the bounty board"
+          disabled={isRefreshing}
+        >
+          {isRefreshing ? (
+            <Sprite name="helmSpin" width={20} />
+          ) : (
+            <Text style={styles.refreshGlyph}>↻</Text>
+          )}
+        </GhostButton>
+      </ScreenHeader>
+
+      {isLoading ? (
+        <View style={styles.center}>
+          <Sprite name="helmSpin" width={72} />
+          <Text style={styles.centerTitle}>Tallying bounties</Text>
         </View>
+      ) : error ? (
+        <View style={styles.center}>
+          <Text style={styles.centerTitle}>Board unreadable</Text>
+          <Text style={styles.centerText}>{error}</Text>
+          <ChunkyButton label="Try again" onPress={() => void fetchBoard(false)} />
+        </View>
+      ) : (
+        <FlatList
+          data={entries.length >= 3 ? entries.slice(3) : entries}
+          keyExtractor={(item) => `${item.rank}-${item.wallet_address}`}
+          contentContainerStyle={styles.list}
+          showsVerticalScrollIndicator={false}
+          ListHeaderComponent={
+            entries.length >= 3 ? (
+              <Podium topThree={entries.slice(0, 3)} walletAddress={walletAddress} />
+            ) : undefined
+          }
+          ItemSeparatorComponent={Separator}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={() => void fetchBoard(true)}
+              tintColor={pirateTheme.colors.treasureGold}
+              colors={[pirateTheme.colors.treasureGold]}
+              progressBackgroundColor={pirateTheme.colors.pirateHull}
+            />
+          }
+          renderItem={({ item }) => (
+            <LedgerEntry
+              entry={item}
+              isCaller={Boolean(walletAddress && item.wallet_address === walletAddress)}
+            />
+          )}
+          ListEmptyComponent={
+            entries.length === 0 ? (
+              <View style={styles.center}>
+                <Text style={styles.centerTitle}>No bounties yet</Text>
+                <Text style={styles.centerText}>Play a round and take the top spot.</Text>
+              </View>
+            ) : undefined
+          }
+          ListFooterComponent={
+            updatedAt ? (
+              <Text style={styles.updatedAt}>
+                Top 50 · updated {new Date(updatedAt).toLocaleTimeString()}
+              </Text>
+            ) : undefined
+          }
+        />
+      )}
 
-        {/* Pinned Caller Rank Card */}
-        {callerRank ? (
-          <View style={styles.callerCard}>
-            <View style={styles.callerHeader}>
-              <Text style={styles.callerTitle}>YOUR CAPTAIN BOUNTY</Text>
-              {callerRank.has_seeker_sgt === 1 ? (
-                <View style={styles.sgtBadge}>
-                  <Text style={styles.sgtBadgeText}>SEEKER SGT 2X</Text>
-                </View>
-              ) : null}
+      {/* Your own standing stays within reach of the thumb, whatever the list shows */}
+      {callerRank ? (
+        <View style={styles.youBar} accessible accessibilityLabel={`Your rank ${callerRank.rank}`}>
+          <Text style={styles.youRank}>#{callerRank.rank}</Text>
+          <View style={styles.youStats}>
+            <View style={styles.youStat}>
+              <Sprite name="coinSpin" width={20} />
+              <Text style={styles.youValue}>{callerRank.total_points}</Text>
             </View>
-            <View style={styles.callerStatsRow}>
-              <View style={styles.callerStatBox}>
-                <Text style={styles.callerStatLabel}>RANK</Text>
-                <Text style={styles.callerStatVal}>#{callerRank.rank}</Text>
-              </View>
-              <View style={styles.callerStatBox}>
-                <Text style={styles.callerStatLabel}>POINTS</Text>
-                <Text style={styles.callerStatVal}>
-                  {callerRank.total_points}
-                </Text>
-              </View>
-              <View style={styles.callerStatBox}>
-                <Text style={styles.callerStatLabel}>W / L</Text>
-                <Text style={styles.callerStatVal}>
-                  {callerRank.wins}/{callerRank.losses}
-                </Text>
-              </View>
-              <View style={styles.callerStatBox}>
-                <Text style={styles.callerStatLabel}>BEST</Text>
-                <View style={styles.inlineIconRow}>
-                  <Text style={styles.callerStatVal}>
-                    {callerRank.best_streak}
-                  </Text>
-                  <MeraFlameIcon size={15} />
-                </View>
-              </View>
+            <View style={styles.youStat}>
+              <Sprite name="flame" width={20} playing={callerRank.current_streak > 0} />
+              <Text style={styles.youValue}>{callerRank.current_streak}</Text>
             </View>
-          </View>
-        ) : !isConnected ? (
-          <View style={styles.guestPromptCard}>
-            <Text style={styles.guestPromptText}>
-              Connect your Solana wallet to pin your global rank & claim Arcade
-              streaks.
+            <Text style={styles.youMeta}>
+              {callerRank.wins}W · {callerRank.losses}L
             </Text>
-            {onNavigateToConnect ? (
-              <Pressable
-                onPress={onNavigateToConnect}
-                style={({ pressed }) => [
-                  styles.connectSmallBtn,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.connectSmallBtnText}>CONNECT</Text>
-              </Pressable>
-            ) : null}
           </View>
-        ) : null}
-
-        {isLoading ? (
-          <View style={styles.centerCard}>
-            <ActivityIndicator size="large" color={pirateTheme.colors.treasureGold} />
-            <Text style={styles.centerText}>Tallying Grand Line bounties...</Text>
-          </View>
-        ) : error ? (
-          <View style={styles.errorCard}>
-            <Text style={styles.errorText}>{error}</Text>
-            <Pressable
-              onPress={() => void fetchBoard(false)}
-              style={styles.retryButton}
-            >
-              <Text style={styles.retryButtonText}>RETRY</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <FlatList
-            data={entries.length >= 3 ? entries.slice(3) : entries}
-            keyExtractor={(item) => `${item.rank}-${item.wallet_address}`}
-            contentContainerStyle={styles.listContent}
-            showsVerticalScrollIndicator={false}
-            ListHeaderComponent={
-              entries.length >= 3 ? (
-                <EmperorPodium
-                  topThree={entries.slice(0, 3)}
-                  walletAddress={walletAddress}
-                />
-              ) : undefined
-            }
-            refreshControl={
-              <RefreshControl
-                refreshing={isRefreshing}
-                onRefresh={() => void fetchBoard(true)}
-                tintColor={pirateTheme.colors.treasureGold}
-                colors={[pirateTheme.colors.treasureGold]}
-              />
-            }
-            renderItem={({ item }) => (
-              <LeaderboardRow
-                entry={item}
-                isCaller={Boolean(
-                  walletAddress && item.wallet_address === walletAddress,
-                )}
-              />
-            )}
-            ListEmptyComponent={
-              <View style={styles.centerCard}>
-                <Text style={styles.centerText}>
-                  No bounties posted yet. Play Blitz or Arcade to claim #1!
-                </Text>
-              </View>
-            }
-            ListFooterComponent={
-              updatedAt ? (
-                <Text style={styles.updatedAtText}>
-                  Cached snapshot • {new Date(updatedAt).toLocaleTimeString()}
-                </Text>
-              ) : undefined
-            }
-          />
-        )}
-      </View>
-    </SafeAreaView>
+          {callerRank.has_seeker_sgt === 1 ? <Text style={styles.youSgt}>2× PTS</Text> : null}
+        </View>
+      ) : !isConnected && onNavigateToConnect ? (
+        <View style={styles.youBar}>
+          <Text style={styles.youPrompt}>Connect a wallet to post your bounty</Text>
+          <ChunkyButton label="Connect" compact onPress={onNavigateToConnect} />
+        </View>
+      ) : null}
+    </View>
   );
+}
+
+function Separator() {
+  return <View style={styles.separator} />;
 }
 
 function LeaderboardScreenStandalone({
@@ -379,331 +302,227 @@ export function LeaderboardScreen(props: LeaderboardScreenProps) {
 
 export default LeaderboardScreen;
 
+const { colors, type, fonts } = pirateTheme;
+
 const styles = StyleSheet.create({
-  safeArea: {
+  root: {
     flex: 1,
-    backgroundColor: pirateTheme.colors.abyssalSea,
   },
-  container: {
+  refreshGlyph: {
+    fontFamily: fonts.hudBold,
+    fontSize: 20,
+    lineHeight: 22,
+    color: colors.ivory,
+  },
+  list: {
+    paddingBottom: 16,
+  },
+
+  podium: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 10,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 22,
+  },
+  podiumSlot: {
     flex: 1,
-    paddingHorizontal: pirateTheme.spacing.lg,
-    paddingTop: pirateTheme.spacing.md,
-    gap: pirateTheme.spacing.md,
   },
-  headerRow: {
-    flexDirection: 'row',
+  podiumPoster: {
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: pirateTheme.spacing.sm,
-  },
-  headerTextCol: {
-    flex: 1,
-    gap: 2,
-  },
-  screenTitle: {
-    ...pirateTheme.typography.heroTitle,
-    fontSize: 21,
-    color: pirateTheme.colors.treasureGold,
-  },
-  screenSubtitle: {
-    ...pirateTheme.typography.muted,
-    fontSize: 12,
-  },
-  refreshChip: {
-    backgroundColor: pirateTheme.colors.pirateHull,
-    paddingHorizontal: pirateTheme.spacing.md,
-    paddingVertical: 7,
-    borderRadius: pirateTheme.radii.pill,
-    ...pirateTheme.celBorder(2, pirateTheme.colors.treasureGold),
-  },
-  refreshChipText: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: pirateTheme.colors.treasureGold,
-    letterSpacing: 0.7,
-  },
-  callerCard: {
-    ...pirateTheme.surfaces.wantedPoster,
-    padding: pirateTheme.spacing.md,
-    gap: pirateTheme.spacing.sm,
-  },
-  callerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  callerTitle: {
-    fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 1,
-    color: pirateTheme.colors.ink,
-  },
-  callerStatsRow: {
-    flexDirection: 'row',
-    gap: pirateTheme.spacing.xs + 2,
-  },
-  callerStatBox: {
-    flex: 1,
-    backgroundColor: pirateTheme.colors.parchmentEdge,
-    borderRadius: pirateTheme.radii.sm,
-    padding: pirateTheme.spacing.xs + 2,
-    alignItems: 'center',
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-  },
-  callerStatLabel: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    opacity: 0.7,
-  },
-  callerStatVal: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    fontVariant: ['tabular-nums'],
-  },
-  guestPromptCard: {
-    ...pirateTheme.surfaces.hullCard,
-    padding: pirateTheme.spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: pirateTheme.spacing.sm,
-  },
-  guestPromptText: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    color: pirateTheme.colors.slate,
-  },
-  connectSmallBtn: {
-    ...pirateTheme.surfaces.goldAction,
-    paddingHorizontal: pirateTheme.spacing.md,
-    paddingVertical: 8,
-  },
-  connectSmallBtnText: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-  },
-  listContent: {
-    gap: pirateTheme.spacing.sm,
-    paddingBottom: pirateTheme.spacing.xxl,
-  },
-  entryRow: {
-    ...pirateTheme.surfaces.hullCard,
-    padding: pirateTheme.spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: pirateTheme.spacing.sm + 2,
-  },
-  topThreeRow: {
-    borderColor: pirateTheme.colors.treasureGold,
-  },
-  callerHighlightRow: {
-    borderColor: pirateTheme.colors.seaDevilEmerald,
-  },
-  rankBadge: {
-    width: 42,
-    height: 42,
-    borderRadius: pirateTheme.radii.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...pirateTheme.celBorder(2, pirateTheme.colors.ink),
-  },
-  rankGold: {
-    backgroundColor: pirateTheme.colors.treasureGold,
-  },
-  rankSilver: {
-    backgroundColor: '#D6E0F0',
-  },
-  rankBronze: {
-    backgroundColor: '#D98A4E',
-  },
-  rankDefault: {
-    backgroundColor: pirateTheme.colors.abyssalSea,
-  },
-  rankText: {
-    fontSize: 13,
-    fontWeight: '900',
-    color: pirateTheme.colors.ivory,
-    fontVariant: ['tabular-nums'],
-  },
-  rankTextDark: {
-    color: pirateTheme.colors.ink,
-  },
-  walletCol: {
-    flex: 1,
-    gap: 3,
-  },
-  walletTopLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
-  },
-  walletText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: pirateTheme.colors.ivory,
-    fontVariant: ['tabular-nums'],
-  },
-  sgtBadge: {
-    ...pirateTheme.surfaces.hakiBadge,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  sgtBadgeText: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: pirateTheme.colors.ivory,
-    letterSpacing: 0.6,
-  },
-  youBadge: {
-    backgroundColor: pirateTheme.colors.seaDevilEmerald,
-    borderRadius: pirateTheme.radii.pill,
+    paddingTop: 16,
+    paddingBottom: 10,
     paddingHorizontal: 6,
-    paddingVertical: 2,
-    ...pirateTheme.celBorder(1.5, pirateTheme.colors.ink),
+    borderRadius: 4,
+    borderWidth: 3,
+    borderColor: colors.ink,
+    backgroundColor: colors.parchmentEdge,
   },
-  youBadgeText: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
+  podiumPosterFirst: {
+    flex: 1.18,
+    paddingBottom: 18,
+    backgroundColor: colors.parchment,
   },
-  recordText: {
+  podiumPin: {
+    position: 'absolute',
+    top: -9,
+    width: 20,
+    height: 20,
+  },
+  podiumKicker: {
+    ...type.label,
     fontSize: 11,
-    fontWeight: '600',
-    color: pirateTheme.colors.slate,
-    fontVariant: ['tabular-nums'],
+    lineHeight: 13,
+    color: colors.ink,
+    opacity: 0.6,
   },
-  pointsCol: {
-    alignItems: 'flex-end',
+  podiumRank: {
+    fontFamily: fonts.display,
+    fontSize: 34,
+    lineHeight: 40,
+    color: colors.ink,
   },
-  pointsValue: {
-    fontSize: 17,
-    fontWeight: '900',
-    color: pirateTheme.colors.treasureGold,
-    fontVariant: ['tabular-nums'],
-  },
-  pointsUnit: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: pirateTheme.colors.slate,
-    letterSpacing: 0.8,
-  },
-  centerCard: {
-    ...pirateTheme.surfaces.hullCard,
-    padding: pirateTheme.spacing.xl,
-    alignItems: 'center',
-    gap: pirateTheme.spacing.sm,
-  },
-  centerText: {
-    ...pirateTheme.typography.muted,
-    textAlign: 'center',
-  },
-  errorCard: {
-    ...pirateTheme.surfaces.hullCard,
-    borderColor: pirateTheme.colors.krakenCrimson,
-    padding: pirateTheme.spacing.lg,
-    gap: pirateTheme.spacing.md,
-  },
-  errorText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: pirateTheme.colors.ivory,
-  },
-  retryButton: {
-    ...pirateTheme.surfaces.goldAction,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  retryButtonText: {
-    fontSize: 12,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-  },
-  updatedAtText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: pirateTheme.colors.slate,
-    textAlign: 'center',
-    marginTop: pirateTheme.spacing.xs,
-  },
-  podiumContainer: {
-    marginBottom: pirateTheme.spacing.sm,
-    gap: pirateTheme.spacing.sm,
-  },
-  podiumHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  podiumHeaderText: {
-    fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 1.2,
-    color: pirateTheme.colors.treasureGold,
-  },
-  podiumRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: pirateTheme.spacing.sm,
-  },
-  podiumCard: {
-    flex: 1,
-    borderRadius: pirateTheme.radii.md,
-    padding: pirateTheme.spacing.sm,
-    alignItems: 'center',
-    gap: 3,
-    ...pirateTheme.celBorder(3, pirateTheme.colors.ink),
-    ...pirateTheme.celShadow(3, 3, pirateTheme.colors.ink),
-  },
-  podiumGold: {
-    backgroundColor: pirateTheme.colors.treasureGold,
-    paddingVertical: pirateTheme.spacing.md,
-  },
-  podiumSilver: {
-    backgroundColor: pirateTheme.colors.parchment,
-    paddingVertical: pirateTheme.spacing.sm,
-  },
-  podiumBronze: {
-    backgroundColor: pirateTheme.colors.parchmentEdge,
-    paddingVertical: pirateTheme.spacing.sm,
-  },
-  podiumCardCaller: {
-    borderColor: pirateTheme.colors.seaDevilEmerald,
-  },
-  podiumTier: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: pirateTheme.colors.strawHatRed,
-    letterSpacing: 0.8,
+  podiumRankFirst: {
+    fontSize: 46,
+    lineHeight: 52,
+    color: colors.strawHatRed,
   },
   podiumWallet: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
+    ...type.mono,
+    fontSize: 13,
+    lineHeight: 16,
+    color: colors.ink,
+  },
+  podiumRule: {
+    alignSelf: 'stretch',
+    height: 2,
+    marginVertical: 6,
+    backgroundColor: colors.ink,
   },
   podiumPoints: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: pirateTheme.colors.ink,
-    fontVariant: ['tabular-nums'],
+    ...type.value,
+    fontSize: 22,
+    lineHeight: 24,
+    color: colors.ink,
   },
-  podiumRecord: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: pirateTheme.colors.ink,
-    opacity: 0.75,
+  podiumMeta: {
+    ...type.label,
+    fontSize: 11,
+    lineHeight: 14,
+    color: colors.ink,
+    opacity: 0.6,
   },
-  inlineIconRow: {
+
+  entry: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 20,
+  },
+  entryCaller: {
+    backgroundColor: 'rgba(255, 184, 0, 0.1)',
+    borderLeftWidth: 4,
+    borderLeftColor: colors.treasureGold,
+    paddingLeft: 16,
+  },
+  entryRank: {
+    fontFamily: fonts.display,
+    fontSize: 20,
+    lineHeight: 26,
+    width: 34,
+    color: colors.slate,
+  },
+  entryWho: {
+    flex: 1,
+  },
+  entryNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  entryWallet: {
+    ...type.mono,
+    fontSize: 17,
+    lineHeight: 21,
+    color: colors.ivory,
+  },
+  entrySgt: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    color: colors.seekerHakiViolet,
+  },
+  entryYou: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    color: colors.treasureGold,
+  },
+  entryMeta: {
+    ...type.caption,
+    color: colors.slate,
+  },
+  entryPoints: {
+    ...type.value,
+    fontSize: 22,
+    lineHeight: 26,
+    color: colors.treasureGold,
+  },
+  separator: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 20,
+    backgroundColor: 'rgba(163, 184, 217, 0.28)',
+  },
+  updatedAt: {
+    ...type.caption,
+    textAlign: 'center',
+    color: colors.slate,
+    marginTop: 14,
+  },
+
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+    padding: 32,
+  },
+  centerTitle: {
+    ...type.title,
+    color: colors.ivory,
+    textAlign: 'center',
+  },
+  centerText: {
+    ...type.body,
+    color: colors.slate,
+    textAlign: 'center',
+  },
+
+  youBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    backgroundColor: colors.parchment,
+    borderTopWidth: 3,
+    borderBottomWidth: 3,
+    borderColor: colors.ink,
+  },
+  youRank: {
+    fontFamily: fonts.display,
+    fontSize: 26,
+    lineHeight: 32,
+    color: colors.ink,
+  },
+  youStats: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  youStat: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
   },
-  pressed: {
-    transform: [{ translateX: 2 }, { translateY: 2 }],
+  youValue: {
+    ...type.value,
+    color: colors.ink,
+  },
+  youMeta: {
+    ...type.label,
+    color: colors.ink,
+    opacity: 0.65,
+  },
+  youSgt: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    color: colors.seekerHakiViolet,
+  },
+  youPrompt: {
+    ...type.bodyBold,
+    flex: 1,
+    color: colors.ink,
   },
 });

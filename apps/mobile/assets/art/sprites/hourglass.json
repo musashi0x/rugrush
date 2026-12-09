@@ -1,0 +1,12 @@
+{
+  "name": "hourglass",
+  "file": "hourglass.png",
+  "frameWidth": 168,
+  "frameHeight": 168,
+  "columns": 4,
+  "rows": 4,
+  "frames": 16,
+  "fps": 0,
+  "loop": false,
+  "loopFrom": 0
+}
