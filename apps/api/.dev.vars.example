@@ -1,0 +1,24 @@
+# Local secrets for `wrangler dev`. Copy to .dev.vars (gitignored) and fill in.
+# In production set the same names with `wrangler secret put <NAME>`.
+
+# CoinGecko Pro On-Chain API key (trending pools, prices, OHLCV, token info)
+COINGECKO_API_KEY=
+
+# Devnet Vault that receives wagers and pays winners.
+# VAULT_PRIVATE_KEY: base58 secret key or a JSON byte array. VAULT_PUBLIC_KEY must match it and
+# must equal EXPO_PUBLIC_VAULT_PUBLIC_KEY in apps/mobile/.env.
+VAULT_PRIVATE_KEY=
+VAULT_PUBLIC_KEY=
+
+# At least 32 random characters, e.g. `openssl rand -hex 32`
+JWT_SECRET=
+
+# Devnet RPC. Do NOT use https://api.devnet.solana.com here: it rejects every request sent from
+# a Cloudflare Worker (HTTP 403 on the CF-Worker header), including local `wrangler dev`.
+SOLANA_RPC_URL=https://solana-devnet.api.onfinality.io/public
+
+# Optional: mainnet RPC used only to check Seeker Genesis Token / SKR ownership
+# SGT_RPC_URL=
+
+# Enables local-only helpers (debug_sgt). wrangler.toml defaults to "production".
+ENVIRONMENT=development

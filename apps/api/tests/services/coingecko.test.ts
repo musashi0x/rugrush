@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ARCADE_WINDOW,
   CoinGeckoError,
   SEED_POOLS,
   getArcadeOhlcv,
@@ -7,6 +8,8 @@ import {
   getSettlementPrice,
   getTokenSecurityInfo,
   getTrendingPools,
+  isAuthorityRevoked,
+  pickArcadeWindow,
 } from '../../src/services/coingecko';
 import { createTestEnv } from '../helpers/testEnv';
 
@@ -223,9 +226,10 @@ describe('CoinGecko Service', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('fetches 40 OHLCV candles with ?aggregate=15 for 15m and caches for 600s', async () => {
+  it('serves a 31-candle window cut from a 1000-candle ?aggregate=15 series cached for 600s', async () => {
     const { env, kv } = createTestEnv();
-    const ohlcvList = Array.from({ length: 40 }, (_, i) => [
+    // 124 candles = four disjoint 31-candle windows
+    const ohlcvList = Array.from({ length: 124 }, (_, i) => [
       1_700_000_000 + i * 900,
       1 + i * 0.01,
       1.02 + i * 0.01,
@@ -236,7 +240,7 @@ describe('CoinGecko Service', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      expect(url).toContain('limit=40&aggregate=15');
+      expect(url).toContain('/ohlcv/minute?limit=1000&aggregate=15');
       return new Response(
         JSON.stringify({ data: { attributes: { ohlcv_list: ohlcvList } } }),
         { status: 200 }
@@ -246,24 +250,51 @@ describe('CoinGecko Service', () => {
 
     const result = await getArcadeOhlcv(env, '15m');
     expect(result.timeframe).toBe('15m');
-    expect(result.candles).toHaveLength(40);
-    // Sorted chronologically ascending
-    expect(result.candles[0][0]).toBeLessThan(result.candles[39][0]);
+    expect(result.synthetic).toBe(false);
+    expect(result.candles).toHaveLength(ARCADE_WINDOW);
+    // Chronological, contiguous, and aligned to a window boundary counted from the newest candle
+    const times = result.candles.map((c) => c[0]);
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+    expect(times[30] - times[0]).toBe(30 * 900);
+    const newest = 1_700_000_000 + 123 * 900;
+    expect(((newest - times[30]) / 900) % ARCADE_WINDOW).toBe(0);
 
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     const cachedKeys = (await kv.list({ prefix: 'cg:ohlcv:solana:' })).keys;
     expect(cachedKeys.length).toBe(1);
+    const entry = kv.store.get(cachedKeys[0].name)!;
+    expect(entry.expiresAt! - Date.now()).toBeLessThanOrEqual(600_000);
+    expect(JSON.parse(entry.value).candles).toHaveLength(124);
   });
 
-  it('falls back to alternate pre-cached seed pool or static bundled candles when CoinGecko is unavailable', async () => {
+  it('never repeats the answer: without CoinGecko every round is a different simulated chart', async () => {
     const { env, kv } = createTestEnv({ COINGECKO_API_KEY: '' });
+    const fetchMock = vi.fn(async () => new Response('should not be called', { status: 500 }));
+    globalThis.fetch = fetchMock as typeof fetch;
 
-    // Case 1: Cold KV + no API key -> bundled static seed-pool 40 candles
-    const staticFallback = await getArcadeOhlcv(env, '1m');
-    expect(staticFallback.candles).toHaveLength(40);
-    expect(staticFallback.token_symbol).toBeTruthy();
+    const rounds = await Promise.all(Array.from({ length: 12 }, () => getArcadeOhlcv(env, '1m')));
+    for (const round of rounds) {
+      expect(round.synthetic).toBe(true);
+      expect(round.candles).toHaveLength(ARCADE_WINDOW);
+      expect(round.token_symbol).toBeTruthy();
+      // The hidden candle always has a definite answer
+      expect(round.candles[30][4]).not.toBe(round.candles[29][4]);
+      for (const [, open, high, low, close] of round.candles) {
+        expect(high).toBeGreaterThanOrEqual(Math.max(open, close));
+        expect(low).toBeLessThanOrEqual(Math.min(open, close));
+        expect(low).toBeGreaterThan(0);
+      }
+    }
+    // The old fallback cached five fixed charts; a bot could learn all five answers
+    const fingerprints = new Set(rounds.map((r) => r.candles.map((c) => c[4]).join(',')));
+    expect(fingerprints.size).toBe(rounds.length);
+    expect((await kv.list({ prefix: 'cg:ohlcv:' })).keys).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
-    // Case 2: Alternate pre-cached seed pool in KV
-    const altPool = SEED_POOLS[0];
+  it('uses a KV-cached series of any pool when CoinGecko is down, after at most two upstream attempts', async () => {
+    const { env, kv } = createTestEnv();
+    const altPool = SEED_POOLS[SEED_POOLS.length - 1];
     await kv.put(
       `cg:ohlcv:solana:${altPool.pool_address}:15m`,
       JSON.stringify({
@@ -271,16 +302,110 @@ describe('CoinGecko Service', () => {
         token_address: altPool.token_address,
         token_symbol: 'CUSTOM_ALT',
         token_name: 'Alt Cached',
-        candles: Array.from({ length: 35 }, (_, i) => [i * 900, 1, 2, 0.5, 1.5, 100]),
+        candles: Array.from({ length: 62 }, (_, i) => [
+          i * 900,
+          1 + i * 0.01,
+          1.5 + i * 0.01,
+          0.5 + i * 0.01,
+          1.01 + i * 0.01,
+          100,
+        ]),
       }),
       { expirationTtl: 600 }
     );
 
-    const { env: envWithFetchError } = createTestEnv();
-    envWithFetchError.CACHE = env.CACHE;
-    globalThis.fetch = vi.fn(async () => new Response('down', { status: 502 })) as typeof fetch;
+    const fetchMock = vi.fn(async () => new Response('down', { status: 502 }));
+    globalThis.fetch = fetchMock as typeof fetch;
 
-    const altResult = await getArcadeOhlcv(envWithFetchError, '15m');
-    expect(altResult.candles.length).toBeGreaterThanOrEqual(35);
+    for (let i = 0; i < 8; i++) {
+      fetchMock.mockClear();
+      const result = await getArcadeOhlcv(env, '15m');
+      expect(result.synthetic).toBe(false);
+      expect(result.token_symbol).toBe('CUSTOM_ALT');
+      expect(result.candles).toHaveLength(ARCADE_WINDOW);
+      expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(2);
+    }
+  });
+
+  describe('pickArcadeWindow', () => {
+    const series = (length: number, closeAt: (i: number) => number) =>
+      Array.from({ length }, (_, i) => {
+        const close = closeAt(i);
+        return [i * 60, close, close * 1.01, close * 0.99, close, 10] as [
+          number,
+          number,
+          number,
+          number,
+          number,
+          number,
+        ];
+      });
+
+    it('returns null when there are fewer than 31 candles', () => {
+      expect(pickArcadeWindow(series(30, (i) => 1 + i))).toBeNull();
+    });
+
+    it('only ever returns disjoint windows, so one round never reveals another round\'s answer', () => {
+      const candles = series(100, (i) => 1 + i * 0.01); // 3 full windows + 7 oldest candles unused
+      const starts = new Set<number>();
+      for (let i = 0; i < 200; i++) {
+        const window = pickArcadeWindow(candles)!;
+        expect(window).toHaveLength(31);
+        starts.add(window[0][0] / 60);
+      }
+      expect([...starts].sort((a, b) => a - b)).toEqual([7, 38, 69]);
+    });
+
+    it('skips windows whose hidden candle closes flat, and flat-lined charts', () => {
+      // Window ending at the newest candle has candle 31 == candle 30 -> unanswerable
+      const tieAtEnd = series(62, (i) => (i === 61 ? 1 + 60 * 0.01 : 1 + i * 0.01));
+      for (let i = 0; i < 50; i++) {
+        expect(pickArcadeWindow(tieAtEnd)![0][0]).toBe(0);
+      }
+      // A dead pool: the price never moves until the very last candle
+      expect(pickArcadeWindow(series(31, (i) => (i === 30 ? 2 : 1)))).toBeNull();
+    });
+  });
+
+  describe('isAuthorityRevoked', () => {
+    it('reads CoinGecko "no"/"yes" strings instead of treating any non-null value as revoked=false', () => {
+      // GeckoTerminal token info: "no" = the token has NO such authority = revoked (safe)
+      expect(isAuthorityRevoked(undefined, 'no')).toBe(true);
+      expect(isAuthorityRevoked(undefined, 'No')).toBe(true);
+      expect(isAuthorityRevoked(undefined, null)).toBe(true);
+      expect(isAuthorityRevoked(undefined, 'yes')).toBe(false);
+      // An actual authority address means someone can still mint/freeze
+      expect(isAuthorityRevoked(undefined, 'So11111111111111111111111111111111111111112')).toBe(false);
+      // Field missing entirely: unknown, so do not claim it is safe
+      expect(isAuthorityRevoked(undefined, undefined)).toBe(false);
+      // An explicit boolean flag wins
+      expect(isAuthorityRevoked(false, 'no')).toBe(false);
+      expect(isAuthorityRevoked(true, 'yes')).toBe(true);
+    });
+
+    it('is applied to token info responses', async () => {
+      const { env } = createTestEnv();
+      globalThis.fetch = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              data: {
+                attributes: {
+                  holders: { distribution_percentage: { top_10: '21.5' } },
+                  mint_authority: 'no',
+                  freeze_authority: 'yes',
+                },
+              },
+            }),
+            { status: 200 }
+          )
+      ) as typeof fetch;
+
+      expect(await getTokenSecurityInfo(env, 'TokenAuthFlags')).toEqual({
+        top_10_holders_pct: 21.5,
+        mint_authority_revoked: true,
+        freeze_authority_revoked: false,
+      });
+    });
   });
 });

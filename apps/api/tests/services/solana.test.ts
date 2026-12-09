@@ -1,5 +1,6 @@
 import { Keypair, SystemProgram } from '@solana/web3.js';
 import bs58 from 'bs58';
+import nacl from 'tweetnacl';
 import { describe, expect, it, vi } from 'vitest';
 import {
   SPL_MEMO_PROGRAM_ID,
@@ -9,7 +10,10 @@ import {
   WAGER_LAMPORTS,
   checkSeekerSgtOwnership,
   isValidSolanaAddress,
+  broadcastVaultTransfer,
+  getPayoutChainStatus,
   parseVaultSecretKey,
+  prepareVaultTransfer,
   sendVaultSolTransfer,
   verifyBlitzWagerTransaction,
   verifyEd25519Signature,
@@ -277,22 +281,86 @@ describe('Solana Service', () => {
     });
     const recipient = createTestWallet();
 
+    const sent: Uint8Array[] = [];
+    let landed = false;
     const mockConn = {
       getBalance: vi.fn(async () => 2_000_000_000),
-      sendTransaction: vi.fn(async () => '5VaultPayoutSig111'),
-      confirmTransaction: vi.fn(async () => ({ value: { err: null } })),
       getLatestBlockhash: vi.fn(async () => ({
         blockhash: '11111111111111111111111111111111',
         lastValidBlockHeight: 100,
       })),
+      sendRawTransaction: vi.fn(async (raw: Uint8Array) => {
+        sent.push(raw);
+        landed = true;
+        return 'ignored-rpc-return';
+      }),
+      getSignatureStatuses: vi.fn(async () => ({
+        value: [landed ? { err: null, confirmationStatus: 'confirmed' } : null],
+      })),
+      getBlockHeight: vi.fn(async () => 50),
     };
 
+    // 1. Signing is separate from sending: nothing reaches the network yet
+    const prepared = await prepareVaultTransfer(
+      env,
+      recipient.publicKeyBase58,
+      95_000_000,
+      mockConn as any
+    );
+    expect(mockConn.sendRawTransaction).not.toHaveBeenCalled();
+    expect(prepared.lastValidBlockHeight).toBe(100);
+    expect(bs58.decode(prepared.signature)).toHaveLength(64);
+
+    // The signature we store is the transaction's real first signature, made by the Vault key
+    const rawBytes = Uint8Array.from(atob(prepared.rawTxBase64), (ch) => ch.charCodeAt(0));
+    expect(rawBytes[0]).toBe(1); // one signature
+    expect(bs58.encode(rawBytes.slice(1, 65))).toBe(prepared.signature);
+    expect(
+      nacl.sign.detached.verify(
+        rawBytes.slice(65),
+        rawBytes.slice(1, 65),
+        bs58.decode(wallet.publicKeyBase58)
+      )
+    ).toBe(true);
+
+    // 2. Before broadcast: unknown signature inside its blockhash window = pending, past it = expired
+    expect(await getPayoutChainStatus(env, prepared.signature, 100, mockConn as any)).toBe('pending');
+    mockConn.getBlockHeight.mockResolvedValueOnce(101);
+    expect(await getPayoutChainStatus(env, prepared.signature, 100, mockConn as any)).toBe('expired');
+
+    // 3. Broadcasting sends exactly the stored bytes, and re-broadcasting sends them again unchanged
+    expect(await broadcastVaultTransfer(env, prepared.rawTxBase64, mockConn as any)).toBe(true);
+    expect(await broadcastVaultTransfer(env, prepared.rawTxBase64, mockConn as any)).toBe(true);
+    expect(sent).toHaveLength(2);
+    expect(Array.from(sent[0])).toEqual(Array.from(rawBytes));
+    expect(Array.from(sent[1])).toEqual(Array.from(rawBytes));
+    expect(await getPayoutChainStatus(env, prepared.signature, 100, mockConn as any)).toBe('confirmed');
+
+    // A transaction that landed with an error is reported as failed, not confirmed
+    mockConn.getSignatureStatuses.mockResolvedValueOnce({
+      value: [{ err: { InstructionError: [0, 'Custom'] }, confirmationStatus: 'confirmed' }],
+    } as any);
+    expect(await getPayoutChainStatus(env, prepared.signature, 100, mockConn as any)).toBe('failed');
+
+    // 4. An RPC failure on broadcast is reported, never thrown: the reconciler retries it
+    mockConn.sendRawTransaction.mockRejectedValueOnce(new Error('HTTP error (403)'));
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(await broadcastVaultTransfer(env, prepared.rawTxBase64, mockConn as any)).toBe(false);
+    warnSpy.mockRestore();
+
+    // 5. The one-shot helper signs, sends and waits for confirmation
     const sig = await sendVaultSolTransfer(
       env,
       recipient.publicKeyBase58,
       95_000_000,
       mockConn as any
     );
-    expect(sig).toBe('5VaultPayoutSig111');
+    expect(bs58.decode(sig)).toHaveLength(64);
+
+    // 6. A Vault that cannot cover the payout refuses to sign at all
+    mockConn.getBalance.mockResolvedValueOnce(1_000);
+    await expect(
+      prepareVaultTransfer(env, recipient.publicKeyBase58, 95_000_000, mockConn as any)
+    ).rejects.toMatchObject({ status: 503 });
   });
 });

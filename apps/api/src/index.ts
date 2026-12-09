@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { arcadeRoutes } from './routes/arcade';
-import { authRoutes } from './routes/auth';
-import { blitzRoutes, settleExpiredBets } from './routes/blitz';
+import { authRoutes, purgeExpiredNonces } from './routes/auth';
+import { blitzRoutes, reconcilePayouts, settleExpiredBets } from './routes/blitz';
 import { leaderboardRoutes } from './routes/leaderboard';
 import type { AppEnv, Bindings } from './types';
 
@@ -37,6 +37,27 @@ export default {
     env: Bindings,
     ctx: ExecutionContext
   ): Promise<void> {
-    ctx.waitUntil(settleExpiredBets(env));
+    ctx.waitUntil(runScheduledMaintenance(env));
   },
 };
+
+/**
+ * Per-minute safety net behind the BetSettler alarm: settle anything still ACTIVE past expiry,
+ * drive unconfirmed payouts to confirmation, and drop spent-nonce markers that have expired.
+ */
+export async function runScheduledMaintenance(env: Bindings): Promise<void> {
+  const steps: Array<[string, () => Promise<unknown>]> = [
+    ['settleExpiredBets', () => settleExpiredBets(env)],
+    ['reconcilePayouts', () => reconcilePayouts(env)],
+    ['purgeExpiredNonces', () => purgeExpiredNonces(env)],
+  ];
+  for (const [name, run] of steps) {
+    try {
+      await run();
+    } catch (err) {
+      console.warn(`[Cron] ${name} failed:`, err instanceof Error ? err.message : err);
+    }
+  }
+}
+
+export { BetSettler } from './settler';

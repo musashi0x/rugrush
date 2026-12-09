@@ -112,7 +112,8 @@ describe('Black-box Acceptance Checks (SPEC.md Contracts)', () => {
     );
     expect(unknownRoundRes.status).toBe(404);
 
-    const tamperedMessage = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:different-id`;
+    const sessionId = '11111111-2222-4333-8444-555555555555';
+    const tamperedMessage = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:99999999-2222-4333-8444-555555555555`;
     const tamperedSubmitRes = await app.request(
       '/api/leaderboard/submit',
       {
@@ -122,7 +123,7 @@ describe('Black-box Acceptance Checks (SPEC.md Contracts)', () => {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          round_ids: ['r1'],
+          session_id: sessionId,
           message: tamperedMessage,
           signature: wallet.signMessage(tamperedMessage),
         }),

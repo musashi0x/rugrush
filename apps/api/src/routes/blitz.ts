@@ -15,15 +15,30 @@ import {
   TIE_REFUND_LAMPORTS,
   WAGER_LAMPORTS,
   WIN_PAYOUT_LAMPORTS,
+  broadcastVaultTransfer,
+  getPayoutChainStatus,
   isValidSolanaAddress,
-  sendVaultSolTransfer,
+  prepareVaultTransfer,
   verifyBlitzWagerTransaction,
+  type PreparedVaultTransfer,
 } from '../services/solana';
-import type { AppEnv, Bindings, BlitzBetRow, BlitzStatus, Direction, UserRow } from '../types';
+import type {
+  AppEnv,
+  Bindings,
+  BlitzBetRow,
+  BlitzStatus,
+  Direction,
+  PayoutState,
+  UserRow,
+} from '../types';
 
 const VOLATILITY_ALERT_THRESHOLD_PCT = 15;
 const VOLATILITY_COOLDOWN_SECONDS = 300;
 const SETTLE_LOCK_TTL_SECONDS = 60;
+const ROUND_DURATION_MS = 60_000;
+const CLAIM_PREFIX = 'PENDING:';
+/** A claim older than this belongs to a settle attempt that died; it is safe to take over. */
+const CLAIM_STALE_MS = 90_000;
 
 function scheduleBackgroundTask(c: Context<AppEnv>, promise: Promise<unknown>): void {
   try {
@@ -39,8 +54,14 @@ export interface SettlementResponse {
   entry_price: number;
   exit_price: number;
   payout_tx_sig: string | null;
+  /** null: nothing owed. SENT: payout signed/queued, not yet confirmed. CONFIRMED: landed on-chain. */
+  payout_state: PayoutState | null;
   points_awarded: number;
   current_streak: number;
+  best_streak: number;
+  /** The player's total after this bet, so the app can show it without adding points itself. */
+  total_points: number;
+  server_time: number;
 }
 
 export class SettlementConflictError extends Error {
@@ -53,38 +74,89 @@ export class SettlementConflictError extends Error {
   }
 }
 
+function isClaimToken(sig: string | null | undefined): sig is string {
+  return typeof sig === 'string' && sig.startsWith(CLAIM_PREFIX);
+}
+
+function newClaimToken(): string {
+  return `${CLAIM_PREFIX}${Date.now()}:${crypto.randomUUID()}`;
+}
+
+function claimAgeMs(claim: string, bet: BlitzBetRow): number {
+  const ts = Number(claim.slice(CLAIM_PREFIX.length).split(':')[0]);
+  // Claims written by older code carry no timestamp; age them from the round's expiry instead.
+  return Number.isFinite(ts) && ts > 0 ? Date.now() - ts : Date.now() - bet.expires_at;
+}
+
+async function readUserStats(
+  env: Bindings,
+  walletAddress: string
+): Promise<{ current_streak: number; best_streak: number; total_points: number }> {
+  const user = await env.DB.prepare(
+    'SELECT current_streak, best_streak, total_points FROM users WHERE wallet_address = ?'
+  )
+    .bind(walletAddress)
+    .first<{ current_streak: number; best_streak: number; total_points: number }>();
+  return {
+    current_streak: Number(user?.current_streak ?? 0),
+    best_streak: Number(user?.best_streak ?? 0),
+    total_points: Number(user?.total_points ?? 0),
+  };
+}
+
+async function settledResponse(env: Bindings, bet: BlitzBetRow): Promise<SettlementResponse> {
+  return {
+    bet_id: bet.id,
+    status: bet.status as Exclude<BlitzStatus, 'ACTIVE'>,
+    entry_price: bet.entry_price,
+    exit_price: bet.exit_price ?? bet.entry_price,
+    payout_tx_sig: isClaimToken(bet.payout_tx_sig) ? null : bet.payout_tx_sig,
+    payout_state: bet.payout_state ?? null,
+    points_awarded: bet.points_awarded,
+    ...(await readUserStats(env, bet.wallet_address)),
+    server_time: Date.now(),
+  };
+}
+
+/**
+ * Settles one expired bet.
+ *
+ * The outcome (exit price, WON/LOST/TIE) is decided and written to D1 exactly once. A payout,
+ * when due, is signed BEFORE that write and persisted WITH it; only then is it broadcast. So:
+ *  - a crash before the write leaves the bet ACTIVE with nothing sent (the claim goes stale
+ *    and the next attempt takes over);
+ *  - a crash or RPC timeout after the write leaves payout_state = 'SENT', and
+ *    `reconcilePayouts` re-broadcasts the SAME signed transaction, which can land at most once.
+ * No path can sign a second payout while an earlier one may still land.
+ */
 export async function settleSingleBet(
   env: Bindings,
   bet: BlitzBetRow,
   options?: { debugSgt?: boolean }
 ): Promise<SettlementResponse> {
   if (bet.status !== 'ACTIVE') {
-    const user = await env.DB.prepare(
-      'SELECT current_streak FROM users WHERE wallet_address = ?'
-    )
-      .bind(bet.wallet_address)
-      .first<{ current_streak: number }>();
-
-    return {
-      bet_id: bet.id,
-      status: bet.status,
-      entry_price: bet.entry_price,
-      exit_price: bet.exit_price ?? bet.entry_price,
-      payout_tx_sig: bet.payout_tx_sig,
-      points_awarded: bet.points_awarded,
-      current_streak: Number(user?.current_streak ?? 0),
-    };
-  }
-
-  if (bet.payout_tx_sig?.startsWith('PENDING:')) {
-    throw new SettlementConflictError({ error: 'Settlement in progress' });
+    return settledResponse(env, bet);
   }
 
   if (Date.now() < bet.expires_at) {
     throw new SettlementConflictError({
       error: 'Round has not expired',
       expires_at: bet.expires_at,
+      server_time: Date.now(),
     });
+  }
+
+  if (isClaimToken(bet.payout_tx_sig)) {
+    if (claimAgeMs(bet.payout_tx_sig, bet) < CLAIM_STALE_MS) {
+      throw new SettlementConflictError({ error: 'Settlement in progress' });
+    }
+    // The previous attempt died between claiming and finalizing; nothing was broadcast.
+    await env.DB.prepare(
+      `UPDATE blitz_bets SET payout_tx_sig = NULL
+       WHERE id = ? AND status = 'ACTIVE' AND payout_tx_sig = ?`
+    )
+      .bind(bet.id, bet.payout_tx_sig)
+      .run();
   }
 
   const lockKey = `settle_lock:${bet.id}`;
@@ -96,8 +168,8 @@ export async function settleSingleBet(
   await env.CACHE.put(lockKey, '1', { expirationTtl: SETTLE_LOCK_TTL_SECONDS });
 
   try {
-    // 1. Atomic D1 claim before calling CoinGecko or Vault SOL transfer
-    const claimToken = `PENDING:${crypto.randomUUID()}`;
+    // 1. Atomic D1 claim before calling CoinGecko or touching the Vault
+    const claimToken = newClaimToken();
     const claimResult = await env.DB.prepare(
       `UPDATE blitz_bets
        SET payout_tx_sig = ?
@@ -112,21 +184,7 @@ export async function settleSingleBet(
         .first<BlitzBetRow>();
 
       if (current && current.status !== 'ACTIVE') {
-        const user = await env.DB.prepare(
-          'SELECT current_streak FROM users WHERE wallet_address = ?'
-        )
-          .bind(current.wallet_address)
-          .first<{ current_streak: number }>();
-
-        return {
-          bet_id: current.id,
-          status: current.status,
-          entry_price: current.entry_price,
-          exit_price: current.exit_price ?? current.entry_price,
-          payout_tx_sig: current.payout_tx_sig,
-          points_awarded: current.points_awarded,
-          current_streak: Number(user?.current_streak ?? 0),
-        };
+        return settledResponse(env, current);
       }
 
       throw new SettlementConflictError({ error: 'Settlement in progress' });
@@ -135,7 +193,6 @@ export async function settleSingleBet(
     let exitPrice: number;
     let nextStatus: Exclude<BlitzStatus, 'ACTIVE'>;
     let pointsAwarded: number;
-    let payoutTxSig: string | null = null;
     let user: UserRow | null = null;
 
     try {
@@ -146,36 +203,8 @@ export async function settleSingleBet(
       user = await env.DB.prepare('SELECT * FROM users WHERE wallet_address = ?')
         .bind(bet.wallet_address)
         .first<UserRow>();
-
-      const hasSgt =
-        user?.has_seeker_sgt === 1 ||
-        (env.ENVIRONMENT === 'development' && options?.debugSgt === true);
-      const seekerMultiplier = hasSgt ? 2 : 1;
-
-      const isWin =
-        (bet.direction === 'PUMP' && exitPrice > bet.entry_price) ||
-        (bet.direction === 'DUMP' && exitPrice < bet.entry_price);
-      const isTie = exitPrice === bet.entry_price;
-
-      nextStatus = isWin ? 'WON' : isTie ? 'TIE' : 'LOST';
-      pointsAwarded = nextStatus === 'WON' ? 100 * seekerMultiplier : 0;
-
-      // 3. Vault SOL transfer for WIN / TIE
-      if (nextStatus === 'WON') {
-        payoutTxSig = await sendVaultSolTransfer(
-          env,
-          bet.wallet_address,
-          WIN_PAYOUT_LAMPORTS
-        );
-      } else if (nextStatus === 'TIE') {
-        payoutTxSig = await sendVaultSolTransfer(
-          env,
-          bet.wallet_address,
-          TIE_REFUND_LAMPORTS
-        );
-      }
     } catch (err) {
-      // Release D1 claim if price lookup or Vault transfer fails so retry/cron can settle later
+      // Release the claim so a retry or the cron sweep can settle later. Nothing was sent.
       await env.DB.prepare(
         `UPDATE blitz_bets
          SET payout_tx_sig = NULL
@@ -186,41 +215,77 @@ export async function settleSingleBet(
       throw err;
     }
 
-    // 4. Finalize atomic D1 update checking status = 'ACTIVE' AND payout_tx_sig = claimToken
+    const hasSgt =
+      user?.has_seeker_sgt === 1 ||
+      (env.ENVIRONMENT === 'development' && options?.debugSgt === true);
+    const seekerMultiplier = hasSgt ? 2 : 1;
+
+    const isWin =
+      (bet.direction === 'PUMP' && exitPrice > bet.entry_price) ||
+      (bet.direction === 'DUMP' && exitPrice < bet.entry_price);
+    const isTie = exitPrice === bet.entry_price;
+
+    nextStatus = isWin ? 'WON' : isTie ? 'TIE' : 'LOST';
+    pointsAwarded = nextStatus === 'WON' ? 100 * seekerMultiplier : 0;
+
+    const payoutLamports =
+      nextStatus === 'WON' ? WIN_PAYOUT_LAMPORTS : nextStatus === 'TIE' ? TIE_REFUND_LAMPORTS : 0;
+
+    // 3. Sign (do NOT broadcast) the payout. If signing fails (RPC down, Vault empty) the
+    //    outcome is still recorded now and the reconciler signs + sends the payout later, so
+    //    the result never drifts with a later price.
+    let prepared: PreparedVaultTransfer | null = null;
+    if (payoutLamports > 0) {
+      try {
+        prepared = await prepareVaultTransfer(env, bet.wallet_address, payoutLamports);
+      } catch (err) {
+        console.warn(
+          `[Settle] payout for bet ${bet.id} deferred to reconciler:`,
+          err instanceof Error ? err.message : err
+        );
+      }
+    }
+
+    // 4. Record outcome + signed payout in one atomic write, guarded by our claim
+    const payoutState: PayoutState | null = payoutLamports > 0 ? 'SENT' : null;
+    const now = Date.now();
     const updateRes = await env.DB.prepare(
       `UPDATE blitz_bets
-       SET status = ?, exit_price = ?, payout_tx_sig = ?, points_awarded = ?
+       SET status = ?, exit_price = ?, points_awarded = ?, settled_at = ?,
+           payout_tx_sig = ?, payout_state = ?, payout_lamports = ?,
+           payout_raw_tx = ?, payout_last_valid_block_height = ?
        WHERE id = ? AND status = 'ACTIVE' AND payout_tx_sig = ?`
     )
-      .bind(nextStatus, exitPrice, payoutTxSig, pointsAwarded, bet.id, claimToken)
+      .bind(
+        nextStatus,
+        exitPrice,
+        pointsAwarded,
+        now,
+        prepared?.signature ?? null,
+        payoutState,
+        payoutLamports > 0 ? payoutLamports : null,
+        prepared?.rawTxBase64 ?? null,
+        prepared?.lastValidBlockHeight ?? null,
+        bet.id,
+        claimToken
+      )
       .run();
 
-    const changes = Number(updateRes.meta?.changes ?? 0);
-    if (changes !== 1) {
+    if (Number(updateRes.meta?.changes ?? 0) !== 1) {
+      // Our claim was taken over as stale: someone else owns the outcome. Never broadcast.
       const racedBet = await env.DB.prepare('SELECT * FROM blitz_bets WHERE id = ?')
         .bind(bet.id)
         .first<BlitzBetRow>();
-      const racedUser = await env.DB.prepare(
-        'SELECT current_streak FROM users WHERE wallet_address = ?'
-      )
-        .bind(bet.wallet_address)
-        .first<{ current_streak: number }>();
-
-      return {
-        bet_id: bet.id,
-        status:
-          racedBet && racedBet.status !== 'ACTIVE' ? racedBet.status : nextStatus,
-        entry_price: bet.entry_price,
-        exit_price: racedBet?.exit_price ?? exitPrice,
-        payout_tx_sig: racedBet?.payout_tx_sig ?? payoutTxSig,
-        points_awarded: racedBet?.points_awarded ?? pointsAwarded,
-        current_streak: Number(racedUser?.current_streak ?? user?.current_streak ?? 0),
-      };
+      if (racedBet && racedBet.status !== 'ACTIVE') {
+        return settledResponse(env, racedBet);
+      }
+      throw new SettlementConflictError({ error: 'Settlement in progress' });
     }
 
-    // 5. Update user stats after atomic bet state transition succeeds
+    // 5. Update user stats straight after the bet state transition, before any RPC round trip:
+    //    a concurrent caller that finds the bet already settled reads these stats back, and must
+    //    not see the pre-settlement streak.
     let newStreak = Number(user?.current_streak ?? 0);
-    const now = Date.now();
 
     if (nextStatus === 'WON') {
       newStreak += 1;
@@ -245,7 +310,12 @@ export async function settleSingleBet(
       await env.CACHE.delete('leaderboard:top50');
     }
 
-    // 6. Dispatch Expo Push Notification if user registered a token
+    // 6. Only now put the payout on the wire. Failure here is fine: it is persisted.
+    if (prepared) {
+      await broadcastVaultTransfer(env, prepared.rawTxBase64);
+    }
+
+    // 7. Dispatch Expo Push Notification if user registered a token
     await sendBlitzSettlementNotification(user?.expo_push_token, {
       betId: bet.id,
       tokenSymbol: bet.token_symbol,
@@ -258,20 +328,134 @@ export async function settleSingleBet(
       status: nextStatus,
       entry_price: bet.entry_price,
       exit_price: exitPrice,
-      payout_tx_sig: payoutTxSig,
+      payout_tx_sig: prepared?.signature ?? null,
+      payout_state: payoutState,
       points_awarded: pointsAwarded,
-      current_streak: newStreak,
+      ...(await readUserStats(env, bet.wallet_address)),
+      server_time: Date.now(),
     };
   } finally {
     await env.CACHE.delete(lockKey);
   }
 }
 
+/**
+ * Signs a (new) payout for a settled bet and persists it, guarded on the signature we believe
+ * is current, so two reconcilers can never both replace it. Broadcasts only if we won the write.
+ */
+async function signAndPersistPayout(
+  env: Bindings,
+  bet: BlitzBetRow,
+  previousSig: string | null
+): Promise<boolean> {
+  const lamports = Number(bet.payout_lamports ?? 0);
+  if (lamports <= 0) return false;
+
+  const prepared = await prepareVaultTransfer(env, bet.wallet_address, lamports);
+  const res = await env.DB.prepare(
+    `UPDATE blitz_bets
+     SET payout_tx_sig = ?, payout_raw_tx = ?, payout_last_valid_block_height = ?
+     WHERE id = ? AND payout_state = 'SENT' AND payout_tx_sig IS ?`
+  )
+    .bind(
+      prepared.signature,
+      prepared.rawTxBase64,
+      prepared.lastValidBlockHeight,
+      bet.id,
+      previousSig
+    )
+    .run();
+
+  if (Number(res.meta?.changes ?? 0) !== 1) return false;
+  await broadcastVaultTransfer(env, prepared.rawTxBase64);
+  return true;
+}
+
+/**
+ * Drives every payout in state 'SENT' to 'CONFIRMED':
+ *  - confirmed on-chain       -> mark CONFIRMED
+ *  - still within blockhash   -> re-broadcast the same signed bytes
+ *  - expired / failed / never signed -> sign a fresh transaction (the old one can no longer land)
+ */
+export async function reconcilePayouts(
+  env: Bindings,
+  options?: { betId?: string; limit?: number }
+): Promise<{ confirmed: number; resent: number; resigned: number }> {
+  const limit = options?.limit ?? 25;
+  const rows = options?.betId
+    ? await env.DB.prepare(`SELECT * FROM blitz_bets WHERE id = ? AND payout_state = 'SENT'`)
+        .bind(options.betId)
+        .all<BlitzBetRow>()
+    : await env.DB.prepare(
+        `SELECT * FROM blitz_bets WHERE payout_state = 'SENT'
+         ORDER BY settled_at ASC LIMIT ?`
+      )
+        .bind(limit)
+        .all<BlitzBetRow>();
+
+  const summary = { confirmed: 0, resent: 0, resigned: 0 };
+
+  for (const bet of rows.results ?? []) {
+    try {
+      if (!bet.payout_tx_sig || !bet.payout_raw_tx || bet.payout_last_valid_block_height == null) {
+        if (await signAndPersistPayout(env, bet, bet.payout_tx_sig ?? null)) summary.resigned += 1;
+        continue;
+      }
+
+      const chain = await getPayoutChainStatus(
+        env,
+        bet.payout_tx_sig,
+        Number(bet.payout_last_valid_block_height)
+      );
+
+      if (chain === 'confirmed') {
+        const res = await env.DB.prepare(
+          `UPDATE blitz_bets SET payout_state = 'CONFIRMED', payout_raw_tx = NULL
+           WHERE id = ? AND payout_state = 'SENT' AND payout_tx_sig = ?`
+        )
+          .bind(bet.id, bet.payout_tx_sig)
+          .run();
+        if (Number(res.meta?.changes ?? 0) === 1) summary.confirmed += 1;
+      } else if (chain === 'pending') {
+        if (await broadcastVaultTransfer(env, bet.payout_raw_tx)) summary.resent += 1;
+      } else {
+        if (await signAndPersistPayout(env, bet, bet.payout_tx_sig)) summary.resigned += 1;
+      }
+    } catch (err) {
+      console.warn(
+        `[Reconcile] payout for bet ${bet.id} not reconciled:`,
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+
+  return summary;
+}
+
+/** Polls one bet's payout a few times right after settlement so it confirms without waiting for cron. */
+export async function confirmPayoutSoon(
+  env: Bindings,
+  betId: string,
+  attempts = 5,
+  delayMs = 2_000
+): Promise<void> {
+  for (let i = 0; i < attempts; i++) {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    const row = await env.DB.prepare('SELECT payout_state FROM blitz_bets WHERE id = ?')
+      .bind(betId)
+      .first<{ payout_state: PayoutState | null }>();
+    if (row?.payout_state !== 'SENT') return;
+    await reconcilePayouts(env, { betId });
+  }
+}
+
 export async function settleExpiredBets(env: Bindings): Promise<number> {
   const now = Date.now();
+  // Includes bets whose claim went stale (a settle attempt died); settleSingleBet takes those over
+  // and skips the ones still being settled.
   const expired = await env.DB.prepare(
     `SELECT * FROM blitz_bets
-     WHERE status = 'ACTIVE' AND expires_at <= ? AND payout_tx_sig IS NULL
+     WHERE status = 'ACTIVE' AND expires_at <= ?
      ORDER BY expires_at ASC
      LIMIT 25`
   )
@@ -284,6 +468,7 @@ export async function settleExpiredBets(env: Bindings): Promise<number> {
       await settleSingleBet(env, bet);
       settledCount += 1;
     } catch (err) {
+      if (err instanceof SettlementConflictError) continue;
       console.warn(
         `[Cron] Failed to settle bet ${bet.id}:`,
         err instanceof Error ? err.message : err
@@ -291,6 +476,32 @@ export async function settleExpiredBets(env: Bindings): Promise<number> {
     }
   }
   return settledCount;
+}
+
+/**
+ * Asks the BetSettler Durable Object to settle this bet the moment it expires, so the exit price
+ * is taken at expiry rather than whenever the player chooses to call /settle. Best effort: the
+ * client call and the cron sweep remain as fallbacks.
+ */
+async function scheduleSettlementAtExpiry(
+  env: Bindings,
+  betId: string,
+  expiresAt: number
+): Promise<void> {
+  if (!env.SETTLER) return;
+  try {
+    const stub = env.SETTLER.get(env.SETTLER.idFromName(betId));
+    await stub.fetch('https://settler/schedule', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bet_id: betId, expires_at: expiresAt }),
+    });
+  } catch (err) {
+    console.warn(
+      `[Settler] could not schedule bet ${betId}:`,
+      err instanceof Error ? err.message : err
+    );
+  }
 }
 
 export const blitzRoutes = new Hono<AppEnv>();
@@ -343,6 +554,45 @@ blitzRoutes.get('/price/:address', async (c) => {
   }
 });
 
+async function existingBetResponse(
+  env: Bindings,
+  betTxSig: string,
+  walletAddress: string,
+  debugSgt: boolean
+): Promise<
+  | { status: 200; body: Record<string, unknown> }
+  | { status: 409; body: { error: string } }
+  | null
+> {
+  const existing = await env.DB.prepare('SELECT * FROM blitz_bets WHERE bet_tx_sig = ?')
+    .bind(betTxSig)
+    .first<BlitzBetRow>();
+  if (!existing) return null;
+
+  if (existing.wallet_address !== walletAddress) {
+    return { status: 409, body: { error: 'Duplicate bet_tx_sig' } };
+  }
+
+  const user = await env.DB.prepare('SELECT has_seeker_sgt FROM users WHERE wallet_address = ?')
+    .bind(walletAddress)
+    .first<{ has_seeker_sgt: number }>();
+  const hasSgt =
+    user?.has_seeker_sgt === 1 || (env.ENVIRONMENT === 'development' && debugSgt === true);
+
+  return {
+    status: 200,
+    body: {
+      bet_id: existing.id,
+      entry_price: existing.entry_price,
+      expires_at: existing.expires_at,
+      seeker_multiplier: hasSgt ? 2 : 1,
+      server_time: Date.now(),
+      status: existing.status,
+      replayed: true,
+    },
+  };
+}
+
 blitzRoutes.post('/bet', requireAuth, async (c) => {
   const walletAddress = c.get('walletAddress')!;
 
@@ -380,14 +630,11 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
     );
   }
 
-  const existing = await c.env.DB.prepare(
-    'SELECT id FROM blitz_bets WHERE bet_tx_sig = ?'
-  )
-    .bind(betTxSig)
-    .first<{ id: string }>();
-
-  if (existing) {
-    return c.json({ error: 'Duplicate bet_tx_sig' }, 409);
+  // Idempotent on bet_tx_sig: the app retries this call when a response is lost after the wager
+  // already landed on-chain, so the same wallet re-submitting gets its existing bet back.
+  const replay = await existingBetResponse(c.env, betTxSig, walletAddress, debugSgt);
+  if (replay) {
+    return c.json(replay.body, replay.status);
   }
 
   try {
@@ -428,7 +675,7 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
 
   const betId = crypto.randomUUID();
   const createdAt = Date.now();
-  const expiresAt = createdAt + 60_000;
+  const expiresAt = createdAt + ROUND_DURATION_MS;
 
   try {
     await c.env.DB.prepare(
@@ -453,10 +700,15 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (msg.toLowerCase().includes('unique')) {
+      // A concurrent request with the same signature won the insert
+      const raced = await existingBetResponse(c.env, betTxSig, walletAddress, debugSgt);
+      if (raced) return c.json(raced.body, raced.status);
       return c.json({ error: 'Duplicate bet_tx_sig' }, 409);
     }
     throw err;
   }
+
+  await scheduleSettlementAtExpiry(c.env, betId, expiresAt);
 
   return c.json(
     {
@@ -464,6 +716,7 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
       entry_price: entryPrice,
       expires_at: expiresAt,
       seeker_multiplier: seekerMultiplier,
+      server_time: Date.now(),
     },
     201
   );
@@ -499,6 +752,10 @@ blitzRoutes.post('/settle/:betId', requireAuth, async (c) => {
 
   try {
     const result = await settleSingleBet(c.env, bet, { debugSgt });
+    if (result.payout_state === 'SENT') {
+      // Confirm (or re-send) the payout shortly after responding instead of making the player wait
+      scheduleBackgroundTask(c, confirmPayoutSoon(c.env, bet.id));
+    }
     return c.json(result, 200);
   } catch (err) {
     if (err instanceof SettlementConflictError) {

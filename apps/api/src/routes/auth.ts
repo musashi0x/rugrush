@@ -6,12 +6,21 @@ import {
   isValidSolanaAddress,
   verifyEd25519Signature,
 } from '../services/solana';
-import type { AppEnv, UserProfile, UserRow } from '../types';
+import type { AppEnv, Bindings, UserProfile, UserRow } from '../types';
 
 const SIGN_IN_STATEMENT =
   'Sign in to RugRush Arcade. This request will not trigger a blockchain transaction or cost any gas fees.';
 const NONCE_TTL_SECONDS = 300;
 const inflightNonces = new Set<string>();
+const UNBOUND_NONCE_SCOPE = 'any';
+
+/** Removes spent-nonce markers once the nonce they guard has expired anyway. Run from cron. */
+export async function purgeExpiredNonces(env: Bindings): Promise<number> {
+  const res = await env.DB.prepare('DELETE FROM used_nonces WHERE expires_at < ?')
+    .bind(Date.now())
+    .run();
+  return Number(res.meta?.changes ?? 0);
+}
 
 function toUserProfile(row: UserRow): UserProfile {
   return {
@@ -33,12 +42,17 @@ authRoutes.post('/nonce', async (c) => {
     return c.json({ error: 'Invalid JSON request body' }, 400);
   }
 
-  const walletAddress =
+  // wallet_address is optional: the app asks for a nonce BEFORE opening the wallet (so it does
+  // no network work while backgrounded) and may not know the address yet. An unbound nonce is
+  // bound at verification time by the signature itself.
+  const rawWallet =
     typeof body?.wallet_address === 'string' ? body.wallet_address.trim() : '';
+  const hasWallet = rawWallet !== '';
 
-  if (!isValidSolanaAddress(walletAddress)) {
+  if (hasWallet && !isValidSolanaAddress(rawWallet)) {
     return c.json({ error: 'Invalid Solana wallet_address' }, 400);
   }
+  const walletAddress = hasWallet ? rawWallet : UNBOUND_NONCE_SCOPE;
 
   const randomBytes = new Uint8Array(16);
   crypto.getRandomValues(randomBytes);
@@ -84,8 +98,12 @@ authRoutes.post('/verify', async (c) => {
     );
   }
 
-  const nonceKey = `nonce:${walletAddress}:${nonce}`;
-  const rawNonce = await c.env.CACHE.get(nonceKey);
+  let nonceKey = `nonce:${walletAddress}:${nonce}`;
+  let rawNonce = await c.env.CACHE.get(nonceKey);
+  if (!rawNonce) {
+    nonceKey = `nonce:${UNBOUND_NONCE_SCOPE}:${nonce}`;
+    rawNonce = await c.env.CACHE.get(nonceKey);
+  }
   if (!rawNonce) {
     return c.json({ error: 'Missing, expired, or replayed nonce' }, 401);
   }
