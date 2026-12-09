@@ -1,0 +1,236 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { app } from '../../src/index';
+import * as solanaService from '../../src/services/solana';
+import { createTestEnv, createTestWallet } from '../helpers/testEnv';
+
+describe('Auth Routes', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('issues a single-use nonce and authenticates valid Ed25519 SIWS signature with SGT persistence', async () => {
+    const { env, kv } = createTestEnv();
+    const wallet = createTestWallet();
+    vi.spyOn(solanaService, 'checkSeekerSgtOwnership').mockResolvedValueOnce(true);
+
+    // 1. Malformed wallet rejected
+    const badNonceRes = await app.request(
+      '/api/auth/nonce',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wallet_address: 'bad-wallet' }),
+      },
+      env
+    );
+    expect(badNonceRes.status).toBe(400);
+
+    // 2. Valid nonce issued
+    const nonceRes = await app.request(
+      '/api/auth/nonce',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wallet_address: wallet.publicKeyBase58 }),
+      },
+      env
+    );
+    expect(nonceRes.status).toBe(200);
+    const nonceBody = (await nonceRes.json()) as {
+      nonce: string;
+      issued_at: number;
+      statement: string;
+    };
+    expect(nonceBody.nonce).toBeTruthy();
+    expect(nonceBody.statement).toContain('Sign in to RugRush Arcade');
+
+    // 3. Verify valid signature
+    const sig = wallet.signMessage(`Sign in to RugRush Arcade: ${nonceBody.nonce}`);
+    const verifyRes = await app.request(
+      '/api/auth/verify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wallet_address: wallet.publicKeyBase58,
+          signature: sig,
+          nonce: nonceBody.nonce,
+        }),
+      },
+      env
+    );
+    expect(verifyRes.status).toBe(200);
+    const verifyBody = (await verifyRes.json()) as {
+      token: string;
+      user: { wallet_address: string; has_seeker_sgt: number };
+    };
+    expect(verifyBody.token).toBeTruthy();
+    expect(verifyBody.user.wallet_address).toBe(wallet.publicKeyBase58);
+    expect(verifyBody.user.has_seeker_sgt).toBe(1);
+
+    // 4. Replay of same nonce fails with 401
+    const replayRes = await app.request(
+      '/api/auth/verify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wallet_address: wallet.publicKeyBase58,
+          signature: sig,
+          nonce: nonceBody.nonce,
+        }),
+      },
+      env
+    );
+    expect(replayRes.status).toBe(401);
+
+    // 5. Expired nonce rejected with 401
+    await kv.put(
+      `nonce:${wallet.publicKeyBase58}:expired123`,
+      JSON.stringify({ issued_at: Date.now() - 350_000, statement: nonceBody.statement }),
+      { expirationTtl: 300 }
+    );
+    const expiredRes = await app.request(
+      '/api/auth/verify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wallet_address: wallet.publicKeyBase58,
+          signature: wallet.signMessage('Sign in to RugRush Arcade: expired123'),
+          nonce: 'expired123',
+        }),
+      },
+      env
+    );
+    expect(expiredRes.status).toBe(401);
+  });
+
+  it('rejects forged signature with 401', async () => {
+    const { env } = createTestEnv();
+    const wallet = createTestWallet();
+    const attacker = createTestWallet();
+
+    const nonceRes = await app.request(
+      '/api/auth/nonce',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wallet_address: wallet.publicKeyBase58 }),
+      },
+      env
+    );
+    const { nonce } = (await nonceRes.json()) as { nonce: string };
+    const forgedSig = attacker.signMessage(`Sign in to RugRush Arcade: ${nonce}`);
+
+    const verifyRes = await app.request(
+      '/api/auth/verify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wallet_address: wallet.publicKeyBase58,
+          signature: forgedSig,
+          nonce,
+        }),
+      },
+      env
+    );
+    expect(verifyRes.status).toBe(401);
+  });
+
+  it('registers push token and syncs debug-sgt only in development', async () => {
+    const { env, kv } = createTestEnv();
+    const wallet = createTestWallet();
+    vi.spyOn(solanaService, 'checkSeekerSgtOwnership').mockResolvedValue(false);
+
+    const nonceRes = await app.request(
+      '/api/auth/nonce',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wallet_address: wallet.publicKeyBase58 }),
+      },
+      env
+    );
+    const { nonce } = (await nonceRes.json()) as { nonce: string };
+    const verifyRes = await app.request(
+      '/api/auth/verify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wallet_address: wallet.publicKeyBase58,
+          signature: wallet.signMessage(`Sign in to RugRush Arcade: ${nonce}`),
+          nonce,
+        }),
+      },
+      env
+    );
+    const { token } = (await verifyRes.json()) as { token: string };
+
+    // Push token requires JWT
+    const unauthPush = await app.request(
+      '/api/auth/push-token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expo_push_token: 'ExpoPushToken[abc]' }),
+      },
+      env
+    );
+    expect(unauthPush.status).toBe(401);
+
+    // Valid push token persisted
+    const okPush = await app.request(
+      '/api/auth/push-token',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ expo_push_token: 'ExponentPushToken[test-device]' }),
+      },
+      env
+    );
+    expect(okPush.status).toBe(200);
+
+    // Seed leaderboard cache and toggle debug-sgt on -> purges cache
+    await kv.put('leaderboard:top50', JSON.stringify({ updated_at: Date.now(), entries: [] }), {
+      expirationTtl: 60,
+    });
+    const debugOnRes = await app.request(
+      '/api/auth/debug-sgt',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ enabled: true }),
+      },
+      env
+    );
+    expect(debugOnRes.status).toBe(200);
+    const debugBody = (await debugOnRes.json()) as { user: { has_seeker_sgt: number } };
+    expect(debugBody.user.has_seeker_sgt).toBe(1);
+    expect(await kv.get('leaderboard:top50')).toBeNull();
+
+    // Production rejects /debug-sgt with 403
+    const prodEnv = { ...env, ENVIRONMENT: 'production' as const };
+    const prodDebugRes = await app.request(
+      '/api/auth/debug-sgt',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ enabled: true }),
+      },
+      prodEnv
+    );
+    expect(prodDebugRes.status).toBe(403);
+  });
+});

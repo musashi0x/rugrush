@@ -5,14 +5,19 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "hono": "^5.0.0"
+    "@solana/web3.js": "^3.2.1",
+    "bs58": "^6.0.0",
+    "hono": "^5.0.0",
+    "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261207.1",
     "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
     "wrangler": "^4.172.1"
   }
 }
