@@ -62,34 +62,36 @@ function Podium({
               resizeMode="stretch"
               style={[StyleSheet.absoluteFill, styles.podiumSheet, !first && styles.podiumSheetDim]}
             />
-            <Image source={ART_WANTED.pin} fadeDuration={0} style={styles.podiumPin} />
-            {isMe ? (
-              <Text style={[styles.podiumKicker, first && styles.podiumKickerFirst]}>YOU</Text>
-            ) : (
-              <Image
-                source={ART_WANTED.wantedTitle}
-                fadeDuration={0}
-                resizeMode="contain"
-                style={[styles.podiumWantedArt, first && styles.podiumWantedArtFirst]}
-              />
-            )}
-            <Text style={[styles.podiumRank, first && styles.podiumRankFirst]}>{entry.rank}</Text>
-            <Text style={styles.podiumWallet} numberOfLines={1}>
-              {truncateLeaderboardWallet(entry.wallet_address)}
-            </Text>
-            <View style={styles.podiumRule} />
-            <View style={styles.podiumBountyRow}>
-              <Image
-                source={ART_WANTED.bountyEmblem}
-                fadeDuration={0}
-                resizeMode="contain"
-                style={styles.podiumEmblem}
-              />
-              <Text style={styles.podiumPoints}>{entry.total_points}</Text>
+            <View style={[styles.podiumInner, first && styles.podiumInnerFirst]}>
+              {isMe ? (
+                <Text style={[styles.podiumKicker, first && styles.podiumKickerFirst]}>YOU</Text>
+              ) : (
+                <Image
+                  source={ART_WANTED.wantedTitle}
+                  fadeDuration={0}
+                  resizeMode="contain"
+                  style={[styles.podiumWantedArt, first && styles.podiumWantedArtFirst]}
+                />
+              )}
+              <Text style={[styles.podiumRank, first && styles.podiumRankFirst]}>{entry.rank}</Text>
+              <Text style={styles.podiumWallet} numberOfLines={1}>
+                {truncateLeaderboardWallet(entry.wallet_address)}
+              </Text>
+              <View style={styles.podiumRule} />
+              <View style={styles.podiumBountyRow}>
+                <Image
+                  source={ART_WANTED.bountyEmblem}
+                  fadeDuration={0}
+                  resizeMode="contain"
+                  style={styles.podiumEmblem}
+                />
+                <Text style={styles.podiumPoints}>{entry.total_points}</Text>
+              </View>
+              <Text style={styles.podiumMeta}>
+                {entry.wins}W · {entry.losses}L
+              </Text>
             </View>
-            <Text style={styles.podiumMeta}>
-              {entry.wins}W · {entry.losses}L
-            </Text>
+            <Image source={ART_WANTED.pin} fadeDuration={0} style={styles.podiumPin} />
           </View>
         );
       })}
@@ -356,14 +358,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   podiumPoster: {
-    alignItems: 'center',
-    paddingTop: 20,
-    paddingBottom: 16,
-    paddingHorizontal: '10%',
     position: 'relative',
   },
   podiumPosterFirst: {
     flex: 1.18,
+  },
+  podiumInner: {
+    alignItems: 'center',
+    paddingTop: 18,
+    paddingBottom: 14,
+    paddingHorizontal: 10,
+  },
+  podiumInnerFirst: {
     paddingBottom: 20,
   },
   podiumSheet: {
@@ -376,6 +382,7 @@ const styles = StyleSheet.create({
   podiumPin: {
     position: 'absolute',
     top: -8,
+    alignSelf: 'center',
     width: 20,
     height: 20,
   },

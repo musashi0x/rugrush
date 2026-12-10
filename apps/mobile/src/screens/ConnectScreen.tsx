@@ -79,69 +79,71 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                 resizeMode="stretch"
                 style={[StyleSheet.absoluteFill, styles.posterSheet]}
               />
-              <Image source={ART_WANTED.pin} fadeDuration={0} style={styles.pin} />
-              <Image source={sealArt} fadeDuration={0} style={styles.seal} />
-              <Image
-                source={ART_WANTED.wantedTitle}
-                fadeDuration={0}
-                resizeMode="contain"
-                style={styles.posterMastheadArt}
-              />
-              <Text style={styles.posterKicker}>CAPTAIN · DEAD OR ALIVE</Text>
-              <Text style={styles.posterWallet} numberOfLines={1} adjustsFontSizeToFit>
-                {truncateWallet(walletAddress)}
-              </Text>
-              {/* Selectable so it can be long-pressed and copied into the faucet */}
-              <Text
-                style={styles.posterAddress}
-                selectable
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                {walletAddress}
-              </Text>
-
-              <View style={styles.posterRule} />
-
-              <View style={styles.balanceRow}>
-                <Sprite name="coinSpin" width={30} />
-                <Text style={[styles.balance, lowOnSol && styles.balanceLow]}>
-                  {solBalanceLamports === null ? '—' : formatSol(solBalanceLamports)}
-                </Text>
-                <Text style={styles.balanceUnit}>SOL · Devnet</Text>
-                <View style={styles.grow} />
-                <Pressable
-                  onPress={() => void refreshBalance()}
-                  disabled={isRefreshingBalance}
-                  hitSlop={12}
-                  accessibilityRole="button"
-                  accessibilityLabel="Refresh balance"
-                >
-                  {isRefreshingBalance ? (
-                    <Sprite name="helmSpin" width={24} />
-                  ) : (
-                    <Text style={styles.refreshGlyph}>↻</Text>
-                  )}
-                </Pressable>
-              </View>
-
-              <View style={styles.statsRow}>
-                <Stat label="Bounty" value={`${user.total_points}`} withEmblem />
-                <View style={styles.statDivider} />
-                <Stat label="Streak" value={`${user.current_streak}`} />
-                <View style={styles.statDivider} />
-                <Stat label="Best" value={`${user.best_streak}`} />
-              </View>
-
-              <View style={styles.posterFooter}>
-                <Text style={styles.posterFinePrint}>SOLANA DEVNET</Text>
+              <View style={styles.posterInner}>
                 <Image
-                  source={ART_WANTED.wantedMarine}
+                  source={ART_WANTED.wantedTitle}
                   fadeDuration={0}
                   resizeMode="contain"
-                  style={styles.posterMarineArt}
+                  style={styles.posterMastheadArt}
                 />
+                <Text style={styles.posterKicker}>CAPTAIN · DEAD OR ALIVE</Text>
+                <Text style={styles.posterWallet} numberOfLines={1} adjustsFontSizeToFit>
+                  {truncateWallet(walletAddress)}
+                </Text>
+                {/* Selectable so it can be long-pressed and copied into the faucet */}
+                <Text
+                  style={styles.posterAddress}
+                  selectable
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {walletAddress}
+                </Text>
+
+                <View style={styles.posterRule} />
+
+                <View style={styles.balanceRow}>
+                  <Sprite name="coinSpin" width={30} />
+                  <Text style={[styles.balance, lowOnSol && styles.balanceLow]}>
+                    {solBalanceLamports === null ? '—' : formatSol(solBalanceLamports)}
+                  </Text>
+                  <Text style={styles.balanceUnit}>SOL · Devnet</Text>
+                  <View style={styles.grow} />
+                  <Pressable
+                    onPress={() => void refreshBalance()}
+                    disabled={isRefreshingBalance}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel="Refresh balance"
+                  >
+                    {isRefreshingBalance ? (
+                      <Sprite name="helmSpin" width={24} />
+                    ) : (
+                      <Text style={styles.refreshGlyph}>↻</Text>
+                    )}
+                  </Pressable>
+                </View>
+
+                <View style={styles.statsRow}>
+                  <Stat label="Bounty" value={`${user.total_points}`} withEmblem />
+                  <View style={styles.statDivider} />
+                  <Stat label="Streak" value={`${user.current_streak}`} />
+                  <View style={styles.statDivider} />
+                  <Stat label="Best" value={`${user.best_streak}`} />
+                </View>
+
+                <View style={styles.posterFooter}>
+                  <Text style={styles.posterFinePrint}>SOLANA DEVNET</Text>
+                  <Image
+                    source={ART_WANTED.wantedMarine}
+                    fadeDuration={0}
+                    resizeMode="contain"
+                    style={styles.posterMarineArt}
+                  />
+                </View>
               </View>
+              <Image source={ART_WANTED.pin} fadeDuration={0} style={styles.pin} />
+              <Image source={sealArt} fadeDuration={0} style={styles.seal} />
             </View>
           </>
         ) : (
@@ -403,11 +405,13 @@ const styles = StyleSheet.create({
     maxWidth: 440,
     alignSelf: 'center',
     marginTop: 14,
-    paddingHorizontal: 34,
-    paddingTop: 26,
-    paddingBottom: 22,
     position: 'relative',
     transform: [{ rotate: '-0.8deg' }],
+  },
+  posterInner: {
+    paddingHorizontal: 26,
+    paddingTop: 22,
+    paddingBottom: 20,
   },
   posterSheet: {
     width: '100%',
@@ -422,15 +426,16 @@ const styles = StyleSheet.create({
   },
   seal: {
     position: 'absolute',
-    top: 18,
+    top: 16,
     right: 16,
-    width: 54,
-    height: 54,
+    width: 52,
+    height: 52,
     transform: [{ rotate: '10deg' }],
   },
   posterMastheadArt: {
-    width: '66%',
-    height: 32,
+    width: '62%',
+    height: 30,
+    alignSelf: 'flex-start',
     marginBottom: 2,
   },
   posterKicker: {
