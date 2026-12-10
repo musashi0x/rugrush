@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/index';
 import { signAuthJwt } from '../../src/middleware/auth';
+import * as coingeckoService from '../../src/services/coingecko';
 import * as solanaService from '../../src/services/solana';
 import { SolanaServiceError } from '../../src/services/solana';
 import { createTestEnv, createTestWallet } from '../helpers/testEnv';
@@ -195,6 +196,209 @@ describe('Blitz tickets', () => {
       expect(res.status).toBe(401);
       expect(await res.json()).toEqual({ error: 'Account not found. Sign in again.' });
       expect(verify).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('betting with a ticket', () => {
+    const TOKEN = createTestWallet().publicKeyBase58;
+    const uuid = () => crypto.randomUUID();
+
+    function lockPrice(price = 0.5) {
+      return vi.spyOn(coingeckoService, 'getLivePrice').mockResolvedValue({
+        token_address: TOKEN,
+        price_usd: price,
+        updated_at: Date.now(),
+      });
+    }
+
+    const bet = (env: TestEnv, token: string, extra: Record<string, unknown>) =>
+      app.request(
+        '/api/blitz/bet',
+        authed(token, 'POST', {
+          token_address: TOKEN,
+          token_symbol: 'BONK',
+          direction: 'PUMP',
+          duration_seconds: 15,
+          ...extra,
+        }),
+        env
+      );
+
+    const activeBets = async (env: TestEnv, address: string) =>
+      (
+        await env.DB.prepare(
+          "SELECT * FROM blitz_bets WHERE wallet_address = ? AND status = 'ACTIVE'"
+        )
+          .bind(address)
+          .all<Record<string, unknown>>()
+      ).results;
+
+    it('spends one ticket and starts the round without looking at the chain', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 3);
+      lockPrice(0.5);
+      const verify = vi.spyOn(solanaService, 'verifyBlitzWagerTransaction');
+      const id = uuid();
+
+      const before = Date.now();
+      const res = await bet(env, token, { client_bet_id: id });
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as Record<string, any>;
+      expect(body).toMatchObject({
+        entry_price: 0.5,
+        duration_seconds: 15,
+        seeker_multiplier: 1,
+        tickets_left: 2,
+      });
+      expect(body.expires_at).toBeGreaterThanOrEqual(before + 15_000);
+      expect(verify).not.toHaveBeenCalled();
+
+      const rows = await activeBets(env, address);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        id: body.bet_id,
+        amount_lamports: 2_500_000,
+        bet_tx_sig: `ticket:${id}`,
+        direction: 'PUMP',
+      });
+      expect(await balanceOf(env, address)).toBe(2);
+    });
+
+    it('gives the same round back when the request is repeated', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 3);
+      lockPrice();
+      const id = uuid();
+      const first = (await (await bet(env, token, { client_bet_id: id })).json()) as any;
+      const again = await bet(env, token, { client_bet_id: id });
+      expect(again.status).toBe(200);
+      expect(await again.json()).toMatchObject({
+        bet_id: first.bet_id,
+        replayed: true,
+        tickets_left: 2,
+      });
+      expect(await balanceOf(env, address)).toBe(2);
+      expect(await activeBets(env, address)).toHaveLength(1);
+    });
+
+    it('says so when there is no ticket to spend', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 0);
+      lockPrice();
+      const res = await bet(env, token, { client_bet_id: uuid() });
+      expect(res.status).toBe(402);
+      expect(await res.json()).toMatchObject({ code: 'no_tickets' });
+      expect(await activeBets(env, address)).toHaveLength(0);
+    });
+
+    it('keeps the ticket when the entry price cannot be locked', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 2);
+      vi.spyOn(coingeckoService, 'getLivePrice').mockRejectedValue(
+        new coingeckoService.CoinGeckoError('down', 503)
+      );
+      const res = await bet(env, token, { client_bet_id: uuid() });
+      expect(res.status).toBe(502);
+      expect(await res.json()).toMatchObject({ code: 'price_unavailable' });
+      expect(await balanceOf(env, address)).toBe(2);
+      expect(await activeBets(env, address)).toHaveLength(0);
+    });
+
+    it('never spends the last ticket twice when two swipes race', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 1);
+      lockPrice();
+      const results = await Promise.all([
+        bet(env, token, { client_bet_id: uuid() }),
+        bet(env, token, { client_bet_id: uuid() }),
+      ]);
+      const statuses = results.map((r) => r.status).sort();
+      expect(statuses[0]).toBe(201);
+      expect([402, 409]).toContain(statuses[1]);
+      expect(await balanceOf(env, address)).toBe(0);
+      expect(await activeBets(env, address)).toHaveLength(1);
+    });
+
+    it('allows one live ticket round per wallet and hands that round back', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 5);
+      lockPrice();
+      const first = (await (await bet(env, token, { client_bet_id: uuid() })).json()) as any;
+
+      const second = await bet(env, token, { client_bet_id: uuid(), direction: 'DUMP' });
+      expect(second.status).toBe(409);
+      expect(await second.json()).toMatchObject({
+        code: 'round_in_progress',
+        bet: { bet_id: first.bet_id, entry_price: 0.5, status: 'ACTIVE' },
+      });
+      expect(await balanceOf(env, address)).toBe(4);
+
+      // A round whose clock ran out no longer blocks, even while it waits to be settled
+      await env.DB.prepare('UPDATE blitz_bets SET expires_at = ? WHERE id = ?')
+        .bind(Date.now() - 1, first.bet_id)
+        .run();
+      const third = await bet(env, token, { client_bet_id: uuid() });
+      expect(third.status).toBe(201);
+      expect(await balanceOf(env, address)).toBe(3);
+    });
+
+    it('only looks a bet up when asked to recover', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 2);
+      lockPrice();
+
+      const missing = await bet(env, token, { client_bet_id: uuid(), recover_only: true });
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toMatchObject({ code: 'bet_not_found' });
+      expect(await balanceOf(env, address)).toBe(2);
+      expect(await activeBets(env, address)).toHaveLength(0);
+
+      const id = uuid();
+      const placed = (await (await bet(env, token, { client_bet_id: id })).json()) as any;
+      const found = await bet(env, token, { client_bet_id: id, recover_only: true });
+      expect(found.status).toBe(200);
+      expect(await found.json()).toMatchObject({ bet_id: placed.bet_id, replayed: true });
+    });
+
+    it('wants exactly one way to pay, and a real UUID', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 2);
+      lockPrice();
+      expect((await bet(env, token, { client_bet_id: uuid(), bet_tx_sig: 'Sig' })).status).toBe(400);
+      expect((await bet(env, token, { client_bet_id: 'not-a-uuid' })).status).toBe(400);
+      expect((await bet(env, token, {})).status).toBe(400);
+      expect(await balanceOf(env, address)).toBe(2);
+    });
+
+    it("cannot be recovered or replayed by another wallet's request", async () => {
+      const { env } = createTestEnv();
+      const owner = await seedUser(env, 2);
+      const other = await seedUser(env, 2);
+      lockPrice();
+      const id = uuid();
+      expect((await bet(env, owner.token, { client_bet_id: id })).status).toBe(201);
+      const res = await bet(env, other.token, { client_bet_id: id });
+      expect(res.status).toBe(409);
+      expect(await balanceOf(env, other.address)).toBe(2);
+    });
+
+    it('refuses a ticket purchase transaction offered as a wager', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 0);
+      lockPrice();
+      await env.DB.prepare(
+        `INSERT INTO ticket_purchases (tx_sig, wallet_address, tickets, lamports, created_at)
+         VALUES ('BothSig', ?, 20, 50000000, ?)`
+      )
+        .bind(address, Date.now())
+        .run();
+      const verify = vi
+        .spyOn(solanaService, 'verifyBlitzWagerTransaction')
+        .mockResolvedValue(undefined);
+      const res = await bet(env, token, { bet_tx_sig: 'BothSig' });
+      expect(res.status).toBe(409);
+      expect(verify).not.toHaveBeenCalled();
+      expect(await activeBets(env, address)).toHaveLength(0);
     });
   });
 });

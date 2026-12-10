@@ -24,6 +24,15 @@ import {
   verifyBlitzWagerTransaction,
   type PreparedVaultTransfer,
 } from '../services/solana';
+import {
+  TICKET_BET_PREFIX,
+  findTicketPurchase,
+  getTicketBalance,
+  hasLiveTicketRound,
+  isTicketBetKey,
+  placeTicketBet,
+  ticketBetKey,
+} from '../services/tickets';
 import type {
   AppEnv,
   Bindings,
@@ -642,26 +651,172 @@ async function existingBetResponse(
     return { status: 409, body: { error: 'Duplicate bet_tx_sig' } };
   }
 
-  const user = await env.DB.prepare('SELECT has_seeker_sgt FROM users WHERE wallet_address = ?')
-    .bind(walletAddress)
-    .first<{ has_seeker_sgt: number }>();
+  return { status: 200, body: await betReplayBody(env, existing, debugSgt) };
+}
+
+/** A bet that already exists, in the shape `POST /bet` answers with. */
+async function betReplayBody(
+  env: Bindings,
+  existing: BlitzBetRow,
+  debugSgt: boolean
+): Promise<Record<string, unknown>> {
+  const user = await env.DB.prepare(
+    'SELECT has_seeker_sgt, blitz_tickets FROM users WHERE wallet_address = ?'
+  )
+    .bind(existing.wallet_address)
+    .first<{ has_seeker_sgt: number; blitz_tickets: number }>();
   const hasSgt =
     user?.has_seeker_sgt === 1 || (env.ENVIRONMENT === 'development' && debugSgt === true);
 
   return {
-    status: 200,
-    body: {
-      bet_id: existing.id,
-      entry_price: existing.entry_price,
-      expires_at: existing.expires_at,
-      duration_seconds: Number(existing.duration_seconds ?? DEFAULT_BLITZ_DURATION_SECONDS),
-      rug_hunter_bonus: existing.rug_hunter_bonus === 1,
+    bet_id: existing.id,
+    entry_price: existing.entry_price,
+    expires_at: existing.expires_at,
+    duration_seconds: Number(existing.duration_seconds ?? DEFAULT_BLITZ_DURATION_SECONDS),
+    rug_hunter_bonus: existing.rug_hunter_bonus === 1,
+    seeker_multiplier: hasSgt ? 2 : 1,
+    server_time: Date.now(),
+    status: existing.status,
+    replayed: true,
+    ...(isTicketBetKey(existing.bet_tx_sig)
+      ? { tickets_left: Number(user?.blitz_tickets ?? 0) }
+      : {}),
+  };
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A bet paid with a ticket: no transaction to verify, so the round starts as soon as the entry
+ * price is locked. `client_bet_id` is chosen by the app for one swipe and makes the call
+ * idempotent; `recover_only` looks that swipe's bet up without ever creating one.
+ */
+async function placeBetWithTicket(
+  c: Context<AppEnv>,
+  p: {
+    walletAddress: string;
+    clientBetId: string;
+    tokenAddress: string;
+    tokenSymbol: string;
+    direction: Direction;
+    durationSeconds: BlitzDurationSeconds;
+    debugSgt: boolean;
+    recoverOnly: boolean;
+  }
+) {
+  const env = c.env;
+  const replay = await existingBetResponse(
+    env,
+    ticketBetKey(p.clientBetId),
+    p.walletAddress,
+    p.debugSgt
+  );
+  if (replay) return c.json(replay.body, replay.status);
+  if (p.recoverOnly) {
+    return c.json({ error: 'No bet was placed for this swipe', code: 'bet_not_found' }, 404);
+  }
+
+  const user = await env.DB.prepare(
+    'SELECT has_seeker_sgt, blitz_tickets FROM users WHERE wallet_address = ?'
+  )
+    .bind(p.walletAddress)
+    .first<{ has_seeker_sgt: number; blitz_tickets: number }>();
+  if (!user) {
+    return c.json({ error: 'Account not found. Sign in again.' }, 401);
+  }
+
+  const noTickets = () =>
+    c.json({ error: 'You have no Blitz tickets left', code: 'no_tickets' }, 402);
+  const roundInProgress = async () => {
+    const live = await env.DB.prepare(
+      `SELECT * FROM blitz_bets
+       WHERE wallet_address = ? AND status = 'ACTIVE' AND expires_at > ? AND bet_tx_sig LIKE ?
+       ORDER BY created_at DESC LIMIT 1`
+    )
+      .bind(p.walletAddress, Date.now(), `${TICKET_BET_PREFIX}%`)
+      .first<BlitzBetRow>();
+    return c.json(
+      {
+        error: 'A Blitz round is already running',
+        code: 'round_in_progress',
+        ...(live ? { bet: await betReplayBody(env, live, p.debugSgt) } : {}),
+      },
+      409
+    );
+  };
+
+  if (await hasLiveTicketRound(env, p.walletAddress, Date.now())) return roundInProgress();
+  if (Number(user.blitz_tickets) < 1) return noTickets();
+
+  let entryPrice: number;
+  try {
+    entryPrice = (await getLivePrice(env, p.tokenAddress)).price_usd;
+  } catch (err) {
+    if (err instanceof CoinGeckoError) {
+      return c.json(
+        { error: err.message, code: 'price_unavailable' },
+        err.status === 404 ? 404 : 502
+      );
+    }
+    return c.json(
+      { error: 'Failed to lock entry price from CoinGecko', code: 'price_unavailable' },
+      502
+    );
+  }
+  const rugHunterEligible = await evaluateRugHunterEligible(
+    env,
+    p.tokenAddress,
+    p.direction
+  ).catch(() => false);
+
+  const betId = crypto.randomUUID();
+  const createdAt = Date.now();
+  const expiresAt = createdAt + p.durationSeconds * 1000;
+  const outcome = await placeTicketBet(env, {
+    betId,
+    clientBetId: p.clientBetId,
+    walletAddress: p.walletAddress,
+    tokenAddress: p.tokenAddress,
+    tokenSymbol: p.tokenSymbol,
+    direction: p.direction,
+    entryPrice,
+    createdAt,
+    expiresAt,
+    durationSeconds: p.durationSeconds,
+    rugHunterBonus: rugHunterEligible,
+  });
+
+  if (outcome === 'no_tickets') return noTickets();
+  if (outcome === 'round_in_progress') return roundInProgress();
+  if (outcome === 'duplicate') {
+    // A concurrent request for the same swipe won the insert
+    const raced = await existingBetResponse(
+      env,
+      ticketBetKey(p.clientBetId),
+      p.walletAddress,
+      p.debugSgt
+    );
+    if (raced) return c.json(raced.body, raced.status);
+    return c.json({ error: 'Duplicate client_bet_id' }, 409);
+  }
+
+  scheduleBackgroundTask(c, scheduleSettlementAtExpiry(env, betId, expiresAt));
+
+  const hasSgt =
+    user.has_seeker_sgt === 1 || (env.ENVIRONMENT === 'development' && p.debugSgt === true);
+  return c.json(
+    {
+      bet_id: betId,
+      entry_price: entryPrice,
+      expires_at: expiresAt,
+      duration_seconds: p.durationSeconds,
+      rug_hunter_bonus: rugHunterEligible,
       seeker_multiplier: hasSgt ? 2 : 1,
       server_time: Date.now(),
-      status: existing.status,
-      replayed: true,
+      tickets_left: await getTicketBalance(env, p.walletAddress),
     },
-  };
+    201
+  );
 }
 
 blitzRoutes.post('/bet', requireAuth, async (c) => {
@@ -672,6 +827,8 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
     token_symbol?: unknown;
     direction?: unknown;
     bet_tx_sig?: unknown;
+    client_bet_id?: unknown;
+    recover_only?: unknown;
     duration_seconds?: unknown;
     debug_sgt?: unknown;
   };
@@ -699,6 +856,39 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
     durationSeconds = rawDuration as BlitzDurationSeconds;
   }
 
+  // Paid with a ticket instead of a signed transfer
+  const clientBetId =
+    typeof body?.client_bet_id === 'string' ? body.client_bet_id.trim() : '';
+  if (body?.client_bet_id !== undefined) {
+    if (betTxSig) {
+      return c.json({ error: 'Send either bet_tx_sig or client_bet_id, not both' }, 400);
+    }
+    if (
+      !UUID_PATTERN.test(clientBetId) ||
+      !isValidSolanaAddress(tokenAddress) ||
+      !tokenSymbol ||
+      (direction !== 'PUMP' && direction !== 'DUMP')
+    ) {
+      return c.json(
+        {
+          error:
+            'token_address, token_symbol, direction (PUMP|DUMP), and a UUID client_bet_id are required',
+        },
+        400
+      );
+    }
+    return placeBetWithTicket(c, {
+      walletAddress,
+      clientBetId,
+      tokenAddress,
+      tokenSymbol,
+      direction,
+      durationSeconds,
+      debugSgt,
+      recoverOnly: body?.recover_only === true,
+    });
+  }
+
   if (
     !isValidSolanaAddress(tokenAddress) ||
     !tokenSymbol ||
@@ -719,15 +909,17 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
   }
 
   // Check spent-wager marker and account existence in parallel before touching chain or CoinGecko.
-  const [spent, user] = await Promise.all([
+  const [spent, boughtTickets, user] = await Promise.all([
     c.env.DB.prepare('SELECT 1 AS spent FROM spent_wager_sigs WHERE bet_tx_sig = ?')
       .bind(betTxSig)
       .first('spent'),
+    // A transaction that bought tickets can never also be a wager
+    findTicketPurchase(c.env, betTxSig),
     c.env.DB.prepare('SELECT has_seeker_sgt FROM users WHERE wallet_address = ?')
       .bind(walletAddress)
       .first<{ has_seeker_sgt: number }>(),
   ]);
-  if (spent) {
+  if (spent || boughtTickets) {
     return c.json({ error: 'Duplicate bet_tx_sig' }, 409);
   }
 

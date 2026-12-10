@@ -1,4 +1,5 @@
-import type { Bindings } from '../types';
+import type { Bindings, Direction } from '../types';
+import { TICKET_LAMPORTS } from './solana';
 
 /**
  * Blitz tickets. The balance is `users.blitz_tickets`; every change to it shares one D1 batch
@@ -52,4 +53,94 @@ export async function creditTicketPurchase(
     credited = 0;
   }
   return { credited, tickets: await getTicketBalance(env, p.walletAddress) };
+}
+
+/** How a ticket bet is stored in `blitz_bets.bet_tx_sig` (UNIQUE): no transaction, one id per swipe. */
+export const TICKET_BET_PREFIX = 'ticket:';
+export const ticketBetKey = (clientBetId: string): string => `${TICKET_BET_PREFIX}${clientBetId}`;
+export const isTicketBetKey = (betTxSig: string): boolean => betTxSig.startsWith(TICKET_BET_PREFIX);
+
+/** The wallet's ticket round whose clock is still running, if any. */
+const LIVE_TICKET_ROUND = `SELECT 1 FROM blitz_bets
+  WHERE wallet_address = ? AND status = 'ACTIVE' AND expires_at > ?
+    AND bet_tx_sig LIKE '${TICKET_BET_PREFIX}%'`;
+
+export interface TicketBetInput {
+  betId: string;
+  clientBetId: string;
+  walletAddress: string;
+  tokenAddress: string;
+  tokenSymbol: string;
+  direction: Direction;
+  entryPrice: number;
+  createdAt: number;
+  expiresAt: number;
+  durationSeconds: number;
+  rugHunterBonus: boolean;
+}
+
+/**
+ * Creates the bet and takes its ticket in one transaction. The bet row is only inserted when
+ * the wallet holds a ticket and has no live ticket round; the debit only happens when that
+ * row exists. So a ticket is never taken without a bet, and never spent twice.
+ */
+export async function placeTicketBet(
+  env: Bindings,
+  bet: TicketBetInput
+): Promise<'placed' | 'no_tickets' | 'round_in_progress' | 'duplicate'> {
+  let inserted = 0;
+  try {
+    const [insertRes] = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO blitz_bets (
+           id, wallet_address, token_address, token_symbol, direction,
+           amount_lamports, entry_price, bet_tx_sig, status, points_awarded,
+           created_at, expires_at, duration_seconds, rug_hunter_bonus
+         )
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?, ?, ?
+         WHERE (SELECT blitz_tickets FROM users WHERE wallet_address = ?) >= 1
+           AND NOT EXISTS (${LIVE_TICKET_ROUND})`
+      ).bind(
+        bet.betId,
+        bet.walletAddress,
+        bet.tokenAddress,
+        bet.tokenSymbol,
+        bet.direction,
+        TICKET_LAMPORTS,
+        bet.entryPrice,
+        ticketBetKey(bet.clientBetId),
+        bet.createdAt,
+        bet.expiresAt,
+        bet.durationSeconds,
+        bet.rugHunterBonus ? 1 : 0,
+        bet.walletAddress,
+        bet.walletAddress,
+        bet.createdAt
+      ),
+      env.DB.prepare(
+        `UPDATE users SET blitz_tickets = blitz_tickets - 1, updated_at = ?
+         WHERE wallet_address = ? AND blitz_tickets >= 1
+           AND EXISTS (SELECT 1 FROM blitz_bets WHERE id = ?)`
+      ).bind(bet.createdAt, bet.walletAddress, bet.betId),
+    ]);
+    inserted = Number(insertRes?.meta?.changes ?? 0);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (msg.includes('unique')) return 'duplicate';
+    throw err;
+  }
+  if (inserted === 1) return 'placed';
+  return (await hasLiveTicketRound(env, bet.walletAddress, bet.createdAt))
+    ? 'round_in_progress'
+    : 'no_tickets';
+}
+
+export async function hasLiveTicketRound(
+  env: Bindings,
+  walletAddress: string,
+  now: number
+): Promise<boolean> {
+  return Boolean(
+    await env.DB.prepare(`${LIVE_TICKET_ROUND} LIMIT 1`).bind(walletAddress, now).first()
+  );
 }
