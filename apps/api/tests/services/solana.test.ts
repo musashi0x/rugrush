@@ -1,10 +1,15 @@
-import { Connection, Keypair, SystemProgram } from '@solana/web3.js';
+import { Connection, Keypair, SystemProgram, Transaction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import nacl from 'tweetnacl';
 import { describe, expect, it, vi } from 'vitest';
 import {
   SPL_MEMO_PROGRAM_ID,
   SolanaServiceError,
+  TICKET_LAMPORTS,
+  TICKET_WIN_PAYOUT_LAMPORTS,
+  MAX_TICKETS_PER_PURCHASE,
+  ticketPurchaseMemo,
+  verifyTicketPurchaseTransaction,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   WAGER_LAMPORTS,
@@ -642,6 +647,196 @@ describe('Solana Service', () => {
     it('never puts the private key in its answer', async () => {
       const { env } = createTestEnv({ VAULT_PRIVATE_KEY: createTestWallet().secretKeyBase58 });
       expect(JSON.stringify(await getVaultStatus(env))).not.toContain(env.VAULT_PRIVATE_KEY);
+    });
+  });
+
+  describe('verifyTicketPurchaseTransaction', () => {
+    const SIG = '5TicketPurchaseSig';
+
+    function purchaseTx(parts: {
+      source: string;
+      destination: string;
+      lamports: number;
+      memo?: string | null;
+      err?: unknown;
+    }) {
+      const instructions: Record<string, unknown>[] = [
+        {
+          program: 'system',
+          programId: SystemProgram.programId.toBase58(),
+          parsed: {
+            type: 'transfer',
+            info: {
+              source: parts.source,
+              destination: parts.destination,
+              lamports: parts.lamports,
+            },
+          },
+        },
+      ];
+      if (parts.memo != null) {
+        instructions.push({ program: 'spl-memo', programId: SPL_MEMO_PROGRAM_ID, parsed: parts.memo });
+      }
+      return { meta: { err: parts.err ?? null }, transaction: { message: { instructions } } };
+    }
+
+    function verify(env: any, sender: string, tx: unknown) {
+      const connection = { getParsedTransaction: vi.fn(async () => tx) };
+      return verifyTicketPurchaseTransaction(
+        env,
+        { signature: SIG, expectedSender: sender },
+        { connection: connection as any, maxAttempts: 2, retryDelayMs: 1 }
+      );
+    }
+
+    it('prices a ticket at 0.0025 SOL and a win at 1.9 tickets', () => {
+      expect(TICKET_LAMPORTS).toBe(2_500_000);
+      expect(TICKET_WIN_PAYOUT_LAMPORTS).toBe(4_750_000);
+      expect(MAX_TICKETS_PER_PURCHASE).toBe(1000);
+      expect(ticketPurchaseMemo(20)).toBe('blitz-tickets:20');
+    });
+
+    it('counts the tickets a transfer to the vault paid for', async () => {
+      const sender = createTestWallet().publicKeyBase58;
+      const { env } = createTestEnv();
+      await expect(
+        verify(
+          env,
+          sender,
+          purchaseTx({
+            source: sender,
+            destination: env.VAULT_PUBLIC_KEY,
+            lamports: 50_000_000,
+            memo: 'blitz-tickets:20',
+          })
+        )
+      ).resolves.toEqual({ tickets: 20, lamports: 50_000_000 });
+      await expect(
+        verify(
+          env,
+          sender,
+          purchaseTx({
+            source: sender,
+            destination: env.VAULT_PUBLIC_KEY,
+            lamports: 2_500_000,
+            memo: 'blitz-tickets:1',
+          })
+        )
+      ).resolves.toEqual({ tickets: 1, lamports: 2_500_000 });
+    });
+
+    it('reads a memo that the RPC left Base58-encoded', async () => {
+      const sender = createTestWallet().publicKeyBase58;
+      const { env } = createTestEnv();
+      const tx = purchaseTx({
+        source: sender,
+        destination: env.VAULT_PUBLIC_KEY,
+        lamports: 7_500_000,
+      });
+      tx.transaction.message.instructions.push({
+        programId: SPL_MEMO_PROGRAM_ID,
+        data: bs58.encode(new TextEncoder().encode('blitz-tickets:3')),
+        accounts: [],
+      });
+      await expect(verify(env, sender, tx)).resolves.toEqual({ tickets: 3, lamports: 7_500_000 });
+    });
+
+    it.each([
+      ['a memo count that does not match the amount', { lamports: 50_000_000, memo: 'blitz-tickets:19' }],
+      ['an amount that is not a whole number of tickets', { lamports: 2_600_000, memo: 'blitz-tickets:1' }],
+      ['more than 1000 tickets', { lamports: 1001 * 2_500_000, memo: 'blitz-tickets:1001' }],
+      ['zero tickets', { lamports: 0, memo: 'blitz-tickets:0' }],
+      ['no memo', { lamports: 50_000_000, memo: null }],
+      ['a wager memo', { lamports: 50_000_000, memo: 'blitz:So11111111111111111111111111111111111111112:PUMP' }],
+      ['a transaction that failed on-chain', { lamports: 50_000_000, memo: 'blitz-tickets:20', err: { InstructionError: [0, 'Custom'] } }],
+    ])('refuses %s', async (_label, parts) => {
+      const sender = createTestWallet().publicKeyBase58;
+      const { env } = createTestEnv();
+      await expect(
+        verify(env, sender, purchaseTx({ source: sender, destination: env.VAULT_PUBLIC_KEY, ...parts }))
+      ).rejects.toMatchObject({ status: 400, code: 'tx_invalid' });
+    });
+
+    it('refuses a transfer from another wallet or to another address', async () => {
+      const sender = createTestWallet().publicKeyBase58;
+      const other = createTestWallet().publicKeyBase58;
+      const { env } = createTestEnv();
+      await expect(
+        verify(
+          env,
+          sender,
+          purchaseTx({ source: other, destination: env.VAULT_PUBLIC_KEY, lamports: 50_000_000, memo: 'blitz-tickets:20' })
+        )
+      ).rejects.toMatchObject({ code: 'tx_invalid' });
+      await expect(
+        verify(
+          env,
+          sender,
+          purchaseTx({ source: sender, destination: other, lamports: 50_000_000, memo: 'blitz-tickets:20' })
+        )
+      ).rejects.toMatchObject({ code: 'tx_invalid' });
+    });
+
+    it('tells a transaction that is not indexed yet from an RPC that is down', async () => {
+      const sender = createTestWallet().publicKeyBase58;
+      const { env } = createTestEnv();
+      await expect(verify(env, sender, null)).rejects.toMatchObject({
+        status: 400,
+        code: 'tx_not_indexed',
+      });
+      const down = {
+        getParsedTransaction: vi.fn(async () => {
+          throw new Error('503');
+        }),
+      };
+      await expect(
+        verifyTicketPurchaseTransaction(
+          env,
+          { signature: SIG, expectedSender: sender },
+          { connection: down as any, maxAttempts: 2, retryDelayMs: 1 }
+        )
+      ).rejects.toMatchObject({ status: 503, code: 'rpc_unavailable' });
+      expect(down.getParsedTransaction).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('prepareVaultTransfer memo', () => {
+    const conn = () => ({
+      getBalance: vi.fn(async () => 2_000_000_000),
+      getLatestBlockhash: vi.fn(async () => ({
+        blockhash: '11111111111111111111111111111111',
+        lastValidBlockHeight: 100,
+      })),
+    });
+    const decode = (rawTxBase64: string) =>
+      Transaction.from(Uint8Array.from(atob(rawTxBase64), (ch) => ch.charCodeAt(0)));
+
+    it('adds an SPL memo after the transfer when one is given', async () => {
+      const { env } = createTestEnv();
+      const recipient = createTestWallet().publicKeyBase58;
+      const prepared = await prepareVaultTransfer(
+        env,
+        recipient,
+        4_750_000,
+        conn() as any,
+        'blitz-win:bet-1'
+      );
+      const tx = decode(prepared.rawTxBase64);
+      expect(tx.instructions).toHaveLength(2);
+      expect(tx.instructions[0].programId.toBase58()).toBe(SystemProgram.programId.toBase58());
+      expect(tx.instructions[1].programId.toBase58()).toBe(SPL_MEMO_PROGRAM_ID);
+      expect(new TextDecoder().decode(tx.instructions[1].data)).toBe('blitz-win:bet-1');
+    });
+
+    it('sends a bare transfer without one', async () => {
+      const { env } = createTestEnv();
+      const prepared = await prepareVaultTransfer(
+        env,
+        createTestWallet().publicKeyBase58,
+        95_000_000,
+        conn() as any
+      );
+      expect(decode(prepared.rawTxBase64).instructions).toHaveLength(1);
     });
   });
 });

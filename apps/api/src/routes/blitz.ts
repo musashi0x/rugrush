@@ -12,6 +12,7 @@ import {
 } from '../services/notifications';
 import {
   SolanaServiceError,
+  TICKET_LAMPORTS,
   TIE_REFUND_LAMPORTS,
   WAGER_LAMPORTS,
   WIN_PAYOUT_LAMPORTS,
@@ -600,7 +601,10 @@ blitzRoutes.get('/feed', async (c) => {
 });
 
 // Asked by the app before the player signs a wager, so no SOL is sent to a vault that cannot pay
-blitzRoutes.get('/vault', async (c) => c.json(await getVaultStatus(c.env)));
+// `ticket_lamports` tells the app this server sells tickets, and at what price, before it signs.
+blitzRoutes.get('/vault', async (c) =>
+  c.json({ ...(await getVaultStatus(c.env)), ticket_lamports: TICKET_LAMPORTS })
+);
 
 blitzRoutes.get('/price/:address', async (c) => {
   const address = c.req.param('address')?.trim() ?? '';

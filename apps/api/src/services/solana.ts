@@ -5,6 +5,7 @@ import {
   PublicKey,
   SystemProgram,
   Transaction,
+  TransactionInstruction,
   type ParsedInstruction,
   type PartiallyDecodedInstruction,
 } from '@solana/web3.js';
@@ -19,6 +20,12 @@ export const TOKEN_2022_PROGRAM_ID = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC
 export const WAGER_LAMPORTS = 50_000_000;
 export const WIN_PAYOUT_LAMPORTS = 95_000_000;
 export const TIE_REFUND_LAMPORTS = 50_000_000;
+
+/** Blitz tickets: bought with one signed transfer, spent one per bet with no wallet prompt. */
+export const TICKET_LAMPORTS = 2_500_000;
+export const TICKET_WIN_PAYOUT_LAMPORTS = 4_750_000;
+export const MAX_TICKETS_PER_PURCHASE = 1000;
+export const ticketPurchaseMemo = (tickets: number): string => `blitz-tickets:${tickets}`;
 
 // Seeker perk tokens (Solana mainnet).
 //   SKR  : fungible SPL token; any positive balance grants the perk.
@@ -354,22 +361,25 @@ function withRpcTimeout<T>(
   });
 }
 
-export async function verifyBlitzWagerTransaction(
+interface VerifyOptions {
+  maxAttempts?: number;
+  retryDelayMs?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  connection?: Connection;
+}
+
+/**
+ * Loads a confirmed transaction that executed successfully, with bounded retries.
+ * Throws `tx_not_indexed` (not visible yet), `rpc_unavailable` (RPC failing) or `tx_invalid`
+ * (it failed on-chain).
+ */
+async function fetchConfirmedTransaction(
   env: Bindings,
-  params: {
-    signature: string;
-    expectedSender: string;
-    tokenAddress: string;
-    direction: Direction;
-  },
-  options?: {
-    maxAttempts?: number;
-    retryDelayMs?: number;
-    timeoutMs?: number;
-    signal?: AbortSignal;
-    connection?: Connection;
-  }
-): Promise<void> {
+  signature: string,
+  options: VerifyOptions | undefined,
+  what: string
+) {
   const conn = options?.connection ?? createSolanaConnection(env);
   const maxAttempts = options?.maxAttempts ?? VERIFY_DEFAULT_MAX_ATTEMPTS;
   const retryDelayMs = options?.retryDelayMs ?? VERIFY_DEFAULT_RETRY_DELAY_MS;
@@ -383,7 +393,7 @@ export async function verifyBlitzWagerTransaction(
     if (signal?.aborted) break;
     try {
       tx = await withRpcTimeout(
-        conn.getParsedTransaction(params.signature, {
+        conn.getParsedTransaction(signature, {
           commitment: 'confirmed',
           maxSupportedTransactionVersion: 0,
         }),
@@ -408,7 +418,7 @@ export async function verifyBlitzWagerTransaction(
   if (!tx) {
     if (lastRpcErr) {
       throw new SolanaServiceError(
-        'Solana RPC unavailable while verifying wager',
+        `Solana RPC unavailable while verifying ${what}`,
         503,
         'rpc_unavailable'
       );
@@ -423,6 +433,21 @@ export async function verifyBlitzWagerTransaction(
   if (tx.meta?.err !== null && tx.meta?.err !== undefined) {
     throw new SolanaServiceError('On-chain transaction failed execution', 400, 'tx_invalid');
   }
+
+  return tx;
+}
+
+export async function verifyBlitzWagerTransaction(
+  env: Bindings,
+  params: {
+    signature: string;
+    expectedSender: string;
+    tokenAddress: string;
+    direction: Direction;
+  },
+  options?: VerifyOptions
+): Promise<void> {
+  const tx = await fetchConfirmedTransaction(env, params.signature, options, 'wager');
 
   const expectedMemo = `blitz:${params.tokenAddress}:${params.direction}`;
   const instructions = tx.transaction?.message?.instructions ?? [];
@@ -469,6 +494,68 @@ export async function verifyBlitzWagerTransaction(
       'tx_invalid'
     );
   }
+}
+
+const TICKET_MEMO_PATTERN = /^blitz-tickets:([1-9]\d{0,3})$/;
+
+/**
+ * Verifies a ticket purchase: one System transfer from the signed-in wallet to the Vault for a
+ * whole number of tickets, with the memo `blitz-tickets:<N>` naming that same number.
+ * Resolves how many tickets the transaction paid for.
+ */
+export async function verifyTicketPurchaseTransaction(
+  env: Bindings,
+  params: { signature: string; expectedSender: string },
+  options?: VerifyOptions
+): Promise<{ tickets: number; lamports: number }> {
+  const tx = await fetchConfirmedTransaction(env, params.signature, options, 'ticket purchase');
+  const instructions = tx.transaction?.message?.instructions ?? [];
+
+  const memoCounts = new Set<number>();
+  const paidLamports: number[] = [];
+
+  for (const rawIx of instructions) {
+    const ix = rawIx as Record<string, any>;
+    const programId = getInstructionProgramId(ix);
+
+    if (
+      (ix.program === 'system' || programId === SystemProgram.programId.toBase58()) &&
+      ix.parsed?.type === 'transfer'
+    ) {
+      const info = ix.parsed?.info ?? {};
+      if (info.source === params.expectedSender && info.destination === env.VAULT_PUBLIC_KEY) {
+        paidLamports.push(Number(info.lamports));
+      }
+    }
+
+    const match = extractMemoText(ix)?.match(TICKET_MEMO_PATTERN);
+    if (match) memoCounts.add(Number(match[1]));
+  }
+
+  // Exactly one ticket memo and exactly one transfer to the Vault, so the amount is unambiguous
+  if (memoCounts.size !== 1 || paidLamports.length !== 1) {
+    throw new SolanaServiceError(
+      'Transaction is not a ticket purchase (one transfer to the Vault and one blitz-tickets memo)',
+      400,
+      'tx_invalid'
+    );
+  }
+
+  const tickets = [...memoCounts][0];
+  const lamports = paidLamports[0];
+  if (
+    tickets < 1 ||
+    tickets > MAX_TICKETS_PER_PURCHASE ||
+    lamports !== tickets * TICKET_LAMPORTS
+  ) {
+    throw new SolanaServiceError(
+      `Transaction does not pay ${TICKET_LAMPORTS} lamports for each of its tickets`,
+      400,
+      'tx_invalid'
+    );
+  }
+
+  return { tickets, lamports };
 }
 
 export function parseVaultSecretKey(secret: string): Uint8Array {
@@ -571,7 +658,8 @@ export async function prepareVaultTransfer(
   env: Bindings,
   recipientAddress: string,
   lamports: number,
-  connection?: Connection
+  connection?: Connection,
+  memo?: string
 ): Promise<PreparedVaultTransfer> {
   if (!isValidSolanaAddress(recipientAddress)) {
     throw new SolanaServiceError('Invalid recipient wallet address', 400);
@@ -634,6 +722,16 @@ export async function prepareVaultTransfer(
         lamports,
       })
     );
+    if (memo) {
+      // Names the bet or cash-out this transfer settles, so the payment can be traced on-chain
+      tx.add(
+        new TransactionInstruction({
+          keys: [{ pubkey: vaultKeypair.publicKey, isSigner: true, isWritable: false }],
+          programId: new PublicKey(SPL_MEMO_PROGRAM_ID),
+          data: Buffer.from(new TextEncoder().encode(memo)),
+        })
+      );
+    }
 
     await tx.sign(vaultKeypair);
     const sigBytes = tx.signature;

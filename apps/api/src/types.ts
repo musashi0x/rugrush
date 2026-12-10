@@ -154,6 +154,18 @@ export interface BlitzBetRow {
   settled_at: number | null;
 }
 
+export interface TicketRefundRow {
+  id: string;
+  wallet_address: string;
+  tickets: number;
+  lamports: number;
+  created_at: number;
+  payout_tx_sig: string | null;
+  payout_state: PayoutState | null;
+  payout_raw_tx: string | null;
+  payout_last_valid_block_height: number | null;
+}
+
 export interface ArcadeRoundRow {
   id: string;
   wallet_address: string | null;

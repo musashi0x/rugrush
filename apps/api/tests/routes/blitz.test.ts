@@ -921,6 +921,7 @@ describe('Blitz Routes', () => {
       vault_public_key: env.VAULT_PUBLIC_KEY,
       payouts_ready: true,
       issue: null,
+      ticket_lamports: 2_500_000,
     });
 
     const { env: broken } = createTestEnv({ VAULT_PRIVATE_KEY: createTestWallet().secretKeyBase58 });
