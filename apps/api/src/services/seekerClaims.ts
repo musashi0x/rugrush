@@ -2,7 +2,7 @@ import type { Bindings } from '../types';
 import { getSeekerPerk } from './solana';
 
 /**
- * Decides whether a wallet gets the Seeker perk (double points, free X-ray).
+ * Decides whether a wallet gets the Seeker perk (double bounty points).
  *
  * A Seeker Genesis Token can be moved between wallets, so holding one is not enough: each SGT
  * mint is claimed by the first wallet that signs in with it, and only that wallet gets the

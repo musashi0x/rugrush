@@ -32,7 +32,7 @@ RugRush is a fast prediction game for people who watch Solana tokens move.
 
 **Made for Seeker.**
 - One-tap Sign In With Solana through Seeker Connect, or any Mobile Wallet Adapter wallet.
-- Seeker Genesis Token holders earn double bounty points and a free X-ray scan each session.
+- Seeker Genesis Token holders earn double bounty points.
 - Your .skr name is your name on the board.
 
 **Honest about the data.** All market data is CoinGecko on-chain data. The game runs on Solana Devnet: Devnet SOL has no monetary value, and nothing in RugRush can be bought, sold or cashed out. Your wallet key never leaves your wallet app, and you can delete everything RugRush stores about you from the Crew screen.

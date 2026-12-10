@@ -31,6 +31,7 @@ import {
   formatSignedPct,
   formatUsdCompact,
   getLiveRoundStanding,
+  getXRayAccessState,
   playBlitzSettlementSfx,
   settlePracticeBlitzRound,
 } from '../src/screens/BlitzScreen';
@@ -578,6 +579,11 @@ describe('Arcade uncredited rounds, reveal delta, Blitz & Leaderboard helpers', 
 
     expect(formatPoints(12450)).toBe('12,450');
     expect(formatPoints(0)).toBe('0');
+  });
+
+  it('unlocks Spyglass X-Ray for connected wallets and prompts guests to connect', () => {
+    expect(getXRayAccessState({ isConnected: true })).toBe('ready');
+    expect(getXRayAccessState({ isConnected: false })).toBe('connect_required');
   });
 
   it('computes Arcade Overdrive tiers, compressed timers, and Snap Call points', () => {
