@@ -9,6 +9,7 @@ import {
   TOKEN_PROGRAM_ID,
   WAGER_LAMPORTS,
   checkSeekerSgtOwnership,
+  getSeekerPerk,
   isValidSolanaAddress,
   broadcastVaultTransfer,
   getPayoutChainStatus,
@@ -261,6 +262,87 @@ describe('Solana Service', () => {
     // debugSgt honored in development
     const { env: devEnv } = createTestEnv({ ENVIRONMENT: 'development' });
     expect(await checkSeekerSgtOwnership(devEnv, wallet.publicKeyBase58, true)).toBe(true);
+  });
+
+  describe('getSeekerPerk', () => {
+    const GROUP = 'GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te';
+    const SKR = 'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3';
+    const nft = (mint: string) => ({
+      account: {
+        data: { parsed: { info: { mint, tokenAmount: { amount: '1', uiAmount: 1, decimals: 0 } } } },
+      },
+    });
+    const groupMember = { data: { parsed: { info: { extensions: [{ extension: 'tokenGroupMember', state: { group: GROUP } }] } } } };
+    const plainMint = { data: { parsed: { info: { extensions: [] } } } };
+
+    it('collects every Seeker Genesis Token mint the wallet holds', async () => {
+      const { env } = createTestEnv({ ENVIRONMENT: 'production' });
+      const [mintOne, notSeeker, mintTwo] = [1, 2, 3].map(() => createTestWallet().publicKeyBase58);
+      const conn = {
+        getParsedTokenAccountsByOwner: vi.fn(async (_o: unknown, f: { programId: any }) =>
+          f.programId.equals(TOKEN_2022_PROGRAM_ID)
+            ? { value: [nft(mintOne), nft(notSeeker), nft(mintTwo)] }
+            : { value: [] }
+        ),
+        getMultipleParsedAccounts: vi.fn(async () => ({ value: [groupMember, plainMint, groupMember] })),
+      };
+
+      const perk = await getSeekerPerk(env, createTestWallet().publicKeyBase58, false, conn as any);
+
+      expect(perk).toEqual({
+        granted: true,
+        source: 'sgt',
+        sgtMints: [mintOne, mintTwo],
+        checked: true,
+      });
+    });
+
+    it('reports an SKR balance as an allow-listed token with no mint to claim', async () => {
+      const { env } = createTestEnv({ ENVIRONMENT: 'production' });
+      const conn = {
+        getParsedTokenAccountsByOwner: vi.fn(async (_o: unknown, f: { programId: any }) =>
+          f.programId.equals(TOKEN_PROGRAM_ID)
+            ? {
+                value: [
+                  { account: { data: { parsed: { info: { mint: SKR, tokenAmount: { amount: '5000000', uiAmount: 5, decimals: 6 } } } } } },
+                ],
+              }
+            : { value: [] }
+        ),
+      };
+
+      const perk = await getSeekerPerk(env, createTestWallet().publicKeyBase58, false, conn as any);
+
+      expect(perk).toEqual({ granted: true, source: 'allowlist', sgtMints: [], checked: true });
+    });
+
+    it('says it could not check when the RPC fails', async () => {
+      const { env } = createTestEnv({ ENVIRONMENT: 'production' });
+      const conn = {
+        getParsedTokenAccountsByOwner: vi.fn(async () => {
+          throw new Error('429 Too Many Requests');
+        }),
+      };
+
+      const perk = await getSeekerPerk(env, createTestWallet().publicKeyBase58, false, conn as any);
+
+      expect(perk).toEqual({ granted: false, source: null, sgtMints: [], checked: false });
+    });
+
+    it('grants from the debug override in development only', async () => {
+      const wallet = createTestWallet().publicKeyBase58;
+      const empty = { getParsedTokenAccountsByOwner: vi.fn(async () => ({ value: [] })) };
+      const { env: dev } = createTestEnv({ ENVIRONMENT: 'development' });
+      const { env: prod } = createTestEnv({ ENVIRONMENT: 'production' });
+
+      expect(await getSeekerPerk(dev, wallet, true)).toEqual({
+        granted: true,
+        source: 'debug',
+        sgtMints: [],
+        checked: true,
+      });
+      expect((await getSeekerPerk(prod, wallet, true, empty as any)).granted).toBe(false);
+    });
   });
 
   it('parses Base58 and JSON-array Vault private keys and sends transfer', async () => {

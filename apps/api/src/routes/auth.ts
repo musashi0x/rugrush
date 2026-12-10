@@ -7,7 +7,8 @@ import {
   verifySiws,
   type SignInPayload,
 } from '../services/siws';
-import { checkSeekerSgtOwnership, isValidSolanaAddress } from '../services/solana';
+import { resolveSeekerPerk } from '../services/seekerClaims';
+import { isValidSolanaAddress } from '../services/solana';
 import type { AppEnv, Bindings, UserProfile, UserRow } from '../types';
 
 const NONCE_TTL_SECONDS = 300;
@@ -183,19 +184,20 @@ authRoutes.post('/verify', async (c) => {
     inflightNonces.delete(nonceKey);
   }
 
-  const hasSgtBool = await checkSeekerSgtOwnership(c.env, walletAddress, debugSgt);
-  const hasSgtInt = hasSgtBool ? 1 : 0;
+  // null = the chain could not be read right now: keep whatever perk is already stored
+  const perk = await resolveSeekerPerk(c.env, walletAddress, debugSgt);
+  const perkInt = perk === null ? null : perk ? 1 : 0;
   const now = Date.now();
 
   await c.env.DB.prepare(
     `INSERT INTO users (
        wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at
-     ) VALUES (?, ?, 0, 0, 0, 0, 0, ?, ?)
+     ) VALUES (?, COALESCE(?, 0), 0, 0, 0, 0, 0, ?, ?)
      ON CONFLICT(wallet_address) DO UPDATE SET
-       has_seeker_sgt = excluded.has_seeker_sgt,
+       has_seeker_sgt = COALESCE(?, users.has_seeker_sgt),
        updated_at = excluded.updated_at`
   )
-    .bind(walletAddress, hasSgtInt, now, now)
+    .bind(walletAddress, perkInt, now, now, perkInt)
     .run();
 
   const row = await c.env.DB.prepare('SELECT * FROM users WHERE wallet_address = ?')
@@ -206,12 +208,13 @@ authRoutes.post('/verify', async (c) => {
     ? toUserProfile(row)
     : {
         wallet_address: walletAddress,
-        has_seeker_sgt: hasSgtInt,
+        has_seeker_sgt: perk ? 1 : 0,
         current_streak: 0,
         best_streak: 0,
         total_points: 0,
       };
 
+  const hasSgtBool = user.has_seeker_sgt === 1;
   const token = await signAuthJwt(c.env.JWT_SECRET, walletAddress, hasSgtBool);
   return c.json({ token, user });
 });
@@ -261,7 +264,7 @@ authRoutes.post('/debug-sgt', requireAuth, async (c) => {
 
   const hasSgtBool = body.enabled
     ? true
-    : await checkSeekerSgtOwnership(c.env, walletAddress, false);
+    : ((await resolveSeekerPerk(c.env, walletAddress, false)) ?? false);
   const hasSgtInt: 0 | 1 = hasSgtBool ? 1 : 0;
   const now = Date.now();
 

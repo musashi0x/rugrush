@@ -5,6 +5,7 @@ import { app } from '../src/index';
 import { signAuthJwt, verifyAuthJwt } from '../src/middleware/auth';
 import * as coingeckoService from '../src/services/coingecko';
 import * as notificationsService from '../src/services/notifications';
+import * as seekerClaims from '../src/services/seekerClaims';
 import * as solanaService from '../src/services/solana';
 import { createTestEnv, createTestWallet, signSiws, type SiwsPayload } from './helpers/testEnv';
 
@@ -236,7 +237,7 @@ describe('Gate 2 Empirical Challenger Probes', () => {
     it('allows single-use SIWS nonce at most ONCE when POST /api/auth/verify fires concurrently twice', async () => {
       const { env } = createTestEnv();
       const wallet = createTestWallet();
-      vi.spyOn(solanaService, 'checkSeekerSgtOwnership').mockResolvedValue(false);
+      vi.spyOn(seekerClaims, 'resolveSeekerPerk').mockResolvedValue(false);
 
       const nonceRes = await app.request(
         '/api/auth/nonce',

@@ -96,18 +96,38 @@ function getAllowedSgtMints(env: Bindings): Set<string> {
   return mints;
 }
 
-export async function checkSeekerSgtOwnership(
+/** What the chain says about a wallet's Seeker perk. */
+export interface SeekerPerk {
+  granted: boolean;
+  /**
+   * Why it was granted: the development override, a balance of an allow-listed token (SKR or
+   * a mint from SGT_MINT_ADDRESSES), or one or more Seeker Genesis Token NFTs.
+   */
+  source: 'debug' | 'allowlist' | 'sgt' | null;
+  /** Mints of the Seeker Genesis Tokens held. Each one may grant the perk to one wallet only. */
+  sgtMints: string[];
+  /** False when the RPC failed, so nothing is known and a stored perk must not be cleared. */
+  checked: boolean;
+}
+
+const NO_PERK: SeekerPerk = { granted: false, source: null, sgtMints: [], checked: true };
+
+/**
+ * Reads the wallet's Seeker perk from the chain. It never throws: an RPC failure comes back
+ * as `checked: false`.
+ */
+export async function getSeekerPerk(
   env: Bindings,
   walletAddress: string,
   debugSgt?: boolean,
   connection?: Connection
-): Promise<boolean> {
+): Promise<SeekerPerk> {
   if (env.ENVIRONMENT === 'development' && debugSgt === true) {
-    return true;
+    return { granted: true, source: 'debug', sgtMints: [], checked: true };
   }
 
   if (!isValidSolanaAddress(walletAddress)) {
-    return false;
+    return NO_PERK;
   }
 
   const conn = connection ?? createSgtConnection(env);
@@ -120,6 +140,7 @@ export async function checkSeekerSgtOwnership(
       conn.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_2022_PROGRAM_ID }),
     ]);
 
+    const sgtMints = new Set<string>();
     const nftMintCandidates: string[] = [];
     const allAccounts = [...splAccounts.value, ...token2022Accounts.value];
     for (const account of allAccounts) {
@@ -134,13 +155,14 @@ export async function checkSeekerSgtOwnership(
       if (!hasBalance) continue;
 
       if (allowedMints.has(mint)) {
-        return true;
+        return { granted: true, source: 'allowlist', sgtMints: [], checked: true };
       }
 
       // Some RPCs surface the group membership on the parsed token account itself
       const extensions = Array.isArray(parsedInfo.extensions) ? parsedInfo.extensions : [];
-      if (hasAllowedGroupMember(extensions, allowedMints)) {
-        return true;
+      if (mint && hasAllowedGroupMember(extensions, allowedMints)) {
+        sgtMints.add(mint);
+        continue;
       }
 
       // NFT-shaped holding (1 token, 0 decimals): its mint may be a group member
@@ -154,27 +176,42 @@ export async function checkSeekerSgtOwnership(
       .getMultipleParsedAccounts;
     if (nftMintCandidates.length > 0 && typeof getMints === 'function') {
       for (let i = 0; i < nftMintCandidates.length && i < 300; i += 100) {
-        const batch = nftMintCandidates.slice(i, i + 100).map((m) => new PublicKey(m));
-        const res = await getMints.call(conn, batch);
-        for (const acct of res?.value ?? []) {
+        const batch = nftMintCandidates.slice(i, i + 100);
+        const res = await getMints.call(
+          conn,
+          batch.map((m) => new PublicKey(m))
+        );
+        (res?.value ?? []).forEach((acct, index) => {
           const mintInfo = (acct?.data as { parsed?: { info?: Record<string, any> } })?.parsed
             ?.info;
           const mintExtensions = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
           if (hasAllowedGroupMember(mintExtensions, allowedMints)) {
-            return true;
+            sgtMints.add(batch[index]);
           }
-        }
+        });
       }
     }
 
-    return false;
+    return sgtMints.size > 0
+      ? { granted: true, source: 'sgt', sgtMints: [...sgtMints], checked: true }
+      : NO_PERK;
   } catch (err) {
     console.warn(
       '[SGT] ownership check failed:',
       err instanceof Error ? err.message : err
     );
-    return false;
+    return { granted: false, source: null, sgtMints: [], checked: false };
   }
+}
+
+/** True when the chain shows a Seeker token in the wallet. Does not apply the one-mint rule. */
+export async function checkSeekerSgtOwnership(
+  env: Bindings,
+  walletAddress: string,
+  debugSgt?: boolean,
+  connection?: Connection
+): Promise<boolean> {
+  return (await getSeekerPerk(env, walletAddress, debugSgt, connection)).granted;
 }
 
 function hasAllowedGroupMember(extensions: unknown[], allowed: Set<string>): boolean {

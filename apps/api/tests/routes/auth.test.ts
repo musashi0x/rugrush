@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/index';
-import * as solanaService from '../../src/services/solana';
+import { verifyAuthJwt } from '../../src/middleware/auth';
+import * as seekerClaims from '../../src/services/seekerClaims';
 import {
   createTestEnv,
   createTestWallet,
@@ -27,7 +28,7 @@ describe('Auth Routes', () => {
   it('issues a single-use nonce and authenticates valid Ed25519 SIWS signature with SGT persistence', async () => {
     const { env, kv } = createTestEnv();
     const wallet = createTestWallet();
-    vi.spyOn(solanaService, 'checkSeekerSgtOwnership').mockResolvedValueOnce(true);
+    vi.spyOn(seekerClaims, 'resolveSeekerPerk').mockResolvedValueOnce(true);
 
     // 1. Malformed wallet rejected
     const badNonceRes = await app.request(
@@ -133,7 +134,7 @@ describe('Auth Routes', () => {
     const { env } = createTestEnv();
     const wallet = createTestWallet();
     const attacker = createTestWallet();
-    vi.spyOn(solanaService, 'checkSeekerSgtOwnership').mockResolvedValue(false);
+    vi.spyOn(seekerClaims, 'resolveSeekerPerk').mockResolvedValue(false);
 
     const post = (path: string, body: unknown) =>
       app.request(
@@ -213,7 +214,7 @@ describe('Auth Routes', () => {
   it('issues the payload for SIWS_DOMAIN when the deployment sets one', async () => {
     const { env } = createTestEnv({ SIWS_DOMAIN: 'play.example.org' });
     const wallet = createTestWallet();
-    vi.spyOn(solanaService, 'checkSeekerSgtOwnership').mockResolvedValue(false);
+    vi.spyOn(seekerClaims, 'resolveSeekerPerk').mockResolvedValue(false);
     const post = (path: string, body: unknown) =>
       app.request(
         path,
@@ -268,6 +269,68 @@ describe('Auth Routes', () => {
     expect(res.status).toBe(400);
   });
 
+  it('keeps has_seeker_sgt = 1 when the perk cannot be checked at sign-in', async () => {
+    const { env } = createTestEnv();
+    const wallet = createTestWallet();
+    const perk = vi.spyOn(seekerClaims, 'resolveSeekerPerk');
+    const signIn = async () => {
+      const post = (path: string, body: unknown) =>
+        app.request(
+          path,
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+          env
+        );
+      const { nonce, sign_in_payload: payload } = (await (
+        await post('/api/auth/nonce', {})
+      ).json()) as { nonce: string; sign_in_payload: SiwsPayload };
+      const res = await post('/api/auth/verify', {
+        wallet_address: wallet.publicKeyBase58,
+        nonce,
+        ...signSiws(wallet, payload),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as { token: string; user: { has_seeker_sgt: number } };
+    };
+
+    perk.mockResolvedValueOnce(true);
+    expect((await signIn()).user.has_seeker_sgt).toBe(1);
+
+    // The mainnet RPC is down on the next sign-in: sign-in still works and the perk stays
+    perk.mockResolvedValueOnce(null);
+    const second = await signIn();
+    expect(second.user.has_seeker_sgt).toBe(1);
+    const claims = await verifyAuthJwt(second.token, env.JWT_SECRET);
+    expect(claims?.sgt).toBe(true);
+
+    // A definite "no" does clear it
+    perk.mockResolvedValueOnce(false);
+    expect((await signIn()).user.has_seeker_sgt).toBe(0);
+  });
+
+  it('starts a new wallet without the perk when it cannot be checked', async () => {
+    const { env } = createTestEnv();
+    const wallet = createTestWallet();
+    vi.spyOn(seekerClaims, 'resolveSeekerPerk').mockResolvedValue(null);
+    const post = (path: string, body: unknown) =>
+      app.request(
+        path,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+        env
+      );
+    const { nonce, sign_in_payload: payload } = (await (
+      await post('/api/auth/nonce', {})
+    ).json()) as { nonce: string; sign_in_payload: SiwsPayload };
+
+    const res = await post('/api/auth/verify', {
+      wallet_address: wallet.publicKeyBase58,
+      nonce,
+      ...signSiws(wallet, payload),
+    });
+
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { user: { has_seeker_sgt: number } }).user.has_seeker_sgt).toBe(0);
+  });
+
   it('rejects forged signature with 401', async () => {
     const { env } = createTestEnv();
     const wallet = createTestWallet();
@@ -306,7 +369,7 @@ describe('Auth Routes', () => {
   it('registers push token and syncs debug-sgt only in development', async () => {
     const { env, kv } = createTestEnv();
     const wallet = createTestWallet();
-    vi.spyOn(solanaService, 'checkSeekerSgtOwnership').mockResolvedValue(false);
+    vi.spyOn(seekerClaims, 'resolveSeekerPerk').mockResolvedValue(false);
 
     const nonceRes = await app.request(
       '/api/auth/nonce',
