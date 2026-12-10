@@ -43,13 +43,14 @@ export const mwaTransport: WalletTransport = {
     });
   },
 
-  async sendTransaction(transaction, { session, minContextSlot }) {
+  async sendTransaction(transaction, { session, minContextSlot, onAuthorized }) {
     return transact(async (wallet) => {
       // Refuses before anything is signed if the wallet switched to another account
       const auth = await authorizeSession(wallet, {
         cachedAuthToken: session.authToken,
         expectedWalletAddress: session.walletAddress,
       });
+      onAuthorized?.(toSession(auth));
       const signatures = await wallet.signAndSendTransactions({
         transactions: [transaction],
         minContextSlot,

@@ -35,7 +35,17 @@ export interface WalletTransport {
   ): Promise<{ signature: Uint8Array; session: WalletSession }>;
   sendTransaction(
     transaction: Transaction,
-    opts: { session: WalletSession; minContextSlot: number; connection: Connection },
+    opts: {
+      session: WalletSession;
+      minContextSlot: number;
+      connection: Connection;
+      /**
+       * Called as soon as the wallet has authorized, before anything is signed. A wallet may
+       * replace the token on every authorization, so the new one must be kept even when the
+       * player then declines to sign.
+       */
+      onAuthorized?: (session: WalletSession) => void;
+    },
   ): Promise<{ signature: string; session: WalletSession }>;
   /** Makes the wallet forget this app. Never throws. */
   signOut(session: WalletSession | null): Promise<void>;

@@ -269,6 +269,8 @@ export function useBlitzBet(): UseBlitzBetReturn {
             session,
             minContextSlot,
             connection,
+            // Kept even if the player then declines: the wallet has already replaced the token
+            onAuthorized: params.onSessionUpdated,
           }),
           WALLET_SESSION_TIMEOUT_MS,
           'The wallet did not answer in time. Nothing was sent — try again.',

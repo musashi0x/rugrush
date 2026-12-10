@@ -247,6 +247,25 @@ describe('MWA transport', () => {
     expect(sent).toEqual({ signature: 'sig-abc', session: { ...session, authToken: 'new' } });
   });
 
+  it('sendTransaction hands over the new token as soon as the wallet authorizes, even if signing is declined', async () => {
+    mocks.wallet.authorize.mockResolvedValue({ auth_token: 'new', accounts: [{ address: ADDRESS_B64 }] });
+    mocks.wallet.signAndSendTransactions.mockRejectedValue(new Error('declined'));
+    const onAuthorized = vi.fn();
+    const { getWalletTransport } = await loadTransport();
+
+    await expect(
+      getWalletTransport('mwa').sendTransaction(wagerTx(), {
+        session,
+        minContextSlot: 7,
+        connection: {} as Connection,
+        onAuthorized,
+      }),
+    ).rejects.toThrow('declined');
+
+    // The wallet has already replaced the old token: losing the new one strands the session
+    expect(onAuthorized).toHaveBeenCalledWith({ ...session, authToken: 'new' });
+  });
+
   it('sendTransaction refuses before signing when the wallet switched account', async () => {
     mocks.wallet.authorize.mockResolvedValue({ auth_token: 'new', accounts: [{ address: OTHER_B64 }] });
     const { getWalletTransport } = await loadTransport();
