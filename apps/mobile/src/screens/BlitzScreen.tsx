@@ -145,7 +145,7 @@ function BlitzScreenContent({
   const {
     user,
     walletAddress,
-    mwaAuthToken,
+    walletSession,
     isConnected,
     hasSeekerSgt,
     debugSgtEnabled,
@@ -153,7 +153,7 @@ function BlitzScreenContent({
     refreshBalance,
     openFaucet,
     refreshProfile,
-    rememberMwaAuthorization,
+    rememberWalletSession,
   } = auth;
 
   const {
@@ -674,9 +674,9 @@ function BlitzScreenContent({
           token: currentToken,
           direction,
           walletAddress,
-          mwaAuthToken,
+          walletSession,
           debugSgt: debugSgtEnabled,
-          onAuthorized: (authorization) => void rememberMwaAuthorization(authorization),
+          onSessionUpdated: (session) => void rememberWalletSession(session),
         });
 
         void Haptics.notificationAsync(
@@ -704,14 +704,14 @@ function BlitzScreenContent({
       handleRetryPendingWager,
       isConnected,
       isPlacingBet,
-      mwaAuthToken,
       pendingWager,
       placeBet,
       refreshBalance,
-      rememberMwaAuthorization,
+      rememberWalletSession,
       solBalanceLamports,
       startRound,
       walletAddress,
+      walletSession,
     ],
   );
 

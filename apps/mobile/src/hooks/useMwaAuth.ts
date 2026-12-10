@@ -9,7 +9,6 @@ import {
   createElement,
   type ReactNode,
 } from 'react';
-import { transact } from '@solana-mobile/mobile-wallet-adapter-protocol-web3js';
 import bs58 from 'bs58';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
@@ -18,14 +17,17 @@ import { apiClient } from '../services/apiClient';
 import { FAUCET_URL, describeError, withTimeout } from '../services/errors';
 import { getSolBalanceLamports } from '../services/solanaRpc';
 import {
-  authorizeSession,
-  revokeAuthorization,
-  type MwaAuthorization,
-} from '../services/wallet/mwaSession';
+  getWalletTransport,
+  pickWalletTransport,
+  signInWithWallet,
+  type WalletKind,
+  type WalletSession,
+} from '../services/wallet/transport';
 import type { UserProfile } from '../types/api';
 
 const MWA_AUTH_TOKEN_KEY = 'rugrush_mwa_auth_token';
 const MWA_ADDRESS_B64_KEY = 'rugrush_mwa_address_b64';
+const WALLET_KIND_KEY = 'rugrush_wallet_kind';
 const USER_PROFILE_KEY = 'rugrush_user_profile';
 const DEBUG_SGT_KEY = 'rugrush_debug_sgt';
 
@@ -51,7 +53,10 @@ export interface UseMwaAuthReturn {
   user: UserProfile | null;
   token: string | null;
   walletAddress: string | null;
-  mwaAuthToken: string | null;
+  /** The connected wallet as the wallet transports need it; null when signed out. */
+  walletSession: WalletSession | null;
+  /** How a new sign-in on this device reaches the wallet: Seeker Connect on a Seeker. */
+  preferredWalletKind: WalletKind;
   isConnected: boolean;
   isRestoring: boolean;
   isConnecting: boolean;
@@ -74,25 +79,10 @@ export interface UseMwaAuthReturn {
     sessionId: string,
   ) => Promise<SignedLeaderboardPayload>;
   refreshProfile: (profile: UserProfile) => Promise<void>;
-  /** Stores the token and account from the wallet's latest authorization. */
-  rememberMwaAuthorization: (
-    auth: Pick<MwaAuthorization, 'authToken' | 'accountAddressB64'>,
-  ) => Promise<void>;
+  /** Stores the session a wallet visit returned (the wallet may have issued a new token). */
+  rememberWalletSession: (session: WalletSession) => Promise<void>;
   signOut: () => Promise<void>;
   clearError: () => void;
-}
-
-function extractEd25519Signature(
-  signedPayload: Uint8Array,
-  messageLength: number,
-): Uint8Array {
-  if (signedPayload.length === 64) {
-    return signedPayload;
-  }
-  if (signedPayload.length >= messageLength + 64) {
-    return signedPayload.slice(signedPayload.length - 64);
-  }
-  return signedPayload.slice(-64);
 }
 
 async function registerPushTokenBestEffort(): Promise<void> {
@@ -145,7 +135,9 @@ export function useMwaAuth(): UseMwaAuthReturn {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [mwaAuthToken, setMwaAuthToken] = useState<string | null>(null);
-  const [, setMwaAddressB64] = useState<string | null>(null);
+  const [mwaAddressB64, setMwaAddressB64] = useState<string | null>(null);
+  const [walletKind, setWalletKind] = useState<WalletKind>('mwa');
+  const [preferredWalletKind, setPreferredWalletKind] = useState<WalletKind>('mwa');
   const [debugSgtEnabled, setDebugSgtEnabled] = useState<boolean>(false);
   const [isRestoring, setIsRestoring] = useState<boolean>(true);
   const [connectPhase, setConnectPhase] = useState<ConnectPhase>('idle');
@@ -156,17 +148,31 @@ export function useMwaAuth(): UseMwaAuthReturn {
   // Each sign-in attempt gets a number; a cancelled or superseded attempt's result is ignored.
   const connectAttemptRef = useRef(0);
   const walletAddress = user?.wallet_address ?? null;
+  const walletSession = useMemo<WalletSession | null>(
+    () =>
+      walletAddress
+        ? {
+            kind: walletKind,
+            walletAddress,
+            authToken: mwaAuthToken,
+            accountAddressB64: mwaAddressB64,
+          }
+        : null,
+    [mwaAddressB64, mwaAuthToken, walletAddress, walletKind],
+  );
 
   const resetSessionState = useCallback(async () => {
     setUser(null);
     setToken(null);
     setMwaAuthToken(null);
     setMwaAddressB64(null);
+    setWalletKind('mwa');
     setSolBalanceLamports(null);
     await Promise.all([
       apiClient.clearToken(),
       safeDeleteStore(MWA_AUTH_TOKEN_KEY),
       safeDeleteStore(MWA_ADDRESS_B64_KEY),
+      safeDeleteStore(WALLET_KIND_KEY),
       safeDeleteStore(USER_PROFILE_KEY),
     ]);
   }, []);
@@ -176,14 +182,21 @@ export function useMwaAuth(): UseMwaAuthReturn {
 
     async function restore() {
       try {
-        const [storedJwt, storedMwaToken, storedAddrB64, storedProfile, storedDebugSgt] =
-          await Promise.all([
-            apiClient.getToken(),
-            safeGetStore(MWA_AUTH_TOKEN_KEY),
-            safeGetStore(MWA_ADDRESS_B64_KEY),
-            safeGetStore(USER_PROFILE_KEY),
-            safeGetStore(DEBUG_SGT_KEY),
-          ]);
+        const [
+          storedJwt,
+          storedMwaToken,
+          storedAddrB64,
+          storedProfile,
+          storedDebugSgt,
+          storedWalletKind,
+        ] = await Promise.all([
+          apiClient.getToken(),
+          safeGetStore(MWA_AUTH_TOKEN_KEY),
+          safeGetStore(MWA_ADDRESS_B64_KEY),
+          safeGetStore(USER_PROFILE_KEY),
+          safeGetStore(DEBUG_SGT_KEY),
+          safeGetStore(WALLET_KIND_KEY),
+        ]);
 
         if (!active) return;
 
@@ -197,6 +210,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
           setUser(parsedProfile);
           setMwaAuthToken(storedMwaToken);
           setMwaAddressB64(storedAddrB64);
+          setWalletKind(storedWalletKind === 'seeker' ? 'seeker' : 'mwa');
         }
       } catch {
         // Ignore corrupted persisted state
@@ -209,15 +223,22 @@ export function useMwaAuth(): UseMwaAuthReturn {
 
     void restore();
 
+    // Which button the connect screen shows; resolves to MWA whenever Seeker Connect is absent
+    void pickWalletTransport().then((transport) => {
+      if (active) setPreferredWalletKind(transport.kind);
+    });
+
     const unsubscribe = apiClient.onUnauthorized(() => {
       if (!active) return;
       setUser(null);
       setToken(null);
       setMwaAuthToken(null);
       setMwaAddressB64(null);
+      setWalletKind('mwa');
       void Promise.all([
         safeDeleteStore(MWA_AUTH_TOKEN_KEY),
         safeDeleteStore(MWA_ADDRESS_B64_KEY),
+        safeDeleteStore(WALLET_KIND_KEY),
         safeDeleteStore(USER_PROFILE_KEY),
       ]);
       setError('Session expired. Please reconnect your Solana wallet.');
@@ -227,6 +248,21 @@ export function useMwaAuth(): UseMwaAuthReturn {
       active = false;
       unsubscribe();
     };
+  }, []);
+
+  const rememberWalletSession = useCallback(async (session: WalletSession) => {
+    setWalletKind(session.kind);
+    setMwaAuthToken(session.authToken);
+    setMwaAddressB64(session.accountAddressB64);
+    await Promise.all([
+      safeSetStore(WALLET_KIND_KEY, session.kind),
+      session.authToken
+        ? safeSetStore(MWA_AUTH_TOKEN_KEY, session.authToken)
+        : safeDeleteStore(MWA_AUTH_TOKEN_KEY),
+      session.accountAddressB64
+        ? safeSetStore(MWA_ADDRESS_B64_KEY, session.accountAddressB64)
+        : safeDeleteStore(MWA_ADDRESS_B64_KEY),
+    ]);
   }, []);
 
   const connectAndSignIn = useCallback(async (): Promise<UserProfile | null> => {
@@ -244,46 +280,36 @@ export function useMwaAuth(): UseMwaAuthReturn {
       const nonceResponse = await apiClient.getNonce();
       if (!isCurrent()) return null;
 
-      // 2. One wallet session and no network inside it. The Sign-In With Solana payload rides
+      // 2. One wallet visit and no network inside it. The Sign-In With Solana payload rides
       //    along with the authorization, so a wallet that supports it asks the player once.
+      //    On a Seeker this goes through Seeker Connect, elsewhere through MWA.
       setConnectPhase('wallet');
-      const mwaResult = await withTimeout(
-        transact((wallet) =>
-          authorizeSession(wallet, {
-            cachedAuthToken: mwaAuthToken,
-            signInPayload: nonceResponse.sign_in_payload,
-          }),
-        ),
+      const signedIn = await withTimeout(
+        signInWithWallet(nonceResponse.sign_in_payload, null),
         WALLET_APPROVAL_TIMEOUT_MS,
         'The wallet did not answer in time. Open your wallet app, then try connecting again.',
       );
-      if (!mwaResult.signIn) {
-        throw new Error('The wallet did not return a sign-in signature. Try connecting again.');
-      }
       if (!isCurrent()) return null;
 
       // 3. Exchange the signature for a session
       setConnectPhase('verify');
       const verifyRes = await apiClient.verifyAuth({
-        wallet_address: mwaResult.walletAddress,
+        wallet_address: signedIn.walletAddress,
         nonce: nonceResponse.nonce,
-        signed_message: mwaResult.signIn.signedMessageB64,
-        signature: mwaResult.signIn.signatureB64,
+        signed_message: signedIn.signedMessageB64,
+        signature: signedIn.signatureB64,
         debug_sgt: debugSgtEnabled || undefined,
       });
       if (!isCurrent()) return null;
 
       await Promise.all([
         apiClient.setToken(verifyRes.token),
-        safeSetStore(MWA_AUTH_TOKEN_KEY, mwaResult.authToken),
-        safeSetStore(MWA_ADDRESS_B64_KEY, mwaResult.accountAddressB64),
+        rememberWalletSession(signedIn),
         safeSetStore(USER_PROFILE_KEY, JSON.stringify(verifyRes.user)),
       ]);
 
       setToken(verifyRes.token);
       setUser(verifyRes.user);
-      setMwaAuthToken(mwaResult.authToken);
-      setMwaAddressB64(mwaResult.accountAddressB64);
 
       void registerPushTokenBestEffort();
       return verifyRes.user;
@@ -297,7 +323,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
         setConnectPhase('idle');
       }
     }
-  }, [debugSgtEnabled, mwaAuthToken]);
+  }, [debugSgtEnabled, rememberWalletSession]);
 
   const cancelConnect = useCallback(() => {
     // The wallet session itself cannot be aborted from here; we stop waiting for it and ignore
@@ -378,61 +404,28 @@ export function useMwaAuth(): UseMwaAuthReturn {
     }
   }, []);
 
-  const rememberMwaAuthorization = useCallback(
-    async (auth: Pick<MwaAuthorization, 'authToken' | 'accountAddressB64'>) => {
-      setMwaAuthToken(auth.authToken);
-      setMwaAddressB64(auth.accountAddressB64);
-      await Promise.all([
-        safeSetStore(MWA_AUTH_TOKEN_KEY, auth.authToken),
-        safeSetStore(MWA_ADDRESS_B64_KEY, auth.accountAddressB64),
-      ]);
-    },
-    [],
-  );
-
   const signLeaderboardSubmission = useCallback(
     async (sessionId: string): Promise<SignedLeaderboardPayload> => {
-      if (!walletAddress) {
+      if (!walletSession) {
         throw new Error('Connect your wallet before submitting to the leaderboard.');
       }
       if (!sessionId) {
         throw new Error('No guest rounds to submit.');
       }
 
-      const message = `RugRush Leaderboard Submit: ${walletAddress}:${sessionId}`;
+      const message = `RugRush Leaderboard Submit: ${walletSession.walletAddress}:${sessionId}`;
       const messageBytes = new TextEncoder().encode(message);
 
       const signed = await withTimeout(
-        transact(async (wallet) => {
-          const auth = await authorizeSession(wallet, {
-            cachedAuthToken: mwaAuthToken,
-            expectedWalletAddress: walletAddress,
-          });
-
-          const signedPayloads = await wallet.signMessages({
-            addresses: [auth.accountAddressB64],
-            payloads: [messageBytes],
-          });
-
-          const signedPayload = signedPayloads[0];
-          if (!signedPayload) {
-            throw new Error('Wallet failed to sign leaderboard payload.');
-          }
-
-          const sigBytes = extractEd25519Signature(
-            signedPayload,
-            messageBytes.length,
-          );
-          return { auth, signatureBase58: bs58.encode(sigBytes) };
-        }),
+        getWalletTransport(walletSession.kind).signMessage(messageBytes, walletSession),
         WALLET_APPROVAL_TIMEOUT_MS,
         'The wallet did not answer in time. Nothing was submitted — try again.',
       );
 
-      await rememberMwaAuthorization(signed.auth);
-      return { message, signature: signed.signatureBase58 };
+      await rememberWalletSession(signed.session);
+      return { message, signature: bs58.encode(signed.signature) };
     },
-    [mwaAuthToken, rememberMwaAuthorization, walletAddress],
+    [rememberWalletSession, walletSession],
   );
 
   const refreshProfile = useCallback(async (profile: UserProfile) => {
@@ -444,17 +437,15 @@ export function useMwaAuth(): UseMwaAuthReturn {
     setError(null);
     connectAttemptRef.current += 1;
     setConnectPhase('idle');
-    const tokenToRevoke = mwaAuthToken;
+    const sessionToEnd = walletSession;
     await resetSessionState();
-    if (tokenToRevoke) {
-      // Best effort: the player is already signed out here whatever the wallet answers.
-      void withTimeout(
-        transact((wallet) => revokeAuthorization(wallet, tokenToRevoke)),
-        WALLET_REVOKE_TIMEOUT_MS,
-        'The wallet did not answer in time.',
-      ).catch(() => undefined);
-    }
-  }, [mwaAuthToken, resetSessionState]);
+    // Best effort: the player is already signed out here whatever the wallet answers.
+    void withTimeout(
+      getWalletTransport(sessionToEnd?.kind ?? 'mwa').signOut(sessionToEnd),
+      WALLET_REVOKE_TIMEOUT_MS,
+      'The wallet did not answer in time.',
+    ).catch(() => undefined);
+  }, [resetSessionState, walletSession]);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -467,7 +458,8 @@ export function useMwaAuth(): UseMwaAuthReturn {
       user,
       token,
       walletAddress,
-      mwaAuthToken,
+      walletSession,
+      preferredWalletKind,
       isConnected: Boolean(user && token),
       isRestoring,
       isConnecting,
@@ -485,7 +477,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
       openFaucet,
       signLeaderboardSubmission,
       refreshProfile,
-      rememberMwaAuthorization,
+      rememberWalletSession,
       signOut,
       clearError,
     }),
@@ -501,11 +493,11 @@ export function useMwaAuth(): UseMwaAuthReturn {
       isRefreshingBalance,
       isRestoring,
       isTogglingSgt,
-      mwaAuthToken,
       openFaucet,
+      preferredWalletKind,
       refreshBalance,
       refreshProfile,
-      rememberMwaAuthorization,
+      rememberWalletSession,
       signLeaderboardSubmission,
       signOut,
       solBalanceLamports,
@@ -513,6 +505,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
       token,
       user,
       walletAddress,
+      walletSession,
     ],
   );
 }

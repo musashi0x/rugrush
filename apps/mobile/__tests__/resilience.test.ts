@@ -41,6 +41,12 @@ vi.mock('expo-secure-store', () => ({
   }),
 }));
 
+// Seeker Connect is a native module; these tests never reach a wallet.
+vi.mock('@solana-mobile/seeker-connect-react-native', () => ({
+  SeekerConnect: {},
+  SeekerConnectError: class SeekerConnectError extends Error {},
+}));
+
 // The wallet adapter pulls in native modules; none of the logic under test touches it.
 vi.mock('@solana-mobile/mobile-wallet-adapter-protocol-web3js', () => ({
   transact: vi.fn(),

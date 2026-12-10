@@ -36,6 +36,10 @@ export function isUserCancellation(err: unknown): boolean {
     code === 'ERROR_NOT_SIGNED' ||
     code === -1 ||
     code === -3 ||
+    // Seeker Connect
+    code === 'cancelled' ||
+    code === 'authorization-declined' ||
+    code === 'request-declined' ||
     msg.includes('cancel') ||
     msg.includes('declined') ||
     msg.includes('rejected') ||
@@ -94,6 +98,7 @@ export function describeError(err: unknown, fallback: string): string {
   if (isUserCancellation(err)) return 'Cancelled in the wallet. Nothing was signed.';
 
   if (
+    (err as { code?: unknown } | null)?.code === 'no-wallet-found' ||
     lower.includes('no installed wallet') ||
     lower.includes('wallet_not_found') ||
     lower.includes('found no installed wallet')

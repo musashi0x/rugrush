@@ -36,6 +36,12 @@ const linkingMock = vi.hoisted(() => ({
   openURL: vi.fn(async () => true),
 }));
 
+// Seeker Connect is a native module; these tests never reach a wallet.
+vi.mock('@solana-mobile/seeker-connect-react-native', () => ({
+  SeekerConnect: {},
+  SeekerConnectError: class SeekerConnectError extends Error {},
+}));
+
 vi.mock('react-native', () => ({
   Dimensions: { get: () => ({ width: 390, height: 844 }) },
   Linking: linkingMock,

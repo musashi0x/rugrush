@@ -1,3 +1,4 @@
+import { SeekerConnectButton } from '@solana-mobile/seeker-connect-react-native';
 import React, { useEffect } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import pinArt from '../../assets/art/pin.png';
@@ -39,6 +40,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
     isRestoring,
     isConnecting,
     connectPhase,
+    preferredWalletKind,
     isTogglingSgt,
     hasSeekerSgt,
     debugSgtEnabled,
@@ -194,7 +196,9 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           ) : null}
         </View>
 
-        <Text style={styles.footnote}>Solana Devnet · Mobile Wallet Adapter</Text>
+        <Text style={styles.footnote}>
+          Solana Devnet · {preferredWalletKind === 'seeker' ? 'Seeker Connect' : 'Mobile Wallet Adapter'}
+        </Text>
       </ScrollView>
 
       {/* Signing in is the one thing to do here until it is done: keep it under the thumb */}
@@ -205,12 +209,23 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
               ? 'Checking for a saved session…'
               : 'Sign in with your Solana wallet to place wagers and post a bounty.'}
           </Text>
-          <ChunkyButton
-            label={CONNECT_PHASE_LABEL[connectPhase]}
-            onPress={() => void connectAndSignIn()}
-            busy={isConnecting || isRestoring}
-            accessibilityLabel="Connect Solana Wallet"
-          />
+          {preferredWalletKind === 'seeker' && !isConnecting && !isRestoring ? (
+            // On a Seeker the official native button starts the same sign-in
+            <SeekerConnectButton
+              variant="sign-in"
+              theme="dark"
+              style={styles.seekerButton}
+              onPress={() => void connectAndSignIn()}
+              accessibilityLabel="Sign in with Seeker"
+            />
+          ) : (
+            <ChunkyButton
+              label={CONNECT_PHASE_LABEL[connectPhase]}
+              onPress={() => void connectAndSignIn()}
+              busy={isConnecting || isRestoring}
+              accessibilityLabel="Connect Solana Wallet"
+            />
+          )}
           {connectPhase === 'wallet' ? (
             <Pressable
               onPress={cancelConnect}
@@ -349,6 +364,11 @@ const styles = StyleSheet.create({
     ...type.body,
     color: colors.slate,
     textAlign: 'center',
+  },
+  // The native view cannot be measured by React Native: it needs an explicit size
+  seekerButton: {
+    height: 56,
+    alignSelf: 'stretch',
   },
   dockCancel: {
     ...type.label,

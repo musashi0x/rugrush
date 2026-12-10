@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react';
-import { transact } from '@solana-mobile/mobile-wallet-adapter-protocol-web3js';
 import {
   PublicKey,
   SystemProgram,
@@ -17,21 +16,19 @@ import {
 } from '../services/blitzSession';
 import { TimeoutError, describeError, withTimeout } from '../services/errors';
 import { getConnection, waitForSignature } from '../services/solanaRpc';
-import {
-  WalletAccountMismatchError,
-  authorizeSession,
-  type MwaAuthorization,
-} from '../services/wallet/mwaSession';
+import { WalletAccountMismatchError } from '../services/wallet/mwaSession';
+import { getWalletTransport, type WalletSession } from '../services/wallet/transport';
 import type { BlitzBetResponse, BlitzToken, Direction } from '../types/api';
 
 export interface PlaceBlitzBetParams {
   token: BlitzToken;
   direction: Direction;
   walletAddress: string;
-  mwaAuthToken?: string | null;
+  /** The connected wallet; its transport signs and sends the wager. */
+  walletSession?: WalletSession | null;
   debugSgt?: boolean;
-  /** Called with the wallet's latest authorization so the caller can store the new token. */
-  onAuthorized?: (auth: MwaAuthorization) => void;
+  /** Called with the session the wallet visit returned so the caller can store the new token. */
+  onSessionUpdated?: (session: WalletSession) => void;
 }
 
 export type BlitzBetPhase = 'idle' | 'signing' | 'confirming' | 'registering';
@@ -261,30 +258,23 @@ export function useBlitzBet(): UseBlitzBetReturn {
           recentBlockhash: latestBlockhash.blockhash,
         });
 
-        const txSignature = await withTimeout(
-          transact(async (wallet) => {
-            // Refuses before anything is signed if the wallet switched to another account
-            const auth = await authorizeSession(wallet, {
-              cachedAuthToken: params.mwaAuthToken,
-              expectedWalletAddress: params.walletAddress,
-            });
-            params.onAuthorized?.(auth);
-
-            const signatures = await wallet.signAndSendTransactions({
-              transactions: [transaction],
-              minContextSlot,
-              commitment: 'confirmed',
-            });
-
-            if (!signatures[0]) {
-              throw new Error('Wallet returned no transaction signature.');
-            }
-
-            return signatures[0];
+        const session: WalletSession = params.walletSession ?? {
+          kind: 'mwa',
+          walletAddress: params.walletAddress,
+          authToken: null,
+          accountAddressB64: null,
+        };
+        const sent = await withTimeout(
+          getWalletTransport(session.kind).sendTransaction(transaction, {
+            session,
+            minContextSlot,
+            connection,
           }),
           WALLET_SESSION_TIMEOUT_MS,
           'The wallet did not answer in time. Nothing was sent — try again.',
         );
+        const txSignature = sent.signature;
+        params.onSessionUpdated?.(sent.session);
 
         // From here on SOL may have left the wallet: persist BEFORE any further network call.
         const wager: PendingWager = {
