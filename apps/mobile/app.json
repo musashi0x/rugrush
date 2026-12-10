@@ -53,6 +53,13 @@
       "expo-secure-store",
       "expo-sharing",
       [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#FFB800"
+        }
+      ],
+      [
         "expo-audio",
         {
           "microphonePermission": false,
@@ -62,6 +69,12 @@
     ],
     "experiments": {
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "26ad2ccd-e11f-4c4d-9bc9-2e363ec017c3"
+      }
+    },
+    "owner": "alvinichikun"
   }
 }
