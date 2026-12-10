@@ -29,18 +29,30 @@ export const SKR_MINT = 'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3';
 export const SGT_GROUP_ADDRESS = 'GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te';
 export const DEFAULT_SGT_MINTS = [SKR_MINT, SGT_GROUP_ADDRESS];
 
+export type SolanaErrorCode = 'tx_not_indexed' | 'rpc_unavailable' | 'tx_invalid';
+
+export const RPC_CALL_TIMEOUT_MS = 3_500;
+export const VERIFY_DEFAULT_MAX_ATTEMPTS = 2;
+export const VERIFY_DEFAULT_RETRY_DELAY_MS = 400;
+export const VAULT_RPC_TIMEOUT_MS = 4_000;
+
 export class SolanaServiceError extends Error {
   status: 400 | 503;
+  code?: SolanaErrorCode;
 
-  constructor(message: string, status: 400 | 503 = 400) {
+  constructor(message: string, status: 400 | 503 = 400, code?: SolanaErrorCode) {
     super(message);
     this.name = 'SolanaServiceError';
     this.status = status;
+    this.code = code;
   }
 }
 
 export function createSolanaConnection(env: Bindings): Connection {
-  return new Connection(env.SOLANA_RPC_URL || 'https://api.devnet.solana.com', 'confirmed');
+  return new Connection(env.SOLANA_RPC_URL || 'https://api.devnet.solana.com', {
+    commitment: 'confirmed',
+    disableRetryOnRateLimit: true,
+  });
 }
 
 /**
@@ -51,7 +63,10 @@ export function createSolanaConnection(env: Bindings): Connection {
 export function createSgtConnection(env: Bindings): Connection {
   return new Connection(
     env.SGT_RPC_URL || env.SOLANA_RPC_URL || 'https://api.devnet.solana.com',
-    'confirmed'
+    {
+      commitment: 'confirmed',
+      disableRetryOnRateLimit: true,
+    }
   );
 }
 
@@ -300,8 +315,43 @@ function extractMemoText(
   return null;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function withRpcTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+  signal?: AbortSignal
+): Promise<T> {
+  if (signal?.aborted) {
+    return Promise.reject(new Error(`${label} aborted`));
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const guard = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+    if (signal) {
+      onAbort = () => reject(new Error(`${label} aborted`));
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+  return Promise.race([promise, guard]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+  });
 }
 
 export async function verifyBlitzWagerTransaction(
@@ -315,44 +365,63 @@ export async function verifyBlitzWagerTransaction(
   options?: {
     maxAttempts?: number;
     retryDelayMs?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
     connection?: Connection;
   }
 ): Promise<void> {
   const conn = options?.connection ?? createSolanaConnection(env);
-  const maxAttempts = options?.maxAttempts ?? 5;
-  const retryDelayMs = options?.retryDelayMs ?? 500;
+  const maxAttempts = options?.maxAttempts ?? VERIFY_DEFAULT_MAX_ATTEMPTS;
+  const retryDelayMs = options?.retryDelayMs ?? VERIFY_DEFAULT_RETRY_DELAY_MS;
+  const timeoutMs = options?.timeoutMs ?? RPC_CALL_TIMEOUT_MS;
+  const signal = options?.signal;
 
   let tx = null;
   let lastRpcErr: unknown = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (signal?.aborted) break;
     try {
-      tx = await conn.getParsedTransaction(params.signature, {
-        commitment: 'confirmed',
-        maxSupportedTransactionVersion: 0,
-      });
+      tx = await withRpcTimeout(
+        conn.getParsedTransaction(params.signature, {
+          commitment: 'confirmed',
+          maxSupportedTransactionVersion: 0,
+        }),
+        timeoutMs,
+        'getParsedTransaction',
+        signal
+      );
       if (tx !== null) break;
     } catch (err) {
       lastRpcErr = err;
+      if (signal?.aborted) break;
       console.warn(
         `[Solana RPC] getParsedTransaction failed (attempt ${attempt + 1}/${maxAttempts}):`,
         err instanceof Error ? err.message : err
       );
     }
-    if (attempt < maxAttempts - 1) {
-      await sleep(retryDelayMs * (attempt + 1));
+    if (attempt < maxAttempts - 1 && !signal?.aborted) {
+      await sleep(retryDelayMs * (attempt + 1), signal);
     }
   }
 
   if (!tx) {
     if (lastRpcErr) {
-      throw new SolanaServiceError('Solana RPC unavailable while verifying wager', 503);
+      throw new SolanaServiceError(
+        'Solana RPC unavailable while verifying wager',
+        503,
+        'rpc_unavailable'
+      );
     }
-    throw new SolanaServiceError('Transaction not found or not confirmed on Devnet', 400);
+    throw new SolanaServiceError(
+      'Transaction not found or not confirmed on Devnet',
+      400,
+      'tx_not_indexed'
+    );
   }
 
   if (tx.meta?.err !== null && tx.meta?.err !== undefined) {
-    throw new SolanaServiceError('On-chain transaction failed execution', 400);
+    throw new SolanaServiceError('On-chain transaction failed execution', 400, 'tx_invalid');
   }
 
   const expectedMemo = `blitz:${params.tokenAddress}:${params.direction}`;
@@ -388,14 +457,16 @@ export async function verifyBlitzWagerTransaction(
   if (!hasValidTransfer) {
     throw new SolanaServiceError(
       'Transaction missing valid 0.05 SOL transfer from sender to Vault',
-      400
+      400,
+      'tx_invalid'
     );
   }
 
   if (!hasValidMemo) {
     throw new SolanaServiceError(
       `Transaction missing valid SPL Memo (${expectedMemo})`,
-      400
+      400,
+      'tx_invalid'
     );
   }
 }
@@ -464,26 +535,48 @@ export async function prepareVaultTransfer(
   const secretBytes = parseVaultSecretKey(env.VAULT_PRIVATE_KEY);
   const vaultKeypair = await Keypair.fromSecretKey(secretBytes);
 
-  try {
-    const rawBalance = await conn.getBalance(vaultKeypair.publicKey);
-    const balance = Number(rawBalance);
-    if (balance < LAMPORTS_PER_SOL) {
-      console.warn(
-        `[Vault Low Balance] Vault ${vaultKeypair.publicKey.toBase58()} balance is ${
-          balance / LAMPORTS_PER_SOL
-        } SOL (< 1 SOL)`
-      );
-    }
-    if (balance < lamports) {
-      throw new SolanaServiceError('Vault has insufficient Devnet SOL for payout', 503);
-    }
-  } catch (err) {
-    if (err instanceof SolanaServiceError) throw err;
-    throw new SolanaServiceError('Failed to check Vault balance on Devnet RPC', 503);
+  const [balanceRes, blockhashRes] = await Promise.allSettled([
+    withRpcTimeout(conn.getBalance(vaultKeypair.publicKey), VAULT_RPC_TIMEOUT_MS, 'getBalance'),
+    withRpcTimeout(
+      conn.getLatestBlockhash('confirmed'),
+      VAULT_RPC_TIMEOUT_MS,
+      'getLatestBlockhash'
+    ),
+  ]);
+
+  if (balanceRes.status === 'rejected') {
+    throw new SolanaServiceError(
+      'Failed to check Vault balance on Devnet RPC',
+      503,
+      'rpc_unavailable'
+    );
+  }
+
+  const balance = Number(balanceRes.value);
+  if (balance < LAMPORTS_PER_SOL) {
+    console.warn(
+      `[Vault Low Balance] Vault ${vaultKeypair.publicKey.toBase58()} balance is ${
+        balance / LAMPORTS_PER_SOL
+      } SOL (< 1 SOL)`
+    );
+  }
+  if (balance < lamports) {
+    throw new SolanaServiceError('Vault has insufficient Devnet SOL for payout', 503);
+  }
+
+  if (blockhashRes.status === 'rejected') {
+    const err = blockhashRes.reason;
+    throw new SolanaServiceError(
+      err instanceof Error
+        ? `Vault transfer could not be prepared: ${err.message}`
+        : 'Vault transfer could not be prepared',
+      503,
+      'rpc_unavailable'
+    );
   }
 
   try {
-    const latest = await conn.getLatestBlockhash('confirmed');
+    const latest = blockhashRes.value;
     const tx = new Transaction({
       feePayer: vaultKeypair.publicKey,
       blockhash: latest.blockhash,

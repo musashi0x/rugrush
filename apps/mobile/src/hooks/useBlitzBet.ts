@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   PublicKey,
   SystemProgram,
@@ -7,7 +7,7 @@ import {
 } from '@solana/web3.js';
 import { Buffer } from 'buffer';
 import { ENV, SOLANA_CONSTANTS, isVaultConfigured } from '../config/env';
-import { ApiError, apiClient } from '../services/apiClient';
+import { ApiError, RequestAbortedError, apiClient } from '../services/apiClient';
 import {
   clearPendingWager,
   loadPendingWager,
@@ -63,6 +63,14 @@ export class PendingWagerError extends Error {
 export interface UseBlitzBetReturn {
   isPlacingBet: boolean;
   phase: BlitzBetPhase;
+  /** 1-based attempt counter during `registering`, or 0 outside that phase. */
+  registerAttempt: number;
+  /** Maximum attempts `registerWagerWithRetry` will make before surfacing the recovery banner. */
+  registerMaxAttempts: number;
+  /** Human-readable explanation when confirming/registering is retrying or handed off after lag. */
+  statusReason: string | null;
+  /** Epoch ms when the current confirming/registering wait began, for elapsed UI & escape hatch. */
+  phaseStartedAt: number | null;
   pendingWager: PendingWager | null;
   lastTxSignature: string | null;
   error: string | null;
@@ -72,6 +80,11 @@ export interface UseBlitzBetReturn {
     walletAddress: string,
     options?: { debugSgt?: boolean },
   ) => Promise<PlacedBlitzBet | null>;
+  /**
+   * Aborts the active confirmation/registration wait without discarding the wager, handing control
+   * back to the recovery banner so the player is never trapped on a slow RPC or API call.
+   */
+  pausePendingWager: () => void;
   /** Forgets the saved wager (the player gives up on it). */
   discardPendingWager: () => Promise<void>;
   clearError: () => void;
@@ -109,15 +122,64 @@ export function buildBlitzWagerTransaction(params: {
 
 /** Whether `POST /api/blitz/bet` is worth sending again for the same signature. */
 export function isRetryableBetError(err: unknown): boolean {
+  if (err instanceof RequestAbortedError) return false;
   if (!(err instanceof ApiError)) return true;
+  if (
+    err.code === 'tx_not_indexed' ||
+    err.code === 'rpc_unavailable' ||
+    err.code === 'price_unavailable'
+  ) {
+    return true;
+  }
   if (err.status === 0 || err.status === 429 || err.status >= 500) return true;
   // The server's RPC node may simply not have seen the transaction yet
   return err.status === 400 && err.message.toLowerCase().includes('not found or not confirmed');
 }
 
-const REGISTER_BACKOFF_MS = [1_500, 3_000, 5_000, 8_000];
+/** Short status hint shown while automatically retrying wager registration. */
+export function describeRetryReason(err: unknown): string {
+  if (err instanceof ApiError) {
+    const lower = err.message.toLowerCase();
+    if (err.code === 'tx_not_indexed' || lower.includes('not found or not confirmed')) {
+      return 'Waiting for Devnet to index your tx…';
+    }
+    if (err.code === 'rpc_unavailable' || lower.includes('solana rpc') || lower.includes('devnet rpc')) {
+      return 'Solana Devnet RPC is slow — retrying…';
+    }
+    if (err.code === 'price_unavailable' || lower.includes('coingecko') || lower.includes('price')) {
+      return 'Locking live token price — retrying…';
+    }
+    if (err.status === 429) {
+      return 'Rate limited — retrying shortly…';
+    }
+    if (err.status === 0) {
+      return 'Server took a moment — retrying…';
+    }
+  }
+  return 'Still verifying your wager — retrying…';
+}
+
+export const CONFIRM_TIMEOUT_MS = 12_000;
+export const REGISTER_REQUEST_TIMEOUT_MS = 10_000;
+export const REGISTER_BACKOFF_MS = [1_000, 2_000];
 const WALLET_SESSION_TIMEOUT_MS = 120_000;
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const PAUSED_WAGER_MESSAGE =
+  'Paused while waiting for confirmation. Tap Retry now to check status.';
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 /**
  * Registers an already-sent wager with the server, retrying transient failures.
@@ -128,29 +190,64 @@ export async function registerWagerWithRetry(
   options: {
     debugSgt?: boolean;
     backoffMs?: number[];
-    post?: typeof apiClient.placeBlitzBet;
-    wait?: (ms: number) => Promise<void>;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    onAttempt?: (info: { attempt: number; maxAttempts: number; reason: string | null }) => void;
+    post?: (
+      payload: Parameters<typeof apiClient.placeBlitzBet>[0],
+      reqOptions?: { signal?: AbortSignal; timeoutMs?: number },
+    ) => Promise<BlitzBetResponse>;
+    wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
   } = {},
 ): Promise<BlitzBetResponse> {
   const backoff = options.backoffMs ?? REGISTER_BACKOFF_MS;
-  const post = options.post ?? ((payload) => apiClient.placeBlitzBet(payload));
+  const maxAttempts = backoff.length + 1;
+  const timeoutMs = options.timeoutMs ?? REGISTER_REQUEST_TIMEOUT_MS;
+  const signal = options.signal;
+  const post =
+    options.post ??
+    ((payload, reqOptions) => apiClient.placeBlitzBet(payload, reqOptions));
   const wait = options.wait ?? sleep;
 
   let lastErr: unknown = null;
+  let lastReason: string | null = null;
   for (let attempt = 0; attempt <= backoff.length; attempt += 1) {
+    if (signal?.aborted) {
+      throw new RequestAbortedError();
+    }
+    options.onAttempt?.({
+      attempt: attempt + 1,
+      maxAttempts,
+      reason: lastReason,
+    });
     try {
-      return await post({
-        token_address: wager.token.token_address,
-        token_symbol: wager.token.symbol,
-        direction: wager.direction,
-        bet_tx_sig: wager.txSignature,
-        duration_seconds: wager.durationSeconds,
-        debug_sgt: options.debugSgt || undefined,
-      });
+      return await post(
+        {
+          token_address: wager.token.token_address,
+          token_symbol: wager.token.symbol,
+          direction: wager.direction,
+          bet_tx_sig: wager.txSignature,
+          duration_seconds: wager.durationSeconds,
+          debug_sgt: options.debugSgt || undefined,
+        },
+        { signal, timeoutMs },
+      );
     } catch (err) {
       lastErr = err;
+      if (signal?.aborted || err instanceof RequestAbortedError) {
+        throw new RequestAbortedError();
+      }
       if (!isRetryableBetError(err) || attempt === backoff.length) break;
-      await wait(backoff[attempt]);
+      lastReason = describeRetryReason(err);
+      options.onAttempt?.({
+        attempt: attempt + 1,
+        maxAttempts,
+        reason: lastReason,
+      });
+      await wait(backoff[attempt], signal);
+      if (signal?.aborted) {
+        throw new RequestAbortedError();
+      }
     }
   }
   throw lastErr;
@@ -179,46 +276,102 @@ export function describeBetError(err: unknown): string {
 
 export function useBlitzBet(): UseBlitzBetReturn {
   const [phase, setPhase] = useState<BlitzBetPhase>('idle');
+  const [registerAttempt, setRegisterAttempt] = useState(0);
+  const [statusReason, setStatusReason] = useState<string | null>(null);
+  const [phaseStartedAt, setPhaseStartedAt] = useState<number | null>(null);
   const [pendingWager, setPendingWager] = useState<PendingWager | null>(null);
   const [lastTxSignature, setLastTxSignature] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const settleAbortRef = useRef<AbortController | null>(null);
+
+  const resetProgress = useCallback(() => {
+    setPhase('idle');
+    setRegisterAttempt(0);
+    setStatusReason(null);
+    setPhaseStartedAt(null);
+  }, []);
 
   /** Confirm on-chain (HTTP polling), then register with the server. */
   const settleWagerWithServer = useCallback(
     async (wager: PendingWager, debugSgt?: boolean): Promise<PlacedBlitzBet> => {
-      setPendingWager(wager);
-      setPhase('confirming');
+      const abortController = new AbortController();
+      settleAbortRef.current?.abort();
+      settleAbortRef.current = abortController;
 
-      const outcome = await waitForSignature(wager.txSignature, wager.lastValidBlockHeight, {
-        timeoutMs: 40_000,
-      });
-
-      if (outcome === 'failed' || outcome === 'expired') {
-        // Definitive: the transfer did not happen, so there is nothing to recover.
-        await clearPendingWager();
-        setPendingWager(null);
-        throw new Error(
-          outcome === 'failed'
-            ? 'The wager transaction failed on Devnet. No SOL left your wallet.'
-            : 'The wager never reached Devnet and has expired. No SOL left your wallet.',
-        );
-      }
-
-      setPhase('registering');
-      try {
-        const bet = await registerWagerWithRetry(wager, { debugSgt });
-        await clearPendingWager();
-        setPendingWager(null);
-        return { bet, token: wager.token, direction: wager.direction };
-      } catch (err) {
-        const reason = describeError(
-          err,
-          'The server could not register your wager yet.',
-        );
-        const updated: PendingWager = { ...wager, lastError: reason };
+      const persistPaused = async (): Promise<never> => {
+        const updated: PendingWager = { ...wager, lastError: PAUSED_WAGER_MESSAGE };
         await savePendingWager(updated);
         setPendingWager(updated);
-        throw new PendingWagerError(reason, updated);
+        throw new PendingWagerError(PAUSED_WAGER_MESSAGE, updated);
+      };
+
+      setPendingWager(wager);
+      setRegisterAttempt(0);
+      setStatusReason(null);
+      setPhaseStartedAt(Date.now());
+      setPhase('confirming');
+
+      try {
+        const outcome = await waitForSignature(wager.txSignature, wager.lastValidBlockHeight, {
+          timeoutMs: CONFIRM_TIMEOUT_MS,
+          signal: abortController.signal,
+        });
+
+        if (outcome === 'aborted' || abortController.signal.aborted) {
+          return await persistPaused();
+        }
+
+        if (outcome === 'failed' || outcome === 'expired') {
+          // Definitive: the transfer did not happen, so there is nothing to recover.
+          await clearPendingWager();
+          setPendingWager(null);
+          throw new Error(
+            outcome === 'failed'
+              ? 'The wager transaction failed on Devnet. No SOL left your wallet.'
+              : 'The wager never reached Devnet and has expired. No SOL left your wallet.',
+          );
+        }
+
+        const handedOffFromTimeout = outcome === 'timeout';
+        setPhase('registering');
+        setRegisterAttempt(1);
+        setStatusReason(
+          handedOffFromTimeout ? 'Devnet RPC is slow — checking via server…' : null,
+        );
+
+        try {
+          const bet = await registerWagerWithRetry(wager, {
+            debugSgt,
+            signal: abortController.signal,
+            onAttempt: ({ attempt, reason }) => {
+              setRegisterAttempt(attempt);
+              if (reason) {
+                setStatusReason(reason);
+              } else if (!handedOffFromTimeout) {
+                setStatusReason(null);
+              }
+            },
+          });
+          await clearPendingWager();
+          setPendingWager(null);
+          return { bet, token: wager.token, direction: wager.direction };
+        } catch (err) {
+          if (err instanceof RequestAbortedError || abortController.signal.aborted) {
+            return await persistPaused();
+          }
+          const reason = describeError(
+            err,
+            'The server could not register your wager yet.',
+          );
+          const updated: PendingWager = { ...wager, lastError: reason };
+          await savePendingWager(updated);
+          setPendingWager(updated);
+          throw new PendingWagerError(reason, updated);
+        }
+      } finally {
+        if (settleAbortRef.current === abortController) {
+          settleAbortRef.current = null;
+        }
       }
     },
     [],
@@ -248,6 +401,9 @@ export function useBlitzBet(): UseBlitzBetReturn {
         }
 
         setPhase('signing');
+        setRegisterAttempt(0);
+        setStatusReason(null);
+        setPhaseStartedAt(null);
         const payerPubkey = new PublicKey(params.walletAddress);
         const vaultPubkey = new PublicKey(ENV.vaultPublicKey);
         const connection = getConnection();
@@ -305,10 +461,10 @@ export function useBlitzBet(): UseBlitzBetReturn {
         setError(message);
         throw err;
       } finally {
-        setPhase('idle');
+        resetProgress();
       }
     },
-    [settleWagerWithServer],
+    [resetProgress, settleWagerWithServer],
   );
 
   const resumePendingWager = useCallback(
@@ -328,13 +484,18 @@ export function useBlitzBet(): UseBlitzBetReturn {
         setError(describeBetError(err));
         throw err;
       } finally {
-        setPhase('idle');
+        resetProgress();
       }
     },
-    [settleWagerWithServer],
+    [resetProgress, settleWagerWithServer],
   );
 
+  const pausePendingWager = useCallback(() => {
+    settleAbortRef.current?.abort();
+  }, []);
+
   const discardPendingWager = useCallback(async () => {
+    settleAbortRef.current?.abort();
     await clearPendingWager();
     setPendingWager(null);
     setError(null);
@@ -345,11 +506,16 @@ export function useBlitzBet(): UseBlitzBetReturn {
   return {
     isPlacingBet: phase !== 'idle',
     phase,
+    registerAttempt,
+    registerMaxAttempts: REGISTER_BACKOFF_MS.length + 1,
+    statusReason,
+    phaseStartedAt,
     pendingWager,
     lastTxSignature,
     error,
     placeBet,
     resumePendingWager,
+    pausePendingWager,
     discardPendingWager,
     clearError,
   };

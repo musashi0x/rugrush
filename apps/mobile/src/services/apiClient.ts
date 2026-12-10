@@ -29,15 +29,32 @@ export const JWT_STORAGE_KEY = 'rugrush_jwt_token';
 /** No request may hang the UI forever: after this long it fails as a network error. */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
+export class RequestAbortedError extends Error {
+  constructor(message = 'Request cancelled') {
+    super(message);
+    this.name = 'RequestAbortedError';
+    Object.setPrototypeOf(this, RequestAbortedError.prototype);
+  }
+}
+
 export class ApiError extends Error {
   public readonly status: number;
   public readonly details?: unknown;
+  public readonly code?: string;
 
-  constructor(status: number, message: string, details?: unknown) {
+  constructor(status: number, message: string, details?: unknown, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.details = details;
+    this.code =
+      code ??
+      (typeof details === 'object' &&
+      details !== null &&
+      'code' in details &&
+      typeof (details as { code?: unknown }).code === 'string'
+        ? (details as { code: string }).code
+        : undefined);
     Object.setPrototypeOf(this, ApiError.prototype);
   }
 }
@@ -147,10 +164,25 @@ export class RugRushApiClient {
       }
     }
 
-    const { body: _body, skipAuth: _skipAuth, timeoutMs: timeoutOverride, ...fetchInit } = init;
+    const {
+      body: _body,
+      skipAuth: _skipAuth,
+      timeoutMs: timeoutOverride,
+      signal: externalSignal,
+      ...fetchInit
+    } = init;
+    if (externalSignal?.aborted) {
+      throw new RequestAbortedError();
+    }
     const timeoutMs = timeoutOverride ?? this.timeoutMs;
     const controller = new AbortController();
     let timedOut = false;
+    let callerAborted = false;
+    const onExternalAbort = () => {
+      callerAborted = true;
+      controller.abort();
+    };
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
@@ -169,6 +201,9 @@ export class RugRushApiClient {
       });
       rawText = await response.text();
     } catch (error) {
+      if (callerAborted || externalSignal?.aborted) {
+        throw new RequestAbortedError();
+      }
       if (timedOut) {
         throw new ApiError(0, `Network error: request timed out after ${timeoutMs}ms`, error);
       }
@@ -177,6 +212,7 @@ export class RugRushApiClient {
       throw new ApiError(0, `Network error: ${message}`, error);
     } finally {
       clearTimeout(timer);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
     }
     const receivedAt = Date.now();
 
@@ -277,10 +313,15 @@ export class RugRushApiClient {
     );
   }
 
-  public placeBlitzBet(payload: BlitzBetRequest): Promise<BlitzBetResponse> {
+  public placeBlitzBet(
+    payload: BlitzBetRequest,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<BlitzBetResponse> {
     return this.request<BlitzBetResponse>('/api/blitz/bet', {
       method: 'POST',
       body: payload,
+      signal: options?.signal,
+      timeoutMs: options?.timeoutMs,
     });
   }
 

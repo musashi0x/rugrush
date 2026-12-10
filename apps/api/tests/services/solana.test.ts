@@ -493,4 +493,91 @@ describe('Solana Service', () => {
       prepareVaultTransfer(env, recipient.publicKeyBase58, 95_000_000, mockConn as any)
     ).rejects.toMatchObject({ status: 503 });
   });
+
+  it('bounds verifyBlitzWagerTransaction retries and per-call RPC timeout with structured error codes', async () => {
+    const sender = createTestWallet();
+    const { env } = createTestEnv();
+    const tokenAddress = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+
+    const missingConn = {
+      getParsedTransaction: vi.fn(async () => null),
+    };
+    await expect(
+      verifyBlitzWagerTransaction(
+        env,
+        {
+          signature: 'UnindexedSig',
+          expectedSender: sender.publicKeyBase58,
+          tokenAddress,
+          direction: 'PUMP',
+        },
+        { connection: missingConn as any, retryDelayMs: 1 }
+      )
+    ).rejects.toMatchObject({ status: 400, code: 'tx_not_indexed' });
+    // Default retry budget is capped at 2 fast attempts
+    expect(missingConn.getParsedTransaction).toHaveBeenCalledTimes(2);
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const stalledConn = {
+        getParsedTransaction: vi.fn(() => new Promise(() => {})),
+      };
+      await expect(
+        verifyBlitzWagerTransaction(
+          env,
+          {
+            signature: 'HungRpcSig',
+            expectedSender: sender.publicKeyBase58,
+            tokenAddress,
+            direction: 'PUMP',
+          },
+          { connection: stalledConn as any, maxAttempts: 1, timeoutMs: 25, retryDelayMs: 1 }
+        )
+      ).rejects.toMatchObject({ status: 503, code: 'rpc_unavailable' });
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('fetches vault balance and latest blockhash concurrently in prepareVaultTransfer', async () => {
+    const wallet = createTestWallet();
+    const recipient = createTestWallet();
+    const { env } = createTestEnv({
+      VAULT_PRIVATE_KEY: wallet.secretKeyBase58,
+      VAULT_PUBLIC_KEY: wallet.publicKeyBase58,
+    });
+
+    let resolveBalance!: (v: number) => void;
+    let resolveBlockhash!: (v: { blockhash: string; lastValidBlockHeight: number }) => void;
+    const mockConn = {
+      getBalance: vi.fn(() => new Promise<number>((r) => { resolveBalance = r; })),
+      getLatestBlockhash: vi.fn(
+        () =>
+          new Promise<{ blockhash: string; lastValidBlockHeight: number }>((r) => {
+            resolveBlockhash = r;
+          })
+      ),
+    };
+
+    const pending = prepareVaultTransfer(
+      env,
+      recipient.publicKeyBase58,
+      95_000_000,
+      mockConn as any
+    );
+
+    // Wait a microtask for Keypair.fromSecretKey before verifying both RPC calls started together
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mockConn.getBalance).toHaveBeenCalledTimes(1);
+    expect(mockConn.getLatestBlockhash).toHaveBeenCalledTimes(1);
+
+    resolveBalance(2_000_000_000);
+    resolveBlockhash({
+      blockhash: '11111111111111111111111111111111',
+      lastValidBlockHeight: 200,
+    });
+
+    const prepared = await pending;
+    expect(prepared.lastValidBlockHeight).toBe(200);
+  });
 });

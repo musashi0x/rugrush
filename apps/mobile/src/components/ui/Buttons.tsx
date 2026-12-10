@@ -1,5 +1,14 @@
 import React, { useState } from 'react'
-import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native'
 import * as Haptics from 'expo-haptics'
 import { Sprite } from '../art/Sprite'
 import { pirateTheme } from '../../theme/pirateTheme'
@@ -39,6 +48,8 @@ export interface ChunkyButtonProps {
   compact?: boolean
   accessibilityLabel?: string
   style?: StyleProp<ViewStyle>
+  faceStyle?: StyleProp<ViewStyle>
+  labelStyle?: StyleProp<TextStyle>
 }
 
 /**
@@ -56,6 +67,8 @@ export function ChunkyButton({
   compact = false,
   accessibilityLabel,
   style,
+  faceStyle,
+  labelStyle,
 }: ChunkyButtonProps) {
   const palette = TONES[tone]
   const blocked = disabled || busy
@@ -68,18 +81,19 @@ export function ChunkyButton({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label ?? 'Action button'}
       accessibilityState={{ disabled: blocked, busy }}
-      style={[styles.ledgeBox, disabled && styles.dimmed, style]}
+      style={[styles.ledgeBox, compact && styles.ledgeBoxCompact, disabled && styles.dimmed, style]}
     >
       {({ pressed }) => (
         <>
-          <View style={styles.ledge} />
+          <View style={[styles.ledge, compact && styles.ledgeBtnCompact]} />
           <View
             style={[
               styles.face,
               compact && styles.faceCompact,
               iconOnly && styles.faceIconOnly,
               { backgroundColor: palette.face },
-              pressed && styles.facePressed,
+              faceStyle,
+              pressed && (compact ? styles.facePressedCompact : styles.facePressed),
             ]}
           >
             <View pointerEvents="none" style={[styles.faceSheen, tone === 'hull' && styles.faceSheenDark]} />
@@ -87,7 +101,16 @@ export function ChunkyButton({
             {!iconOnly ? (
               <View style={styles.labelColumn}>
                 {label ? (
-                  <Text style={[compact ? styles.labelCompact : styles.label, { color: palette.text }]} numberOfLines={1}>
+                  <Text
+                    style={[
+                      compact ? styles.labelCompact : styles.label,
+                      { color: palette.text },
+                      labelStyle,
+                    ]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
+                  >
                     {label}
                   </Text>
                 ) : null}
@@ -370,6 +393,10 @@ const styles = StyleSheet.create({
   ledgeCompact: {
     top: 4,
     borderRadius: 15,
+  },
+  ledgeBtnCompact: {
+    top: 4,
+    borderRadius: 13,
   },
   face: {
     minHeight: 56,

@@ -710,51 +710,119 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
     return c.json(replay.body, replay.status);
   }
 
-  // A wager whose bet was removed by an account deletion stays spent
-  const spent = await c.env.DB.prepare(
-    'SELECT 1 AS spent FROM spent_wager_sigs WHERE bet_tx_sig = ?'
-  )
-    .bind(betTxSig)
-    .first('spent');
+  // Check spent-wager marker and account existence in parallel before touching chain or CoinGecko.
+  const [spent, user] = await Promise.all([
+    c.env.DB.prepare('SELECT 1 AS spent FROM spent_wager_sigs WHERE bet_tx_sig = ?')
+      .bind(betTxSig)
+      .first('spent'),
+    c.env.DB.prepare('SELECT has_seeker_sgt FROM users WHERE wallet_address = ?')
+      .bind(walletAddress)
+      .first<{ has_seeker_sgt: number }>(),
+  ]);
   if (spent) {
     return c.json({ error: 'Duplicate bet_tx_sig' }, 409);
   }
 
   // The session outlives the account: after "Delete my data" there is nobody to hold this bet.
   // Say so before the wager is checked, so the app keeps it and registers it after a new sign-in.
-  const user = await c.env.DB.prepare(
-    'SELECT has_seeker_sgt FROM users WHERE wallet_address = ?'
-  )
-    .bind(walletAddress)
-    .first<{ has_seeker_sgt: number }>();
   if (!user) {
     return c.json({ error: 'Account not found. Sign in again.' }, 401);
   }
 
-  try {
-    await verifyBlitzWagerTransaction(c.env, {
+  // Verify the on-chain transfer, lock the live entry price, and check Rug Hunter eligibility
+  // concurrently. If either verification or pricing fails, abort the sibling immediately so the
+  // request fails fast instead of waiting out both upstream timeouts.
+  const betAbort = new AbortController();
+  let firstFailure: 'verify' | 'price' | null = null;
+
+  const verifyPromise = verifyBlitzWagerTransaction(
+    c.env,
+    {
       signature: betTxSig,
       expectedSender: walletAddress,
       tokenAddress,
       direction: direction as Direction,
-    });
-  } catch (err) {
-    if (err instanceof SolanaServiceError) {
-      return c.json({ error: err.message }, err.status);
+    },
+    { signal: betAbort.signal }
+  ).catch((err) => {
+    if (firstFailure === null) {
+      firstFailure = 'verify';
+      betAbort.abort();
     }
-    return c.json({ error: 'On-chain transaction verification failed' }, 400);
+    throw err;
+  });
+
+  const pricePromise = getLivePrice(c.env, tokenAddress, undefined, {
+    signal: betAbort.signal,
+  }).catch((err) => {
+    if (firstFailure === null) {
+      firstFailure = 'price';
+      betAbort.abort();
+    }
+    throw err;
+  });
+
+  const rugHunterPromise = evaluateRugHunterEligible(
+    c.env,
+    tokenAddress,
+    direction as Direction
+  ).catch(() => false);
+
+  const [verifyRes, priceRes, rugHunterRes] = await Promise.allSettled([
+    verifyPromise,
+    pricePromise,
+    rugHunterPromise,
+  ]);
+
+  if (verifyRes.status === 'rejected' && firstFailure !== 'price') {
+    const err = verifyRes.reason;
+    if (err instanceof SolanaServiceError) {
+      return c.json(
+        {
+          error: err.message,
+          code: err.code ?? (err.status === 503 ? 'rpc_unavailable' : 'tx_invalid'),
+        },
+        err.status
+      );
+    }
+    return c.json(
+      { error: 'On-chain transaction verification failed', code: 'tx_invalid' },
+      400
+    );
   }
 
-  let entryPrice: number;
-  try {
-    const priceRes = await getLivePrice(c.env, tokenAddress);
-    entryPrice = priceRes.price_usd;
-  } catch (err) {
+  if (priceRes.status === 'rejected') {
+    const err = priceRes.reason;
     if (err instanceof CoinGeckoError) {
-      return c.json({ error: err.message }, err.status === 404 ? 404 : 502);
+      return c.json(
+        { error: err.message, code: 'price_unavailable' },
+        err.status === 404 ? 404 : 502
+      );
     }
-    return c.json({ error: 'Failed to lock entry price from CoinGecko' }, 502);
+    return c.json(
+      { error: 'Failed to lock entry price from CoinGecko', code: 'price_unavailable' },
+      502
+    );
   }
+
+  if (verifyRes.status === 'rejected') {
+    const err = verifyRes.reason;
+    if (err instanceof SolanaServiceError) {
+      return c.json(
+        {
+          error: err.message,
+          code: err.code ?? (err.status === 503 ? 'rpc_unavailable' : 'tx_invalid'),
+        },
+        err.status
+      );
+    }
+    return c.json(
+      { error: 'On-chain transaction verification failed', code: 'tx_invalid' },
+      400
+    );
+  }
+
+  const entryPrice = priceRes.value.price_usd;
 
   const hasSgt =
     user?.has_seeker_sgt === 1 ||
@@ -764,11 +832,7 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
   const betId = crypto.randomUUID();
   const createdAt = Date.now();
   const expiresAt = createdAt + durationSeconds * 1000;
-  const rugHunterEligible = await evaluateRugHunterEligible(
-    c.env,
-    tokenAddress,
-    direction as Direction
-  );
+  const rugHunterEligible = rugHunterRes.status === 'fulfilled' ? rugHunterRes.value : false;
   const rugHunterInt = rugHunterEligible ? 1 : 0;
 
   try {
@@ -805,7 +869,8 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
     throw err;
   }
 
-  await scheduleSettlementAtExpiry(c.env, betId, expiresAt);
+  // Schedule the BetSettler DO alarm in the background so the player enters the round immediately.
+  scheduleBackgroundTask(c, scheduleSettlementAtExpiry(c.env, betId, expiresAt));
 
   return c.json(
     {

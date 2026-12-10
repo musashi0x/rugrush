@@ -112,13 +112,19 @@ export const SEED_POOLS: SeedPoolMeta[] = [
 async function fetchCoinGeckoJson<T>(
   env: Bindings,
   path: string,
-  timeoutMs = 5_000
+  timeoutMs = 5_000,
+  signal?: AbortSignal
 ): Promise<T> {
   if (!env.COINGECKO_API_KEY) {
     throw new CoinGeckoError('COINGECKO_API_KEY is not configured', 503);
   }
+  if (signal?.aborted) {
+    throw new CoinGeckoError('CoinGecko request aborted', 502);
+  }
 
   const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`${COINGECKO_BASE_URL}${path}`, {
@@ -145,6 +151,7 @@ async function fetchCoinGeckoJson<T>(
     );
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -454,14 +461,29 @@ function extractTokenPrice(json: Record<string, any>, tokenAddress: string): num
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
+
+export const LIVE_PRICE_TIMEOUT_MS = 2_500;
+export const LIVE_PRICE_RETRY_DELAY_MS = 350;
 
 export async function getLivePrice(
   env: Bindings,
   tokenAddress: string,
-  retryDelayMs = 1_000
+  retryDelayMs = LIVE_PRICE_RETRY_DELAY_MS,
+  options?: { signal?: AbortSignal; timeoutMs?: number }
 ): Promise<PricePayload> {
   const key = `cg:price:solana:${tokenAddress}`;
 
@@ -478,11 +500,16 @@ export async function getLivePrice(
   }
 
   const path = `/onchain/simple/networks/solana/token_price/${encodeURIComponent(tokenAddress)}`;
+  const timeoutMs = options?.timeoutMs ?? LIVE_PRICE_TIMEOUT_MS;
+  const signal = options?.signal;
   let lastError: unknown;
 
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) {
+      throw new CoinGeckoError('Live price lookup aborted', 502);
+    }
     try {
-      const json = await fetchCoinGeckoJson<Record<string, any>>(env, path, 3_000);
+      const json = await fetchCoinGeckoJson<Record<string, any>>(env, path, timeoutMs, signal);
       const priceUsd = extractTokenPrice(json, tokenAddress);
       if (priceUsd === null) {
         throw new CoinGeckoError(`Token price not found for ${tokenAddress}`, 404);
@@ -497,11 +524,12 @@ export async function getLivePrice(
       return payload;
     } catch (err) {
       lastError = err;
+      if (signal?.aborted) throw err;
       if (err instanceof CoinGeckoError && err.status === 404) {
         throw err;
       }
       if (attempt === 0) {
-        await sleep(retryDelayMs);
+        await sleep(retryDelayMs, signal);
       }
     }
   }
