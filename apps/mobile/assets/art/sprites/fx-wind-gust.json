@@ -1,0 +1,12 @@
+{
+  "name": "fx-wind-gust",
+  "file": "fx-wind-gust.png",
+  "frameWidth": 540,
+  "frameHeight": 360,
+  "columns": 3,
+  "rows": 4,
+  "frames": 10,
+  "fps": 20,
+  "loop": false,
+  "loopFrom": 0
+}

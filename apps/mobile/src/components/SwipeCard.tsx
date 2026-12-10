@@ -1,7 +1,10 @@
 import React, {
+  forwardRef,
   useCallback,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useState,
 } from 'react';
@@ -15,12 +18,16 @@ import {
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  type SharedValue,
+  Easing,
   Extrapolation,
+  type SharedValue,
+  cancelAnimation,
   interpolate,
   runOnJS,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -31,7 +38,7 @@ const STAMP_WIDTH = 190;
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 export const SWIPE_THRESHOLD = Math.min(125, Math.round(SCREEN_WIDTH * 0.28));
-const OFFSCREEN_DISTANCE = Math.round(SCREEN_WIDTH * 1.35);
+const OFFSCREEN_DISTANCE = Math.round(SCREEN_WIDTH * 1.38);
 
 export function resolveSwipeDirection(
   translationX: number,
@@ -48,27 +55,56 @@ export function resolveSwipeDirection(
   return null;
 }
 
+export interface SwipeCardHandle {
+  /** Programmatically stamp and launch the card as if swiped in `direction`. */
+  commitDirection: (direction: Direction) => void;
+  /** Sweep the card offscreen on a wind-gust arc, then invoke `onComplete`. */
+  blowAway: (side: 1 | -1, onComplete: () => void) => void;
+  /** Instantly reset transforms to rest with no spring-back (used after deck promotion). */
+  snapToCenter: () => void;
+}
+
 export interface SwipeCardProps {
   children: React.ReactNode;
   onSwipe: (direction: Direction) => void;
+  /** Fires the moment a PUMP/DUMP exit launch begins (drag release or programmatic commit). */
+  onLaunch?: (direction: Direction) => void;
+  /** Optional shared value (0..1) updated on the UI thread as the card pulls away or exits. */
+  dragProgress?: SharedValue<number>;
   disabled?: boolean;
+  /** Changing this springs the card smoothly back to center (e.g. MWA cancel or next round). */
   resetKey?: number | string;
+  /** Changing this snaps the card immediately to center with no spring-back (e.g. after skip promotion). */
+  instantResetKey?: number | string;
   threshold?: number;
   style?: StyleProp<ViewStyle>;
 }
 
-export function SwipeCard({
-  children,
-  onSwipe,
-  disabled = false,
-  resetKey,
-  threshold = SWIPE_THRESHOLD,
-  style,
-}: SwipeCardProps) {
+export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function SwipeCard(
+  {
+    children,
+    onSwipe,
+    onLaunch,
+    dragProgress,
+    disabled = false,
+    resetKey,
+    instantResetKey,
+    threshold = SWIPE_THRESHOLD,
+    style,
+  },
+  ref,
+) {
+  const reducedMotion = useReducedMotion();
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
+  const extraRotate = useSharedValue(0);
+  const cardScale = useSharedValue(1);
+  const cardOpacity = useSharedValue(1);
+  // Programmatic stamp slam progress: +0..+1 stamps PUMP, -0..-1 stamps DUMP
+  const forcedStamp = useSharedValue(0);
   const isCommitted = useSharedValue(false);
   const lastCrossedDirection = useSharedValue<'LEFT' | 'RIGHT' | 'NONE'>('NONE');
+
   // A finished swipe is handed from the UI thread to React as state, and an effect delivers it
   // to the parent's latest `onSwipe`. The gesture therefore depends only on stable values and
   // is not rebuilt on every parent render (parents re-render several times a second while a
@@ -84,6 +120,20 @@ export function SwipeCard({
     if (committedSwipe) emitSwipe(committedSwipe.direction);
   }, [committedSwipe]);
 
+  const [launchedSwipe, setLaunchedSwipe] = useState<{
+    direction: Direction;
+    seq: number;
+  } | null>(null);
+  const emitLaunch = useEffectEvent((direction: Direction) => {
+    onLaunch?.(direction);
+  });
+  useEffect(() => {
+    if (launchedSwipe) emitLaunch(launchedSwipe.direction);
+  }, [launchedSwipe]);
+  const notifyLaunch = useCallback((direction: Direction) => {
+    setLaunchedSwipe((prev) => ({ direction, seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
+
   const triggerThresholdHaptic = useCallback(() => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
   }, []);
@@ -92,13 +142,204 @@ export function SwipeCard({
     setCommittedSwipe((prev) => ({ direction, seq: (prev?.seq ?? 0) + 1 }));
   }, []);
 
+  const snapToCenter = useCallback(() => {
+    cancelAnimation(translateX);
+    cancelAnimation(translateY);
+    cancelAnimation(extraRotate);
+    cancelAnimation(cardScale);
+    cancelAnimation(cardOpacity);
+    cancelAnimation(forcedStamp);
+    isCommitted.set(false);
+    lastCrossedDirection.set('NONE');
+    translateX.set(0);
+    translateY.set(0);
+    extraRotate.set(0);
+    cardScale.set(1);
+    cardOpacity.set(1);
+    forcedStamp.set(0);
+    if (dragProgress) {
+      cancelAnimation(dragProgress);
+      dragProgress.set(0);
+    }
+  }, [
+    cardOpacity,
+    cardScale,
+    dragProgress,
+    extraRotate,
+    forcedStamp,
+    isCommitted,
+    lastCrossedDirection,
+    translateX,
+    translateY,
+  ]);
+
+  // Synchronous snap when a promoted card replaces the top slot (zero visual flicker)
+  useLayoutEffect(() => {
+    if (instantResetKey === undefined) return;
+    snapToCenter();
+  }, [instantResetKey, snapToCenter]);
+
   // Reset card smoothly back to center when resetKey changes (e.g. MWA cancel or next card)
   useEffect(() => {
     isCommitted.set(false);
     lastCrossedDirection.set('NONE');
+    forcedStamp.set(0);
+    cardOpacity.set(withTiming(1, { duration: 140 }));
+    cardScale.set(withSpring(1, { damping: 18, stiffness: 220 }));
+    extraRotate.set(withSpring(0, { damping: 18, stiffness: 220 }));
     translateX.set(withSpring(0, { damping: 18, stiffness: 220 }));
     translateY.set(withSpring(0, { damping: 18, stiffness: 220 }));
-  }, [resetKey, isCommitted, lastCrossedDirection, translateX, translateY]);
+    if (dragProgress) {
+      dragProgress.set(withSpring(0, { damping: 18, stiffness: 220 }));
+    }
+  }, [
+    resetKey,
+    cardOpacity,
+    cardScale,
+    dragProgress,
+    extraRotate,
+    forcedStamp,
+    isCommitted,
+    lastCrossedDirection,
+    translateX,
+    translateY,
+  ]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      commitDirection: (direction: Direction) => {
+        if (disabled || isCommitted.get()) return;
+        isCommitted.set(true);
+        notifyLaunch(direction);
+        const side: 1 | -1 = direction === 'PUMP' ? 1 : -1;
+        if (reducedMotion) {
+          handleCommit(direction);
+          return;
+        }
+        // Stamp slams onto the paper first, then the poster rockets offscreen
+        forcedStamp.set(
+          withTiming(side, { duration: 95, easing: Easing.out(Easing.cubic) }),
+        );
+        extraRotate.set(
+          withSequence(
+            withTiming(-side * 2.5, { duration: 75 }),
+            withTiming(side * 10, { duration: 210, easing: Easing.in(Easing.quad) }),
+          ),
+        );
+        translateY.set(
+          withSequence(
+            withTiming(-12, { duration: 75 }),
+            withTiming(-54, { duration: 210, easing: Easing.in(Easing.quad) }),
+          ),
+        );
+        if (dragProgress) {
+          dragProgress.set(withTiming(1, { duration: 240, easing: Easing.out(Easing.cubic) }));
+        }
+        translateX.set(
+          withSequence(
+            withTiming(side * 16, { duration: 85 }),
+            withTiming(
+              side * OFFSCREEN_DISTANCE,
+              { duration: 210, easing: Easing.in(Easing.cubic) },
+              (finished) => {
+                if (finished) {
+                  runOnJS(handleCommit)(direction);
+                }
+              },
+            ),
+          ),
+        );
+      },
+
+      blowAway: (side: 1 | -1, onComplete: () => void) => {
+        if (reducedMotion) {
+          onComplete();
+          return;
+        }
+        cancelAnimation(translateX);
+        cancelAnimation(translateY);
+        cancelAnimation(extraRotate);
+        cancelAnimation(cardScale);
+        cancelAnimation(cardOpacity);
+        cancelAnimation(forcedStamp);
+        if (dragProgress) {
+          cancelAnimation(dragProgress);
+          dragProgress.set(0);
+        }
+        isCommitted.set(true);
+        forcedStamp.set(0);
+        translateX.set(0);
+        translateY.set(0);
+        extraRotate.set(0);
+        cardScale.set(1);
+        cardOpacity.set(1);
+        // Sea-wind unpins the poster: brief upward lift/flutter, then sweeps off in a curved arc
+        const liftMs = 60;
+        const flyMs = 250;
+        cardScale.set(
+          withSequence(
+            withTiming(1.025, { duration: liftMs, easing: Easing.out(Easing.quad) }),
+            withTiming(0.9, { duration: flyMs, easing: Easing.in(Easing.quad) }),
+          ),
+        );
+        extraRotate.set(
+          withSequence(
+            withTiming(-side * 4.5, { duration: liftMs, easing: Easing.out(Easing.quad) }),
+            withTiming(side * 19, { duration: flyMs, easing: Easing.in(Easing.cubic) }),
+          ),
+        );
+        translateY.set(
+          withSequence(
+            withTiming(-20, { duration: liftMs, easing: Easing.out(Easing.quad) }),
+            withTiming(-126, { duration: flyMs, easing: Easing.in(Easing.quad) }),
+          ),
+        );
+        cardOpacity.set(
+          withSequence(
+            withTiming(1, { duration: liftMs + 90 }),
+            withTiming(0.15, { duration: flyMs - 90, easing: Easing.in(Easing.quad) }),
+          ),
+        );
+        if (dragProgress) {
+          dragProgress.set(
+            withTiming(1, { duration: liftMs + flyMs, easing: Easing.out(Easing.cubic) }),
+          );
+        }
+        translateX.set(
+          withSequence(
+            withTiming(-side * 14, { duration: liftMs, easing: Easing.out(Easing.quad) }),
+            withTiming(
+              side * OFFSCREEN_DISTANCE * 1.12,
+              { duration: flyMs, easing: Easing.in(Easing.cubic) },
+              (finished) => {
+                if (finished) {
+                  runOnJS(onComplete)();
+                }
+              },
+            ),
+          ),
+        );
+      },
+
+      snapToCenter,
+    }),
+    [
+      cardOpacity,
+      cardScale,
+      disabled,
+      dragProgress,
+      extraRotate,
+      forcedStamp,
+      handleCommit,
+      isCommitted,
+      notifyLaunch,
+      reducedMotion,
+      snapToCenter,
+      translateX,
+      translateY,
+    ],
+  );
 
   const panGesture = useMemo(
     () =>
@@ -109,7 +350,11 @@ export function SwipeCard({
         .onUpdate((event) => {
           if (isCommitted.get()) return;
           translateX.set(event.translationX);
-          translateY.set(event.translationY * 0.18);
+          translateY.set(event.translationY * 0.18 - Math.min(18, Math.abs(event.translationX) * 0.08));
+          if (dragProgress) {
+            const p = Math.min(0.75, Math.abs(event.translationX) / (threshold * 1.35));
+            dragProgress.set(p);
+          }
 
           if (event.translationX >= threshold && lastCrossedDirection.get() !== 'RIGHT') {
             lastCrossedDirection.set('RIGHT');
@@ -145,8 +390,13 @@ export function SwipeCard({
 
           if (decision) {
             isCommitted.set(true);
-            const targetX =
-              decision === 'PUMP' ? OFFSCREEN_DISTANCE : -OFFSCREEN_DISTANCE;
+            runOnJS(notifyLaunch)(decision);
+            const side = decision === 'PUMP' ? 1 : -1;
+            const targetX = side * OFFSCREEN_DISTANCE;
+            if (dragProgress) {
+              dragProgress.set(withTiming(1, { duration: 210, easing: Easing.out(Easing.cubic) }));
+            }
+            extraRotate.set(withTiming(side * 6, { duration: 210 }));
             translateX.set(
               withTiming(targetX, { duration: 210 }, (finished) => {
                 if (finished) {
@@ -154,18 +404,25 @@ export function SwipeCard({
                 }
               }),
             );
-            translateY.set(withTiming(event.translationY * 0.25, { duration: 210 }));
+            translateY.set(withTiming(event.translationY * 0.25 - 42, { duration: 210 }));
           } else {
             lastCrossedDirection.set('NONE');
             translateX.set(withSpring(0, { damping: 16, stiffness: 210 }));
             translateY.set(withSpring(0, { damping: 16, stiffness: 210 }));
+            extraRotate.set(withSpring(0, { damping: 16, stiffness: 210 }));
+            if (dragProgress) {
+              dragProgress.set(withSpring(0, { damping: 16, stiffness: 210 }));
+            }
           }
         }),
     [
       disabled,
+      dragProgress,
+      extraRotate,
       handleCommit,
       isCommitted,
       lastCrossedDirection,
+      notifyLaunch,
       threshold,
       translateX,
       translateY,
@@ -174,18 +431,21 @@ export function SwipeCard({
   );
 
   const cardAnimatedStyle = useAnimatedStyle(() => {
-    const rotateDeg = interpolate(
-      translateX.value,
-      [-SCREEN_WIDTH * 0.65, 0, SCREEN_WIDTH * 0.65],
-      [-14, 0, 14],
-      Extrapolation.CLAMP,
-    );
+    const rotateDeg =
+      interpolate(
+        translateX.value,
+        [-SCREEN_WIDTH * 0.65, 0, SCREEN_WIDTH * 0.65],
+        [-14, 0, 14],
+        Extrapolation.CLAMP,
+      ) + extraRotate.value;
 
     return {
+      opacity: cardOpacity.value,
       transform: [
         { translateX: translateX.value },
         { translateY: translateY.value },
         { rotateZ: `${rotateDeg}deg` },
+        { scale: cardScale.value },
       ],
     };
   });
@@ -194,25 +454,40 @@ export function SwipeCard({
     <GestureDetector gesture={panGesture}>
       <Animated.View style={[cardAnimatedStyle, style]}>
         {children}
-        <DragStamp sheet={SPRITES.stampPump} drag={translateX} threshold={threshold} side={1} />
-        <DragStamp sheet={SPRITES.stampDump} drag={translateX} threshold={threshold} side={-1} />
+        <DragStamp
+          sheet={SPRITES.stampPump}
+          drag={translateX}
+          forced={forcedStamp}
+          threshold={threshold}
+          side={1}
+        />
+        <DragStamp
+          sheet={SPRITES.stampDump}
+          drag={translateX}
+          forced={forcedStamp}
+          threshold={threshold}
+          side={-1}
+        />
       </Animated.View>
     </GestureDetector>
   );
-}
+});
 
 /**
- * The verdict stamp is scrubbed by the drag itself: pulling the card toward a side plays the
- * stamp's slam frame by frame, and letting go before the threshold lifts it off again.
+ * The verdict stamp is scrubbed by the drag itself (or driven programmatically when tapping
+ * PUMP/DUMP): pulling the card toward a side plays the stamp's slam frame by frame, and
+ * letting go before the threshold lifts it off again.
  */
 function DragStamp({
   sheet,
   drag,
+  forced,
   threshold,
   side,
 }: {
   sheet: SpriteSheet;
   drag: SharedValue<number>;
+  forced: SharedValue<number>;
   threshold: number;
   side: 1 | -1;
 }) {
@@ -220,7 +495,9 @@ function DragStamp({
   const height = Math.round((STAMP_WIDTH * frameHeight) / frameWidth);
 
   const sheetStyle = useAnimatedStyle(() => {
-    const pull = interpolate(drag.value * side, [18, threshold], [0, 1], Extrapolation.CLAMP);
+    const dragPull = interpolate(drag.value * side, [18, threshold], [0, 1], Extrapolation.CLAMP);
+    const forcedPull = interpolate(forced.value * side, [0, 1], [0, 1], Extrapolation.CLAMP);
+    const pull = Math.max(dragPull, forcedPull);
     const index = Math.round(pull * (frames - 1));
     return {
       transform: [

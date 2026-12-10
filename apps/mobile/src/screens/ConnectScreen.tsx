@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import pinArt from '../../assets/art/pin.png';
 import sealArt from '../../assets/art/seal-verified.png';
+import { ART_WANTED } from '../components/art/assets';
 import { Sprite } from '../components/art/Sprite';
 import { ChunkyButton } from '../components/ui/Buttons';
 import { ScreenHeader } from '../components/ui/Hud';
@@ -73,9 +73,16 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           <>
             <ScreenHeader title="Crew" />
             <View style={styles.poster}>
-              <Image source={pinArt} fadeDuration={0} style={styles.pin} />
+              <Image
+                source={ART_WANTED.posterSheet}
+                fadeDuration={0}
+                resizeMode="stretch"
+                style={[StyleSheet.absoluteFill, styles.posterSheet]}
+              />
+              <Image source={ART_WANTED.pin} fadeDuration={0} style={styles.pin} />
               <Image source={sealArt} fadeDuration={0} style={styles.seal} />
-              <Text style={styles.posterKicker}>Captain</Text>
+              <Text style={styles.posterMasthead}>WANTED</Text>
+              <Text style={styles.posterKicker}>CAPTAIN · DEAD OR ALIVE</Text>
               <Text style={styles.posterWallet} numberOfLines={1} adjustsFontSizeToFit>
                 {truncateWallet(walletAddress)}
               </Text>
@@ -114,11 +121,16 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
               </View>
 
               <View style={styles.statsRow}>
-                <Stat label="Bounty" value={`${user.total_points}`} />
+                <Stat label="Bounty" value={`${user.total_points}`} withEmblem />
                 <View style={styles.statDivider} />
                 <Stat label="Streak" value={`${user.current_streak}`} />
                 <View style={styles.statDivider} />
                 <Stat label="Best" value={`${user.best_streak}`} />
+              </View>
+
+              <View style={styles.posterFooter}>
+                <Text style={styles.posterFinePrint}>SOLANA DEVNET</Text>
+                <Text style={styles.posterMarine}>RUGRUSH</Text>
               </View>
             </View>
           </>
@@ -227,11 +239,29 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({
+  label,
+  value,
+  withEmblem = false,
+}: {
+  label: string;
+  value: string;
+  withEmblem?: boolean;
+}) {
   return (
     <View style={styles.stat} accessible accessibilityLabel={`${label} ${value}`}>
       <Text style={styles.statLabel}>{label}</Text>
-      <Text style={styles.statValue}>{value}</Text>
+      <View style={styles.statValueRow}>
+        {withEmblem ? (
+          <Image
+            source={ART_WANTED.bountyEmblem}
+            fadeDuration={0}
+            resizeMode="contain"
+            style={styles.statEmblem}
+          />
+        ) : null}
+        <Text style={styles.statValue}>{value}</Text>
+      </View>
     </View>
   );
 }
@@ -359,53 +389,62 @@ const styles = StyleSheet.create({
 
   // ---- captain poster
   poster: {
-    marginHorizontal: 22,
+    marginHorizontal: 20,
     marginTop: 14,
-    paddingHorizontal: 18,
+    paddingHorizontal: 24,
     paddingTop: 22,
-    paddingBottom: 16,
-    borderRadius: 6,
-    borderWidth: 3,
-    borderColor: colors.ink,
-    backgroundColor: colors.parchment,
+    paddingBottom: 18,
+    position: 'relative',
     transform: [{ rotate: '-0.8deg' }],
+  },
+  posterSheet: {
+    width: '100%',
+    height: '100%',
   },
   pin: {
     position: 'absolute',
-    top: -9,
+    top: -8,
     alignSelf: 'center',
     width: 24,
     height: 24,
   },
   seal: {
     position: 'absolute',
-    top: 12,
-    right: 10,
-    width: 58,
-    height: 58,
+    top: 18,
+    right: 16,
+    width: 54,
+    height: 54,
     transform: [{ rotate: '10deg' }],
+  },
+  posterMasthead: {
+    fontFamily: fonts.display,
+    fontSize: 22,
+    lineHeight: 26,
+    letterSpacing: 3.6,
+    color: colors.sepiaInk,
   },
   posterKicker: {
     ...type.label,
-    color: colors.ink,
-    opacity: 0.62,
+    fontSize: 11,
+    letterSpacing: 2,
+    color: colors.sepiaMuted,
+    marginBottom: 4,
   },
   posterWallet: {
     ...type.poster,
-    color: colors.ink,
+    color: colors.sepiaInk,
     marginRight: 64,
   },
   posterAddress: {
     ...type.mono,
     fontSize: 13,
     lineHeight: 17,
-    color: colors.ink,
-    opacity: 0.6,
+    color: colors.sepiaMuted,
     marginTop: 4,
   },
   posterRule: {
-    height: 3,
-    backgroundColor: colors.ink,
+    height: 2.5,
+    backgroundColor: colors.sepiaInk,
     marginVertical: 12,
   },
   balanceRow: {
@@ -417,22 +456,21 @@ const styles = StyleSheet.create({
     ...type.figure,
     fontSize: 36,
     lineHeight: 40,
-    color: colors.ink,
+    color: colors.sepiaInk,
   },
   balanceLow: {
     color: colors.strawHatRed,
   },
   balanceUnit: {
     ...type.label,
-    color: colors.ink,
-    opacity: 0.62,
+    color: colors.sepiaMuted,
     marginTop: 8,
   },
   refreshGlyph: {
     fontFamily: fonts.hudBold,
     fontSize: 26,
     lineHeight: 28,
-    color: colors.ink,
+    color: colors.sepiaInk,
   },
   statsRow: {
     flexDirection: 'row',
@@ -440,28 +478,57 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1.5,
-    borderTopColor: 'rgba(20, 17, 15, 0.3)',
+    borderTopColor: 'rgba(36, 23, 14, 0.35)',
   },
   stat: {
     flex: 1,
     alignItems: 'center',
   },
+  statValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  statEmblem: {
+    width: 16,
+    height: 16,
+  },
   statDivider: {
     width: 1.5,
     height: 30,
-    backgroundColor: 'rgba(20, 17, 15, 0.3)',
+    backgroundColor: 'rgba(36, 23, 14, 0.32)',
   },
   statLabel: {
     ...type.label,
     fontSize: 12,
-    color: colors.ink,
-    opacity: 0.62,
+    color: colors.sepiaMuted,
   },
   statValue: {
     ...type.value,
     fontSize: 24,
     lineHeight: 28,
-    color: colors.ink,
+    color: colors.sepiaInk,
+  },
+  posterFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 10,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(36, 23, 14, 0.28)',
+  },
+  posterFinePrint: {
+    fontFamily: fonts.hud,
+    fontSize: 9,
+    letterSpacing: 1,
+    color: colors.sepiaMuted,
+  },
+  posterMarine: {
+    fontFamily: fonts.hudBold,
+    fontSize: 11,
+    letterSpacing: 2.2,
+    color: colors.sepiaInk,
   },
 
   // ---- messages
