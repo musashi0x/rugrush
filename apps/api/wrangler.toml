@@ -17,8 +17,9 @@ SOLANA_RPC_URL = "https://solana-devnet.api.onfinality.io/public"
 # EXPO_PUBLIC_VAULT_PUBLIC_KEY). Locally, .dev.vars may override it.
 VAULT_PUBLIC_KEY = "Ewp11ko4SQN6YnULwiCoHWq4qZJK8fnnu5S2UYSFzsPD"
 SGT_MINT_ADDRESSES = ""
-# Optional: mainnet RPC (Worker-friendly, keyed) used only for the Seeker token ownership check.
-# Seeker Genesis Tokens / SKR live on mainnet; when unset the check uses SOLANA_RPC_URL.
+# Optional: mainnet RPC (Worker-friendly, keyed) for the Seeker token ownership check and the
+# player's .skr name. Seeker Genesis Tokens, SKR and .skr names live on mainnet; when unset the
+# ownership check uses SOLANA_RPC_URL (and finds nothing on devnet) and no .skr name is resolved.
 # SGT_RPC_URL = ""
 
 [[d1_databases]]

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/index';
 import { verifyAuthJwt } from '../../src/middleware/auth';
 import * as seekerClaims from '../../src/services/seekerClaims';
+import * as skrNameService from '../../src/services/skrName';
 import {
   createTestEnv,
   createTestWallet,
@@ -329,6 +330,74 @@ describe('Auth Routes', () => {
 
     expect(res.status).toBe(200);
     expect(((await res.json()) as { user: { has_seeker_sgt: number } }).user.has_seeker_sgt).toBe(0);
+  });
+
+  describe('.skr name at sign-in', () => {
+    async function signIn(env: ReturnType<typeof createTestEnv>['env'], wallet: TestWallet) {
+      const post = (path: string, body: unknown) =>
+        app.request(
+          path,
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+          env
+        );
+      const { nonce, sign_in_payload: payload } = (await (
+        await post('/api/auth/nonce', {})
+      ).json()) as { nonce: string; sign_in_payload: SiwsPayload };
+      const res = await post('/api/auth/verify', {
+        wallet_address: wallet.publicKeyBase58,
+        nonce,
+        ...signSiws(wallet, payload),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as { user: { skr_name: string | null } };
+    }
+
+    it('stores the .skr name at sign-in and returns it in the profile', async () => {
+      const { env } = createTestEnv();
+      const wallet = createTestWallet();
+      vi.spyOn(seekerClaims, 'resolveSeekerPerk').mockResolvedValue(false);
+      vi.spyOn(skrNameService, 'lookupSkrName').mockResolvedValue('captain.skr');
+
+      expect((await signIn(env, wallet)).user.skr_name).toBe('captain.skr');
+      const row = await env.DB.prepare('SELECT skr_name FROM users WHERE wallet_address = ?')
+        .bind(wallet.publicKeyBase58)
+        .first<{ skr_name: string | null }>();
+      expect(row?.skr_name).toBe('captain.skr');
+    });
+
+    it('keeps the stored name when the lookup fails', async () => {
+      const { env } = createTestEnv();
+      const wallet = createTestWallet();
+      vi.spyOn(seekerClaims, 'resolveSeekerPerk').mockResolvedValue(false);
+      const lookup = vi.spyOn(skrNameService, 'lookupSkrName');
+
+      lookup.mockResolvedValueOnce('captain.skr');
+      await signIn(env, wallet);
+
+      lookup.mockResolvedValueOnce(undefined);
+      expect((await signIn(env, wallet)).user.skr_name).toBe('captain.skr');
+    });
+
+    it('clears the name when the wallet no longer has one', async () => {
+      const { env } = createTestEnv();
+      const wallet = createTestWallet();
+      vi.spyOn(seekerClaims, 'resolveSeekerPerk').mockResolvedValue(false);
+      const lookup = vi.spyOn(skrNameService, 'lookupSkrName');
+
+      lookup.mockResolvedValueOnce('captain.skr');
+      await signIn(env, wallet);
+
+      lookup.mockResolvedValueOnce(null);
+      expect((await signIn(env, wallet)).user.skr_name).toBeNull();
+    });
+
+    it('signs in with no name when the lookup itself throws', async () => {
+      const { env } = createTestEnv();
+      vi.spyOn(seekerClaims, 'resolveSeekerPerk').mockResolvedValue(false);
+      vi.spyOn(skrNameService, 'lookupSkrName').mockRejectedValue(new Error('boom'));
+
+      expect((await signIn(env, createTestWallet())).user.skr_name).toBeNull();
+    });
   });
 
   it('rejects forged signature with 401', async () => {

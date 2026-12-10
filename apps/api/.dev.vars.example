@@ -17,7 +17,8 @@ JWT_SECRET=
 # a Cloudflare Worker (HTTP 403 on the CF-Worker header), including local `wrangler dev`.
 SOLANA_RPC_URL=https://solana-devnet.api.onfinality.io/public
 
-# Optional: mainnet RPC used only to check Seeker Genesis Token / SKR ownership
+# Optional: mainnet RPC used to check Seeker Genesis Token / SKR ownership and to resolve the
+# player's .skr name. Without it no perk is found on-chain and no .skr name is shown.
 # SGT_RPC_URL=
 
 # Optional: domain shown in the wallet's Sign-In With Solana prompt (default rugrush.app).

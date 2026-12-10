@@ -44,6 +44,8 @@ export interface UserProfile {
   current_streak: number;
   best_streak: number;
   total_points: number;
+  /** Primary .skr name of the wallet, or null. Display only: it does not prove identity. */
+  skr_name: string | null;
 }
 
 export interface TokenSecurityInfo {
@@ -98,6 +100,7 @@ export interface LeaderboardEntry {
   best_streak: number;
   wins: number;
   losses: number;
+  skr_name: string | null;
 }
 
 export interface UserRow {
@@ -109,6 +112,7 @@ export interface UserRow {
   wins: number;
   losses: number;
   expo_push_token: string | null;
+  skr_name?: string | null;
   created_at: number;
   updated_at: number;
 }

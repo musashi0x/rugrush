@@ -8,6 +8,7 @@ import {
   type SignInPayload,
 } from '../services/siws';
 import { resolveSeekerPerk } from '../services/seekerClaims';
+import { lookupSkrName } from '../services/skrName';
 import { isValidSolanaAddress } from '../services/solana';
 import type { AppEnv, Bindings, UserProfile, UserRow } from '../types';
 
@@ -42,6 +43,7 @@ function toUserProfile(row: UserRow): UserProfile {
     current_streak: Number(row.current_streak ?? 0),
     best_streak: Number(row.best_streak ?? 0),
     total_points: Number(row.total_points ?? 0),
+    skr_name: row.skr_name ?? null,
   };
 }
 
@@ -185,7 +187,12 @@ authRoutes.post('/verify', async (c) => {
   }
 
   // null = the chain could not be read right now: keep whatever perk is already stored
-  const perk = await resolveSeekerPerk(c.env, walletAddress, debugSgt);
+  // undefined = the .skr name could not be looked up: keep the stored one. Neither lookup may
+  // fail the sign-in.
+  const [perk, skrName] = await Promise.all([
+    resolveSeekerPerk(c.env, walletAddress, debugSgt),
+    lookupSkrName(c.env, walletAddress).catch(() => undefined),
+  ]);
   const perkInt = perk === null ? null : perk ? 1 : 0;
   const now = Date.now();
 
@@ -200,6 +207,21 @@ authRoutes.post('/verify', async (c) => {
     .bind(walletAddress, perkInt, now, now, perkInt)
     .run();
 
+  if (skrName !== undefined) {
+    const stored = await c.env.DB.prepare(
+      'SELECT skr_name FROM users WHERE wallet_address = ?'
+    )
+      .bind(walletAddress)
+      .first<{ skr_name: string | null }>();
+    if ((stored?.skr_name ?? null) !== skrName) {
+      await c.env.DB.prepare('UPDATE users SET skr_name = ? WHERE wallet_address = ?')
+        .bind(skrName, walletAddress)
+        .run();
+      // The board shows names, so a changed name must not wait for the cache to expire
+      await c.env.CACHE.delete('leaderboard:top50');
+    }
+  }
+
   const row = await c.env.DB.prepare('SELECT * FROM users WHERE wallet_address = ?')
     .bind(walletAddress)
     .first<UserRow>();
@@ -212,6 +234,7 @@ authRoutes.post('/verify', async (c) => {
         current_streak: 0,
         best_streak: 0,
         total_points: 0,
+        skr_name: skrName ?? null,
       };
 
   const hasSgtBool = user.has_seeker_sgt === 1;

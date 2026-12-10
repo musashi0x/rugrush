@@ -45,6 +45,40 @@ describe('Leaderboard Routes', () => {
     expect(authBody.caller_rank.rank).toBe(53);
   });
 
+  it('returns skr_name on leaderboard entries and the caller row', async () => {
+    const { env } = createTestEnv();
+    const now = Date.now();
+    const named = createTestWallet().publicKeyBase58;
+    const plain = createTestWallet().publicKeyBase58;
+    const outsider = createTestWallet().publicKeyBase58;
+    const insert = (addr: string, points: number, skrName: string | null, createdAt: number) =>
+      env.DB.prepare(
+        `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at, skr_name)
+         VALUES (?, 0, 0, 0, ?, 0, 0, ?, ?, ?)`
+      )
+        .bind(addr, points, createdAt, now, skrName)
+        .run();
+    await insert(named, 900, 'captain.skr', now);
+    await insert(plain, 800, null, now + 1);
+    // 49 more players push `outsider` out of the cached top 50
+    for (let i = 0; i < 49; i++) {
+      await insert(createTestWallet().publicKeyBase58, 700 - i, null, now + 2 + i);
+    }
+    await insert(outsider, 1, 'deckhand.skr', now + 100);
+
+    const token = await signAuthJwt(env.JWT_SECRET, outsider, false);
+    const res = await app.request(
+      '/api/leaderboard',
+      { headers: { Authorization: `Bearer ${token}` } },
+      env
+    );
+    const body = (await res.json()) as any;
+
+    expect(body.entries[0]).toMatchObject({ wallet_address: named, skr_name: 'captain.skr' });
+    expect(body.entries[1]).toMatchObject({ wallet_address: plain, skr_name: null });
+    expect(body.caller_rank).toMatchObject({ wallet_address: outsider, skr_name: 'deckhand.skr' });
+  });
+
   describe('POST /api/leaderboard/submit (guest session credit)', () => {
     const SESSION = '11111111-2222-4333-8444-555555555555';
     const OTHER_SESSION = '99999999-2222-4333-8444-555555555555';

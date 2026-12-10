@@ -53,7 +53,7 @@ leaderboardRoutes.get('/', optionalAuth, async (c) => {
 
   if (!cached) {
     const rows = await c.env.DB.prepare(
-      `SELECT wallet_address, has_seeker_sgt, total_points, current_streak, best_streak, wins, losses
+      `SELECT wallet_address, has_seeker_sgt, total_points, current_streak, best_streak, wins, losses, skr_name
        FROM users
        ORDER BY total_points DESC, best_streak DESC, created_at ASC
        LIMIT 50`
@@ -68,6 +68,7 @@ leaderboardRoutes.get('/', optionalAuth, async (c) => {
       best_streak: Number(row.best_streak ?? 0),
       wins: Number(row.wins ?? 0),
       losses: Number(row.losses ?? 0),
+      skr_name: row.skr_name ?? null,
     }));
 
     cached = {
@@ -103,6 +104,7 @@ leaderboardRoutes.get('/', optionalAuth, async (c) => {
           best_streak: Number(callerRow.best_streak ?? 0),
           wins: Number(callerRow.wins ?? 0),
           losses: Number(callerRow.losses ?? 0),
+          skr_name: callerRow.skr_name ?? null,
         };
       }
     }
