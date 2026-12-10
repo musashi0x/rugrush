@@ -1,8 +1,17 @@
 export type Direction = 'PUMP' | 'DUMP';
 export type BlitzStatus = 'ACTIVE' | 'WON' | 'LOST' | 'TIE';
+export type BlitzDurationSeconds = 3 | 5 | 15 | 30 | 60;
+export type ArcadeOverdriveTier =
+  | 'NORMAL'
+  | 'WARM'
+  | 'HEATING_UP'
+  | 'FEVER'
+  | 'OVERDRIVE'
+  | 'RUG_GOD';
 
 export interface UserProfile {
   wallet_address: string;
+  captain_name?: string | null;
   has_seeker_sgt: 0 | 1;
   current_streak: number;
   best_streak: number;
@@ -30,6 +39,7 @@ export interface BlitzToken {
 export interface LeaderboardEntry {
   rank: number;
   wallet_address: string;
+  captain_name?: string | null;
   has_seeker_sgt: 0 | 1;
   total_points: number;
   current_streak: number;
@@ -98,6 +108,14 @@ export interface DebugSgtResponse {
   user: UserProfile;
 }
 
+export interface ProfileUpdateRequest {
+  captain_name: string | null;
+}
+
+export interface ProfileUpdateResponse {
+  user: UserProfile;
+}
+
 export interface BlitzFeedResponse {
   updated_at: number;
   tokens: BlitzToken[];
@@ -114,6 +132,7 @@ export interface BlitzBetRequest {
   token_symbol: string;
   direction: Direction;
   bet_tx_sig: string;
+  duration_seconds?: BlitzDurationSeconds;
   debug_sgt?: boolean;
 }
 
@@ -122,6 +141,8 @@ export interface BlitzBetResponse {
   entry_price: number;
   /** Server timestamp (ms). Compare against serverNow(), not Date.now(). */
   expires_at: number;
+  duration_seconds?: BlitzDurationSeconds;
+  rug_hunter_bonus?: boolean;
   seeker_multiplier: 1 | 2;
   server_time: number;
   /** Present when the same wager signature was already registered (lost-response retry). */
@@ -144,6 +165,7 @@ export interface BlitzSettleResponse {
   payout_tx_sig: string | null;
   payout_state: PayoutState;
   points_awarded: number;
+  rug_hunter_bonus?: boolean;
   current_streak: number;
   best_streak: number;
   total_points: number;
@@ -162,8 +184,27 @@ export interface ArcadeRoundResponse {
    */
   session_id: string | null;
   guess_seconds: number;
-  /** Server timestamp (ms) after which a guess is refused. */
+  /** Server timestamp (ms) after which a guess is refused; null while prefetched and unstarted. */
+  deadline_at: number | null;
+  server_time: number;
+  prefetched?: boolean;
+  overdrive_tier?: ArcadeOverdriveTier;
+  streak_multiplier?: number;
+  snap_bonus_seconds?: number;
+  active_streak?: number;
+}
+
+export interface ArcadeStartResponse {
+  round_id: string;
+  started_at: number;
   deadline_at: number;
+  guess_seconds: number;
+  server_time: number;
+}
+
+export interface ArcadeTimeoutResponse {
+  ok: boolean;
+  current_streak: number;
   server_time: number;
 }
 
@@ -189,6 +230,13 @@ export interface ArcadeGuessResponse {
   /** Only meaningful when `credited` is true. */
   total_points?: number;
   session_id?: string | null;
+  streak_multiplier?: number;
+  overdrive_tier?: ArcadeOverdriveTier;
+  snap_call?: boolean;
+  elapsed_ms?: number;
+  next_overdrive_tier?: ArcadeOverdriveTier;
+  next_streak_multiplier?: number;
+  next_guess_seconds?: number;
 }
 
 export interface LeaderboardResponse {

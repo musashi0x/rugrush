@@ -1,0 +1,382 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
+import * as Haptics from 'expo-haptics';
+import { Platform } from 'react-native';
+
+import boomWav from '../../assets/audio/boom.wav';
+import feverWav from '../../assets/audio/fever.wav';
+import heartbeatWav from '../../assets/audio/heartbeat.wav';
+import jitterWav from '../../assets/audio/jitter.wav';
+import rugWav from '../../assets/audio/rug.wav';
+import slamWav from '../../assets/audio/slam.wav';
+import tickWav from '../../assets/audio/tick.wav';
+import winWav from '../../assets/audio/win.wav';
+
+export type ArcadeSfxName =
+  | 'tick'
+  | 'heartbeat'
+  | 'slam'
+  | 'jitter'
+  | 'win'
+  | 'fever'
+  | 'rug'
+  | 'boom';
+
+const SFX_MUTED_KEY = 'rugrush_arcade_sfx_muted';
+
+const NATIVE_SOURCES: Record<ArcadeSfxName, number> = {
+  tick: tickWav,
+  heartbeat: heartbeatWav,
+  slam: slamWav,
+  jitter: jitterWav,
+  win: winWav,
+  fever: feverWav,
+  rug: rugWav,
+  boom: boomWav,
+};
+
+let mutedState = false;
+let nativeModeConfigured = false;
+const nativePlayers = new Map<ArcadeSfxName, AudioPlayer>();
+
+// Minimal Web Audio API typings so this compiles cleanly without DOM lib assumptions.
+interface WebAudioParam {
+  setValueAtTime(value: number, startTime: number): void;
+  exponentialRampToValueAtTime(value: number, endTime: number): void;
+  linearRampToValueAtTime(value: number, endTime: number): void;
+}
+interface WebAudioNode {
+  connect(dest: WebAudioNode): void;
+}
+interface WebOscillatorNode extends WebAudioNode {
+  type: 'sine' | 'triangle' | 'sawtooth' | 'square';
+  frequency: WebAudioParam;
+  start(when?: number): void;
+  stop(when?: number): void;
+}
+interface WebGainNode extends WebAudioNode {
+  gain: WebAudioParam;
+}
+interface WebAudioContextLike {
+  state: string;
+  currentTime: number;
+  destination: WebAudioNode;
+  resume(): Promise<void>;
+  createOscillator(): WebOscillatorNode;
+  createGain(): WebGainNode;
+}
+
+let webCtx: WebAudioContextLike | null = null;
+
+function getWebAudioContext(): WebAudioContextLike | null {
+  if (Platform.OS !== 'web') return null;
+  const g = globalThis as unknown as {
+    AudioContext?: new () => WebAudioContextLike;
+    webkitAudioContext?: new () => WebAudioContextLike;
+  };
+  const Ctor = g.AudioContext ?? g.webkitAudioContext;
+  if (!Ctor) return null;
+  if (!webCtx) {
+    try {
+      webCtx = new Ctor();
+    } catch {
+      return null;
+    }
+  }
+  if (webCtx.state === 'suspended') {
+    void webCtx.resume().catch(() => {});
+  }
+  return webCtx;
+}
+
+function playWebTone(
+  ctx: WebAudioContextLike,
+  opts: {
+    type?: 'sine' | 'triangle' | 'sawtooth' | 'square';
+    freqStart: number;
+    freqEnd?: number;
+    duration: number;
+    delay?: number;
+    volume?: number;
+  },
+) {
+  const now = ctx.currentTime + (opts.delay ?? 0);
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = opts.type ?? 'sine';
+  osc.frequency.setValueAtTime(Math.max(20, opts.freqStart), now);
+  if (opts.freqEnd && opts.freqEnd !== opts.freqStart) {
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, opts.freqEnd), now + opts.duration);
+  }
+  const vol = opts.volume ?? 0.22;
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(vol, now + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + opts.duration);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + opts.duration + 0.02);
+}
+
+function playWebSfx(name: ArcadeSfxName, pitchRatio: number) {
+  const ctx = getWebAudioContext();
+  if (!ctx) return;
+
+  try {
+    switch (name) {
+      case 'tick':
+        playWebTone(ctx, {
+          type: 'triangle',
+          freqStart: 1120 * pitchRatio,
+          freqEnd: 680 * pitchRatio,
+          duration: 0.055,
+          volume: 0.16,
+        });
+        break;
+      case 'heartbeat':
+        playWebTone(ctx, {
+          type: 'sine',
+          freqStart: 98,
+          freqEnd: 42,
+          duration: 0.11,
+          delay: 0,
+          volume: 0.34,
+        });
+        playWebTone(ctx, {
+          type: 'sine',
+          freqStart: 82,
+          freqEnd: 36,
+          duration: 0.11,
+          delay: 0.11,
+          volume: 0.24,
+        });
+        break;
+      case 'slam':
+        playWebTone(ctx, {
+          type: 'triangle',
+          freqStart: 230 * pitchRatio,
+          freqEnd: 52,
+          duration: 0.14,
+          volume: 0.34,
+        });
+        playWebTone(ctx, {
+          type: 'square',
+          freqStart: 140 * pitchRatio,
+          freqEnd: 46,
+          duration: 0.07,
+          volume: 0.12,
+        });
+        break;
+      case 'jitter':
+        playWebTone(ctx, {
+          type: 'square',
+          freqStart: 620 * pitchRatio,
+          freqEnd: 780 * pitchRatio,
+          duration: 0.04,
+          volume: 0.09,
+        });
+        break;
+      case 'win': {
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((n, i) => {
+          playWebTone(ctx, {
+            type: i === notes.length - 1 ? 'triangle' : 'sine',
+            freqStart: n * pitchRatio,
+            duration: 0.16,
+            delay: i * 0.05,
+            volume: 0.2,
+          });
+        });
+        break;
+      }
+      case 'fever': {
+        const chord = [440, 554.37, 659.25, 880, 1108.73];
+        chord.forEach((n, i) => {
+          playWebTone(ctx, {
+            type: 'sawtooth',
+            freqStart: n * pitchRatio,
+            duration: 0.24,
+            delay: i * 0.055,
+            volume: 0.11,
+          });
+          playWebTone(ctx, {
+            type: 'triangle',
+            freqStart: n * pitchRatio,
+            duration: 0.28,
+            delay: i * 0.055,
+            volume: 0.16,
+          });
+        });
+        break;
+      }
+      case 'rug':
+        playWebTone(ctx, {
+          type: 'sawtooth',
+          freqStart: 185,
+          freqEnd: 38,
+          duration: 0.38,
+          volume: 0.22,
+        });
+        playWebTone(ctx, {
+          type: 'sine',
+          freqStart: 130,
+          freqEnd: 32,
+          duration: 0.42,
+          volume: 0.3,
+        });
+        break;
+      case 'boom':
+        playWebTone(ctx, {
+          type: 'sawtooth',
+          freqStart: 120,
+          freqEnd: 28,
+          duration: 0.45,
+          volume: 0.26,
+        });
+        playWebTone(ctx, {
+          type: 'sine',
+          freqStart: 90,
+          freqEnd: 24,
+          duration: 0.48,
+          volume: 0.34,
+        });
+        break;
+    }
+  } catch {
+    // Never let audio failures disrupt gameplay
+  }
+}
+
+async function ensureNativeAudioMode() {
+  if (nativeModeConfigured || Platform.OS === 'web') return;
+  nativeModeConfigured = true;
+  try {
+    await setAudioModeAsync({
+      playsInSilentMode: true,
+      interruptionMode: 'mixWithOthers',
+    });
+  } catch {
+    // Ignore unsupported audio mode flags
+  }
+}
+
+function playNativeSfx(name: ArcadeSfxName, pitchRatio: number) {
+  void ensureNativeAudioMode();
+  try {
+    let player = nativePlayers.get(name);
+    if (!player) {
+      player = createAudioPlayer(NATIVE_SOURCES[name]);
+      nativePlayers.set(name, player);
+    }
+    const clampedRate = Math.max(0.75, Math.min(1.65, pitchRatio));
+    player.shouldCorrectPitch = false;
+    player.playbackRate = clampedRate;
+    player.volume = name === 'jitter' ? 0.5 : 0.9;
+    void player.seekTo(0).catch(() => {});
+    player.play();
+  } catch {
+    // Isolate native audio errors
+  }
+}
+
+export async function loadSfxMuted(): Promise<boolean> {
+  try {
+    const raw = await AsyncStorage.getItem(SFX_MUTED_KEY);
+    mutedState = raw === '1';
+    return mutedState;
+  } catch {
+    return mutedState;
+  }
+}
+
+export async function setSfxMuted(muted: boolean): Promise<void> {
+  mutedState = muted;
+  try {
+    await AsyncStorage.setItem(SFX_MUTED_KEY, muted ? '1' : '0');
+  } catch {
+    // Non-fatal persistence failure
+  }
+}
+
+export function isSfxMuted(): boolean {
+  return mutedState;
+}
+
+export function playArcadeSfx(name: ArcadeSfxName, options?: { pitchRatio?: number }): void {
+  if (mutedState) return;
+  const pitchRatio = options?.pitchRatio ?? 1;
+  if (Platform.OS === 'web') {
+    playWebSfx(name, pitchRatio);
+  } else {
+    playNativeSfx(name, pitchRatio);
+  }
+}
+
+/** Pre-warms native SFX players so the first call/reveal has zero audio latency. */
+export function warmupArcadeSfx(): void {
+  if (Platform.OS === 'web') return;
+  void ensureNativeAudioMode();
+  for (const name of Object.keys(NATIVE_SOURCES) as ArcadeSfxName[]) {
+    if (!nativePlayers.has(name)) {
+      try {
+        nativePlayers.set(name, createAudioPlayer(NATIVE_SOURCES[name]));
+      } catch {
+        // Ignore warmup failures on unsupported platforms/tests
+      }
+    }
+  }
+}
+
+export function releaseArcadeSfx(): void {
+  for (const player of nativePlayers.values()) {
+    try {
+      player.remove();
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+  nativePlayers.clear();
+}
+
+// Escalating Haptic patterns tuned for mobile tactile tension
+export function triggerHeartbeatHaptic(urgentLevel: 1 | 2 | 3): void {
+  if (Platform.OS === 'web') return;
+  const firstStyle =
+    urgentLevel >= 3
+      ? Haptics.ImpactFeedbackStyle.Heavy
+      : urgentLevel === 2
+        ? Haptics.ImpactFeedbackStyle.Medium
+        : Haptics.ImpactFeedbackStyle.Light;
+  void Haptics.impactAsync(firstStyle).catch(() => {});
+  setTimeout(() => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  }, 110);
+}
+
+export function triggerSlamHaptic(): void {
+  if (Platform.OS === 'web') return;
+  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+}
+
+export function triggerJitterHaptic(): void {
+  if (Platform.OS === 'web') return;
+  void Haptics.selectionAsync().catch(() => {});
+}
+
+export function triggerWinHaptic(streak: number): void {
+  if (Platform.OS === 'web') return;
+  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+  if (streak >= 3) {
+    setTimeout(() => {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+    }, 95);
+  }
+}
+
+export function triggerRugHaptic(): void {
+  if (Platform.OS === 'web') return;
+  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+  setTimeout(() => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+  }, 120);
+}

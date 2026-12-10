@@ -45,3 +45,10 @@ export function truncateAddress(address: string, head = 6, tail = 4): string {
 export function playerLabel(player: { wallet_address: string; skr_name?: string | null }): string {
   return player.skr_name || truncateAddress(player.wallet_address, 5, 4);
 }
+
+/** Formats integer bounty points with thousands separators (e.g. 12450 -> "12,450"). */
+export function formatPoints(points: number): string {
+  if (!Number.isFinite(points)) return '0';
+  return Math.round(points).toLocaleString('en-US');
+}
+

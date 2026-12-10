@@ -1,15 +1,17 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   Alert,
   Image,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -30,8 +32,17 @@ import {
   type PriceSample,
 } from '../components/charts/chartData';
 import { SwipeCard, type SwipeCardHandle } from '../components/SwipeCard';
-import { ChunkyButton, DuelBar } from '../components/ui/Buttons';
+import { ChunkyButton, DuelBar, GhostButton } from '../components/ui/Buttons';
 import { HudStat, LedgerRow, ScreenHeader } from '../components/ui/Hud';
+import {
+  CheckIcon,
+  CloseIcon,
+  FastForwardIcon,
+  NextArrowIcon,
+  RefreshIcon,
+  ShareIcon,
+  WalletIcon,
+} from '../components/ui/PirateIcons';
 import {
   PendingWagerError,
   describeBetError,
@@ -39,6 +50,7 @@ import {
   type PlacedBlitzBet,
 } from '../hooks/useBlitzBet';
 import {
+  IS_DEV_BUILD,
   useMwaAuth,
   useOptionalMwaAuthContext,
   type UseMwaAuthReturn,
@@ -52,28 +64,36 @@ import {
   saveStoredRound,
 } from '../services/blitzSession';
 import { describeError } from '../services/errors';
+import {
+  formatBlitzWinShareText,
+  shareWantedPoster,
+} from '../services/posterShare';
 import { msUntilServerTime, serverNow } from '../services/serverClock';
 import { pirateTheme } from '../theme/pirateTheme';
 import {
   formatMovePct,
+  formatPoints,
   formatSol,
   pctChange,
   truncateAddress,
   truncateMiddle,
 } from '../utils/format';
 import type {
+  BlitzDurationSeconds,
   BlitzSettleResponse,
   BlitzToken,
   Direction,
 } from '../types/api';
 
-const BLITZ_DURATION_SECONDS = 60;
+export const BLITZ_DURATION_OPTIONS: readonly BlitzDurationSeconds[] = [3, 5, 15];
+const DEFAULT_BLITZ_DURATION_SECONDS: BlitzDurationSeconds = 3;
 
 /** When a round opened, on the server clock (rounds run a fixed length up to `expires_at`). */
-function roundStartAt(expiresAt: number): number {
-  return expiresAt - BLITZ_DURATION_SECONDS * 1000;
+function roundStartAt(expiresAt: number, durationSeconds: number): number {
+  return expiresAt - durationSeconds * 1000;
 }
-const BLITZ_POLL_INTERVAL_MS = 3000;
+const BLITZ_FAST_POLL_INTERVAL_MS = 900;
+const BLITZ_POLL_INTERVAL_MS = 2000;
 /** ~18s of patience for the server to settle before offering a manual retry. */
 const SETTLE_MAX_ATTEMPTS = 12;
 const PAYOUT_POLL_INTERVAL_MS = 2500;
@@ -83,9 +103,51 @@ export interface ActiveBlitzRound {
   betId: string;
   entryPrice: number;
   expiresAt: number;
+  durationSeconds: BlitzDurationSeconds;
+  rugHunterBonus: boolean;
   seekerMultiplier: 1 | 2;
   direction: Direction;
   token: BlitzToken;
+  /** Dev-only 0-SOL practice round: settled locally without touching the Vault or user totals. */
+  isPractice?: boolean;
+}
+
+export function settlePracticeBlitzRound(params: {
+  betId: string;
+  entryPrice: number;
+  exitPrice: number;
+  direction: Direction;
+  seekerMultiplier: 1 | 2;
+  rugHunterBonus?: boolean;
+}): BlitzSettleResponse {
+  const { betId, entryPrice, exitPrice, direction, seekerMultiplier, rugHunterBonus = false } =
+    params;
+  const status: BlitzSettleResponse['status'] =
+    exitPrice === entryPrice
+      ? 'TIE'
+      : direction === 'PUMP'
+        ? exitPrice > entryPrice
+          ? 'WON'
+          : 'LOST'
+        : exitPrice < entryPrice
+          ? 'WON'
+          : 'LOST';
+  const pointsAwarded =
+    status === 'WON' ? Math.round(100 * seekerMultiplier * (rugHunterBonus ? 1.5 : 1)) : 0;
+  return {
+    bet_id: betId,
+    status,
+    entry_price: entryPrice,
+    exit_price: exitPrice,
+    payout_tx_sig: null,
+    payout_state: null,
+    points_awarded: pointsAwarded,
+    rug_hunter_bonus: rugHunterBonus,
+    current_streak: status === 'WON' ? 1 : 0,
+    best_streak: status === 'WON' ? 1 : 0,
+    total_points: 0,
+    server_time: serverNow(),
+  };
 }
 
 export interface BlitzScreenProps {
@@ -104,6 +166,90 @@ export function formatSignedPct(pct: number): string {
   if (!Number.isFinite(pct)) return '0.00%';
   const prefix = pct > 0 ? '+' : '';
   return `${prefix}${pct.toFixed(2)}%`;
+}
+
+export interface TokenRugRiskAssessment {
+  level: 'LOW' | 'MEDIUM' | 'HIGH';
+  label: string;
+  summary: string;
+}
+
+/** Synthesizes on-chain authority flags, whale concentration, and liquidity into a quick scan verdict. */
+export function assessTokenRugRisk(token: BlitzToken): TokenRugRiskAssessment {
+  let flags = 0;
+  if (!token.mint_authority_revoked) flags += 2;
+  if (!token.freeze_authority_revoked) flags += 2;
+  if (token.top_10_holders_pct > 50) flags += 2;
+  else if (token.top_10_holders_pct > 35) flags += 1;
+  if (token.liquidity_usd < 25_000) flags += 1;
+
+  if (flags >= 3) {
+    return {
+      level: 'HIGH',
+      label: 'HIGH RUG RISK',
+      summary:
+        !token.mint_authority_revoked || !token.freeze_authority_revoked
+          ? 'Active token authority or heavy whale supply. Sail carefully.'
+          : 'Ten wallets hold over half the supply with shallow liquidity.',
+    };
+  }
+  if (flags >= 1) {
+    return {
+      level: 'MEDIUM',
+      label: 'CAUTION',
+      summary:
+        token.top_10_holders_pct > 50
+          ? 'Ten wallets hold more than half the supply. Whale risk is elevated.'
+          : 'Moderate holder concentration or active authority — watch order flow.',
+    };
+  }
+  return {
+    level: 'LOW',
+    label: 'CLEAN HULL',
+    summary: 'Authorities revoked and supply is well distributed across holders.',
+  };
+}
+
+export interface BuySellRatio {
+  buyPct: number;
+  sellPct: number;
+  total: number;
+}
+
+export function computeBuySellRatio(buys: number, sells: number): BuySellRatio {
+  const safeBuys = Number.isFinite(buys) && buys > 0 ? buys : 0;
+  const safeSells = Number.isFinite(sells) && sells > 0 ? sells : 0;
+  const total = safeBuys + safeSells;
+  if (total === 0) {
+    return { buyPct: 50, sellPct: 50, total: 0 };
+  }
+  const buyPct = Math.round((safeBuys / total) * 100);
+  return { buyPct, sellPct: 100 - buyPct, total };
+}
+
+export interface LiveRoundStanding {
+  state: 'WINNING' | 'EVEN' | 'LOSING';
+  label: string;
+}
+
+export function getLiveRoundStanding(
+  latestPrice: number | undefined,
+  entryPrice: number,
+  direction: Direction,
+): LiveRoundStanding {
+  if (
+    typeof latestPrice !== 'number' ||
+    !Number.isFinite(latestPrice) ||
+    !Number.isFinite(entryPrice) ||
+    latestPrice === entryPrice
+  ) {
+    return { state: 'EVEN', label: 'LEVEL · EVEN' };
+  }
+  const favorable =
+    direction === 'PUMP' ? latestPrice > entryPrice : latestPrice < entryPrice;
+  return favorable
+    ? { state: 'WINNING', label: 'IN THE MONEY ▲' }
+    : { state: 'LOSING', label: 'UNDERWATER ▼' };
 }
 
 export interface BlitzCountdownTickResult {
@@ -152,11 +298,13 @@ function BlitzScreenContent({
     isConnected,
     hasSeekerSgt,
     debugSgtEnabled,
+    practiceBlitzEnabled,
     solBalanceLamports,
     refreshBalance,
     openFaucet,
     refreshProfile,
     rememberWalletSession,
+    togglePracticeBlitz,
   } = auth;
 
   const {
@@ -189,14 +337,27 @@ function BlitzScreenContent({
   const [skipPulse, setSkipPulse] = useState(0);
   const [speedlinesSeq, setSpeedlinesSeq] = useState(0);
 
-  // Active 60s wager state
+  // Active Blitz wager state
+  const [blitzDuration, setBlitzDuration] = useState<BlitzDurationSeconds>(
+    DEFAULT_BLITZ_DURATION_SECONDS,
+  );
   const [activeRound, setActiveRound] = useState<ActiveBlitzRound | null>(null);
   const [priceSamples, setPriceSamples] = useState<PriceSample[]>([]);
-  const [remainingSeconds, setRemainingSeconds] = useState(BLITZ_DURATION_SECONDS);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(DEFAULT_BLITZ_DURATION_SECONDS);
   const [isSettling, setIsSettling] = useState(false);
   const [settleError, setSettleError] = useState<string | null>(null);
   const [settlementResult, setSettlementResult] =
     useState<BlitzSettleResponse | null>(null);
+  const [settlementIsPractice, setSettlementIsPractice] = useState(false);
+  const [settledMeta, setSettledMeta] = useState<{
+    symbol: string;
+    direction: Direction;
+  } | null>(null);
+  const [shareLabel, setShareLabel] = useState<string | null>(null);
+  const settlementShotRef = useRef<ComponentRef<typeof View> | null>(null);
+  const [isStartingPractice, setIsStartingPractice] = useState(false);
+  const latestPriceRef = useRef<number | null>(null);
+  const insets = useSafeAreaInsets();
 
   // SGT Spyglass X-Ray state (unlocked once per session)
   const [xRayOpen, setXRayOpen] = useState(false);
@@ -283,25 +444,31 @@ function BlitzScreenContent({
 
   /** Puts a registered bet on screen and remembers it across restarts and tab switches. */
   const startRound = useCallback((placed: PlacedBlitzBet, wallet: string) => {
+    const durationSeconds: BlitzDurationSeconds = placed.bet.duration_seconds ?? 60;
     const round: ActiveBlitzRound = {
       betId: placed.bet.bet_id,
       entryPrice: placed.bet.entry_price,
       expiresAt: placed.bet.expires_at,
+      durationSeconds,
+      rugHunterBonus: Boolean(placed.bet.rug_hunter_bonus),
       seekerMultiplier: placed.bet.seeker_multiplier,
       direction: placed.direction,
       token: placed.token,
     };
     setSettlementResult(null);
+    setShareLabel(null);
     setSettleError(null);
     setActionBanner(null);
     setRemainingSeconds(
       Math.min(
-        BLITZ_DURATION_SECONDS,
+        durationSeconds,
         Math.ceil(msUntilServerTime(round.expiresAt) / 1000),
       ),
     );
     // The voyage starts at the entry price when the round opened (server time)
-    setPriceSamples([{ timestamp: roundStartAt(round.expiresAt), price: round.entryPrice }]);
+    setPriceSamples([
+      { timestamp: roundStartAt(round.expiresAt, durationSeconds), price: round.entryPrice },
+    ]);
     setActiveRound(round);
     setBurst((prev) => ({ direction: round.direction, seq: (prev?.seq ?? 0) + 1 }));
     void saveStoredRound({ ...round, walletAddress: wallet });
@@ -318,13 +485,16 @@ function BlitzScreenContent({
       const stored = await loadStoredRound(walletAddress);
       if (cancelled) return;
       if (stored) {
+        const durationSeconds: BlitzDurationSeconds = stored.durationSeconds ?? 60;
         setPriceSamples([
-          { timestamp: roundStartAt(stored.expiresAt), price: stored.entryPrice },
+          { timestamp: roundStartAt(stored.expiresAt, durationSeconds), price: stored.entryPrice },
         ]);
         setActiveRound({
           betId: stored.betId,
           entryPrice: stored.entryPrice,
           expiresAt: stored.expiresAt,
+          durationSeconds,
+          rugHunterBonus: Boolean(stored.rugHunterBonus),
           seekerMultiplier: stored.seekerMultiplier,
           direction: stored.direction,
           token: stored.token,
@@ -404,6 +574,7 @@ function BlitzScreenContent({
       tokens.length > 1 &&
       !activeRound &&
       !isPlacingBet &&
+      !isStartingPractice &&
       !isSettling &&
       !pendingWager &&
       !settlementResult &&
@@ -442,6 +613,41 @@ function BlitzScreenContent({
       setIsSettling(true);
       setSettleError(null);
 
+      if (round.isPractice) {
+        let exitPrice = latestPriceRef.current ?? round.entryPrice;
+        try {
+          const live = await apiClient.getBlitzPrice(round.token.token_address);
+          if (Number.isFinite(live.price_usd) && live.price_usd > 0) {
+            exitPrice = live.price_usd;
+          }
+        } catch {
+          // Keep the last polled live price if CoinGecko is briefly unreachable
+        }
+        const settled = settlePracticeBlitzRound({
+          betId: round.betId,
+          entryPrice: round.entryPrice,
+          exitPrice,
+          direction: round.direction,
+          seekerMultiplier: round.seekerMultiplier,
+          rugHunterBonus: round.rugHunterBonus,
+        });
+        setSettlementIsPractice(true);
+        setSettledMeta({ symbol: round.token.symbol, direction: round.direction });
+        setSettlementResult(settled);
+        setActiveRound(null);
+        setIsSettling(false);
+        settleStartedRef.current = false;
+
+        if (settled.status === 'WON') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        } else if (settled.status === 'TIE') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+        } else {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+        }
+        return;
+      }
+
       let lastErr: unknown = null;
       for (let attempt = 0; attempt < SETTLE_MAX_ATTEMPTS; attempt += 1) {
         try {
@@ -449,6 +655,8 @@ function BlitzScreenContent({
             debug_sgt: debugSgtEnabled || undefined,
           });
           await clearStoredRound();
+          setSettlementIsPractice(false);
+          setSettledMeta({ symbol: round.token.symbol, direction: round.direction });
           setSettlementResult(settled);
           setActiveRound(null);
           setIsSettling(false);
@@ -506,15 +714,15 @@ function BlitzScreenContent({
           }
 
           // "Round has not expired" carries the real expiry: wait for exactly that long
-          let waitMs = 1500;
+          let waitMs = 600;
           if (err instanceof ApiError && status === 409) {
             const expiresAt = Number(
               (err.details as { expires_at?: unknown } | null)?.expires_at,
             );
             if (Number.isFinite(expiresAt) && expiresAt > 0) {
               waitMs = Math.min(
-                5000,
-                Math.max(500, msUntilServerTime(expiresAt) + 300),
+                2000,
+                Math.max(150, msUntilServerTime(expiresAt) + 80),
               );
             }
           }
@@ -559,7 +767,7 @@ function BlitzScreenContent({
       });
 
       setRemainingSeconds(
-        Math.min(BLITZ_DURATION_SECONDS, tick.remainingSeconds),
+        Math.min(activeRound.durationSeconds, tick.remainingSeconds),
       );
 
       if (tick.shouldTriggerHeartbeat) {
@@ -580,7 +788,7 @@ function BlitzScreenContent({
       }
     };
 
-    timer = setInterval(updateTick, 500);
+    timer = setInterval(updateTick, 100);
     const firstTick = setTimeout(updateTick, 0);
 
     return () => {
@@ -614,9 +822,13 @@ function BlitzScreenContent({
       }
     };
 
+    const pollMs =
+      activeRound.durationSeconds <= 5
+        ? BLITZ_FAST_POLL_INTERVAL_MS
+        : BLITZ_POLL_INTERVAL_MS;
     const interval = setInterval(() => {
       void pollPrice();
-    }, BLITZ_POLL_INTERVAL_MS);
+    }, pollMs);
 
     return () => {
       cancelled = true;
@@ -715,11 +927,56 @@ function BlitzScreenContent({
 
   const handleSwipeDecision = useCallback(
     async (direction: Direction) => {
-      if (!currentToken || activeRound || isPlacingBet) return;
+      if (!currentToken || activeRound || isPlacingBet || isStartingPractice) return;
 
       clearBetError();
       setActionBanner(null);
       setShowFaucetCta(false);
+
+      // Dev-only 0-SOL Practice Blitz: runs the full chart, fuse, and ScrollCard settlement
+      // locally with live CoinGecko prices and zero wallet signing or SOL transfers.
+      if (practiceBlitzEnabled) {
+        setIsStartingPractice(true);
+        try {
+          let entryPrice = currentToken.price_usd;
+          try {
+            const live = await apiClient.getBlitzPrice(currentToken.token_address);
+            if (Number.isFinite(live.price_usd) && live.price_usd > 0) {
+              entryPrice = live.price_usd;
+            }
+          } catch {
+            // Fall back to the feed snapshot price if the instant price poll fails
+          }
+
+          const nowMs = serverNow();
+          const rugHunterBonus =
+            direction === 'DUMP' && assessTokenRugRisk(currentToken).level !== 'LOW';
+          const practiceRound: ActiveBlitzRound = {
+            betId: `practice-${nowMs}`,
+            entryPrice,
+            expiresAt: nowMs + blitzDuration * 1000,
+            durationSeconds: blitzDuration,
+            rugHunterBonus,
+            seekerMultiplier: hasSeekerSgt ? 2 : 1,
+            direction,
+            token: currentToken,
+            isPractice: true,
+          };
+          setSettlementResult(null);
+          setShareLabel(null);
+          setSettlementIsPractice(false);
+          setSettleError(null);
+          setRemainingSeconds(blitzDuration);
+          setPriceSamples([{ timestamp: nowMs, price: entryPrice }]);
+          latestPriceRef.current = entryPrice;
+          setActiveRound(practiceRound);
+          setBurst((prev) => ({ direction, seq: (prev?.seq ?? 0) + 1 }));
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        } finally {
+          setIsStartingPractice(false);
+        }
+        return;
+      }
 
       if (!isConnected || !walletAddress) {
         setActionBanner(
@@ -755,6 +1012,7 @@ function BlitzScreenContent({
           direction,
           walletAddress,
           walletSession,
+          durationSeconds: blitzDuration,
           debugSgt: debugSgtEnabled,
           onSessionUpdated: (session) => void rememberWalletSession(session),
         });
@@ -778,14 +1036,18 @@ function BlitzScreenContent({
     },
     [
       activeRound,
+      blitzDuration,
       clearBetError,
       currentToken,
       debugSgtEnabled,
       handleRetryPendingWager,
+      hasSeekerSgt,
       isConnected,
       isPlacingBet,
+      isStartingPractice,
       pendingWager,
       placeBet,
+      practiceBlitzEnabled,
       refreshBalance,
       rememberWalletSession,
       solBalanceLamports,
@@ -797,14 +1059,50 @@ function BlitzScreenContent({
 
   const handleCloseSettlement = useCallback(() => {
     setSettlementResult(null);
+    setSettlementIsPractice(false);
+    setSettledMeta(null);
+    setShareLabel(null);
     setSettleError(null);
     setPriceSamples([]);
+    latestPriceRef.current = null;
     if (tokens.length > 0) {
       setDeckIndex((prev) => (prev + 1) % tokens.length);
     }
     setInstantResetKey((prev) => prev + 1);
     setSlamSeq((n) => n + 1);
   }, [tokens.length]);
+
+  const handleShareSettlement = useCallback(async () => {
+    if (!settlementResult || !settledMeta) return;
+    const moveText = formatMovePct(
+      pctChange(settlementResult.entry_price, settlementResult.exit_price),
+    );
+    const outcome = await shareWantedPoster({
+      targetRef: settlementShotRef,
+      fallbackMessage: formatBlitzWinShareText({
+        symbol: settledMeta.symbol,
+        direction: settledMeta.direction,
+        movePctText: moveText,
+        pointsAwarded: settlementResult.points_awarded,
+        rugHunterBonus: Boolean(settlementResult.rug_hunter_bonus),
+        isPractice: settlementIsPractice,
+      }),
+      dialogTitle: `Share $${settledMeta.symbol} RugRush Bounty`,
+    });
+    if (outcome === 'copied') {
+      setShareLabel('Copied!');
+      setTimeout(() => setShareLabel(null), 2000);
+    } else if (outcome === 'shared') {
+      setShareLabel('Shared!');
+      setTimeout(() => setShareLabel(null), 2000);
+    }
+  }, [settledMeta, settlementIsPractice, settlementResult]);
+
+  const handleEnablePracticeMode = useCallback(async () => {
+    await togglePracticeBlitz(true);
+    setActionBanner(null);
+    setShowFaucetCta(false);
+  }, [togglePracticeBlitz]);
 
   const handleCardLaunch = useCallback((direction: Direction) => {
     const side: 1 | -1 = direction === 'PUMP' ? 1 : -1;
@@ -814,7 +1112,14 @@ function BlitzScreenContent({
 
   const handleButtonDecision = useCallback(
     (direction: Direction) => {
-      if (!currentToken || activeRound || isPlacingBet || pendingWager || skippingRef.current) {
+      if (
+        !currentToken ||
+        activeRound ||
+        isPlacingBet ||
+        isStartingPractice ||
+        pendingWager ||
+        skippingRef.current
+      ) {
         return;
       }
       if (swipeCardRef.current) {
@@ -823,18 +1128,19 @@ function BlitzScreenContent({
         void handleSwipeDecision(direction);
       }
     },
-    [activeRound, currentToken, handleSwipeDecision, isPlacingBet, pendingWager],
+    [activeRound, currentToken, handleSwipeDecision, isPlacingBet, isStartingPractice, pendingWager],
   );
 
-  const betButtonSuffix =
-    betPhase === 'signing'
+  const betButtonSuffix = isStartingPractice
+    ? 'STARTING PRACTICE...'
+    : betPhase === 'signing'
       ? 'SIGN IN WALLET...'
       : betPhase === 'confirming'
         ? 'CONFIRMING...'
         : betPhase === 'registering'
           ? 'LOCKING PRICE...'
           : null;
-  const deckLocked = isPlacingBet || Boolean(pendingWager);
+  const deckLocked = isPlacingBet || isStartingPractice || Boolean(pendingWager);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const scrollWidth = Math.min(windowWidth - 24, 430);
   // Phones use full poster width; tablets & desktop web keep vertical One Piece proportions
@@ -850,36 +1156,100 @@ function BlitzScreenContent({
     priceSamples.length > 0
       ? priceSamples[priceSamples.length - 1].price
       : activeRound?.entryPrice;
+  useEffect(() => {
+    latestPriceRef.current = latestPrice ?? null;
+  }, [latestPrice]);
   const liveColor = activeRound
     ? getSparklineTrendColor(latestPrice, activeRound.entryPrice, activeRound.direction)
     : pirateTheme.colors.ivory;
+  const liveStanding = activeRound
+    ? getLiveRoundStanding(latestPrice, activeRound.entryPrice, activeRound.direction)
+    : null;
+  const xRayRisk = currentToken ? assessTokenRugRisk(currentToken) : null;
+  const currentRugHunterEligible = Boolean(xRayRisk && xRayRisk.level !== 'LOW');
+  const nextRugHunterEligible = Boolean(nextToken && assessTokenRugRisk(nextToken).level !== 'LOW');
+  const xRayFlow = currentToken
+    ? computeBuySellRatio(currentToken.buys_5m, currentToken.sells_5m)
+    : null;
   const balanceLow =
     solBalanceLamports !== null &&
     solBalanceLamports < SOLANA_CONSTANTS.BLITZ_MIN_BALANCE_LAMPORTS;
   const xRayActive =
     hasSeekerSgt && currentToken && xRayUsedTokenAddress === currentToken.token_address;
+  const xRayUsedElsewhere =
+    hasSeekerSgt &&
+    xRayUsedTokenAddress !== null &&
+    currentToken !== null &&
+    xRayUsedTokenAddress !== currentToken.token_address;
+  const xRayStatusColor = !hasSeekerSgt
+    ? pirateTheme.colors.seekerHakiViolet
+    : xRayActive
+      ? pirateTheme.colors.treasureGold
+      : xRayUsedElsewhere
+        ? pirateTheme.colors.slate
+        : pirateTheme.colors.seaDevilEmerald;
+  const seekerMultiplier: 1 | 2 = hasSeekerSgt ? 2 : 1;
+  const settlementMovePct = settlementResult
+    ? pctChange(settlementResult.entry_price, settlementResult.exit_price)
+    : 0;
+  const resultSpriteWidth = Math.min(
+    Math.round(scrollWidth * 0.76),
+    Math.max(180, Math.round(windowHeight * 0.22 * (600 / 280))),
+  );
 
   return (
     <View style={styles.root}>
       <ScreenHeader title="Blitz">
-        {hasSeekerSgt ? <Text style={styles.multiplier}>2× PTS</Text> : null}
+        {practiceBlitzEnabled ? (
+          <Pressable
+            onPress={onNavigateToConnect}
+            disabled={!onNavigateToConnect}
+            hitSlop={6}
+            style={({ pressed }) => [styles.practiceBadge, pressed && styles.badgePressed]}
+            accessibilityRole={onNavigateToConnect ? 'button' : 'text'}
+            accessibilityLabel="Demo practice mode active. Open Crew to switch modes."
+          >
+            <View style={styles.practiceDot} />
+            <Text style={styles.practiceBadgeText}>DEMO</Text>
+          </Pressable>
+        ) : null}
+        {hasSeekerSgt ? (
+          <View style={styles.multiplierPill}>
+            <Text style={styles.multiplier}>2× PTS</Text>
+          </View>
+        ) : null}
         {isConnected ? (
           <HudStat
+            compact
             sprite="coinSpin"
             value={solBalanceLamports === null ? '—' : formatSol(solBalanceLamports)}
             unit="SOL"
-            color={balanceLow ? pirateTheme.colors.krakenCrimson : pirateTheme.colors.ivory}
-            accessibilityLabel="Wallet Devnet SOL balance"
+            color={
+              balanceLow && !practiceBlitzEnabled
+                ? pirateTheme.colors.krakenCrimson
+                : pirateTheme.colors.ivory
+            }
+            onPress={onNavigateToConnect}
+            accessibilityLabel="Wallet Devnet SOL balance. Tap to open Crew and wallet settings."
           />
+        ) : !practiceBlitzEnabled && onNavigateToConnect ? (
+          <GhostButton
+            onPress={onNavigateToConnect}
+            active
+            accessibilityLabel="Connect wallet to place Blitz wagers"
+          >
+            <WalletIcon size={22} />
+          </GhostButton>
         ) : null}
       </ScreenHeader>
 
       {activeRound ? (
-        <View style={styles.stage}>
+        <View style={styles.liveStage}>
           <FuseTimer
             deadlineAt={activeRound.expiresAt}
-            totalMs={BLITZ_DURATION_SECONDS * 1000}
+            totalMs={activeRound.durationSeconds * 1000}
             secondsLeft={remainingSeconds}
+            urgentThreshold={activeRound.durationSeconds <= 5 ? 2 : 5}
           />
 
           <View style={styles.callRow}>
@@ -888,64 +1258,113 @@ function BlitzScreenContent({
                 ${activeRound.token.symbol}
               </Text>
               <Text style={styles.callName} numberOfLines={1}>
-                {activeRound.token.name}
+                {activeRound.token.name} · {activeRound.durationSeconds}s Blitz
               </Text>
             </View>
-            <View
-              style={[
-                styles.callStamp,
-                activeRound.direction === 'PUMP' ? styles.callStampPump : styles.callStampDump,
-              ]}
-            >
-              <Text
+            <View style={styles.callRight}>
+              <View
                 style={[
-                  styles.callStampText,
-                  {
-                    color:
-                      activeRound.direction === 'PUMP'
-                        ? pirateTheme.colors.seaDevilEmerald
-                        : pirateTheme.colors.krakenCrimson,
-                  },
+                  styles.callStamp,
+                  activeRound.direction === 'PUMP' ? styles.callStampPump : styles.callStampDump,
                 ]}
               >
-                {activeRound.direction}
+                <Text
+                  style={[
+                    styles.callStampText,
+                    {
+                      color:
+                        activeRound.direction === 'PUMP'
+                          ? pirateTheme.colors.seaDevilEmerald
+                          : pirateTheme.colors.krakenCrimson,
+                    },
+                  ]}
+                >
+                  {activeRound.direction}
+                </Text>
+              </View>
+              {liveStanding ? (
+                <View style={[styles.standingPill, { borderColor: liveColor }]}>
+                  <Text style={[styles.standingText, { color: liveColor }]}>
+                    {liveStanding.label}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </View>
+
+          {activeRound.rugHunterBonus ? (
+            <View style={styles.liveRugBanner}>
+              <Text style={styles.liveRugBannerText}>
+                ★ RUG HUNTER ACTIVE · +50% BOUNTY PTS ON WIN
+              </Text>
+            </View>
+          ) : null}
+
+          <View style={styles.voyageWrap}>
+            <PriceVoyage
+              samples={priceSamples}
+              entryPrice={activeRound.entryPrice}
+              direction={activeRound.direction}
+              startAt={roundStartAt(activeRound.expiresAt, activeRound.durationSeconds)}
+              windowMs={activeRound.durationSeconds * 1000}
+              deadlineAt={activeRound.expiresAt}
+            />
+          </View>
+
+          <View style={styles.liveConsole}>
+            <View style={styles.quoteRow}>
+              <View style={styles.quoteCol}>
+                <Text style={styles.quoteLabel}>Live Price</Text>
+                <Text
+                  style={[styles.quoteFigure, { color: liveColor }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {formatChartPrice(latestPrice ?? activeRound.entryPrice)}
+                </Text>
+              </View>
+              <View style={styles.quoteDivider} />
+              <View style={[styles.quoteCol, styles.quoteRight]}>
+                <Text style={styles.quoteLabel}>Since Entry</Text>
+                <Text
+                  style={[styles.quoteFigure, { color: liveColor }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {formatMovePct(
+                    pctChange(activeRound.entryPrice, latestPrice ?? activeRound.entryPrice),
+                  )}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.consoleFoot}>
+              <Text style={styles.stakeLine} numberOfLines={1}>
+                {activeRound.isPractice
+                  ? `Practice · Entry ${formatChartPrice(activeRound.entryPrice)} · 0 SOL wager`
+                  : `Entry ${formatChartPrice(activeRound.entryPrice)} · Win pays 0.095 SOL${
+                      activeRound.seekerMultiplier === 2 ? ' · 2× bounty' : ''
+                    }`}
               </Text>
             </View>
           </View>
 
-          <PriceVoyage
-            samples={priceSamples}
-            entryPrice={activeRound.entryPrice}
-            direction={activeRound.direction}
-            startAt={roundStartAt(activeRound.expiresAt)}
-            windowMs={BLITZ_DURATION_SECONDS * 1000}
-          />
-
-          <View style={styles.quoteRow}>
-            <View>
-              <Text style={styles.quoteLabel}>Now</Text>
-              <Text style={[styles.quoteFigure, { color: liveColor }]}>
-                {formatChartPrice(latestPrice ?? activeRound.entryPrice)}
-              </Text>
+          {activeRound.isPractice && !isSettling ? (
+            <View style={styles.practiceControls}>
+              <GhostButton
+                onPress={() => void executeSettle(activeRound)}
+                active
+                style={styles.practiceSettleBtn}
+                accessibilityLabel="Finish practice round immediately and view settlement"
+              >
+                <FastForwardIcon size={26} />
+              </GhostButton>
             </View>
-            <View style={styles.quoteRight}>
-              <Text style={styles.quoteLabel}>Since entry</Text>
-              <Text style={[styles.quoteFigure, { color: liveColor }]}>
-                {formatMovePct(
-                  pctChange(activeRound.entryPrice, latestPrice ?? activeRound.entryPrice),
-                )}
-              </Text>
-            </View>
-          </View>
-          <Text style={styles.stakeLine}>
-            Entry {formatChartPrice(activeRound.entryPrice)} · win pays 0.095 SOL
-            {activeRound.seekerMultiplier === 2 ? ' · 2× bounty' : ''}
-          </Text>
+          ) : null}
 
           <Burst shot={burst} />
 
           {settleError ? (
-            <View style={styles.notice}>
+            <View style={[styles.notice, styles.noticeError]}>
               <Text style={styles.noticeText}>{settleError}</Text>
               <ChunkyButton
                 label="Retry settlement"
@@ -991,6 +1410,10 @@ function BlitzScreenContent({
                   truncateAddr={truncateAddress}
                   showPin={false}
                   dimmed
+                  practiceMode={practiceBlitzEnabled}
+                  seekerMultiplier={seekerMultiplier}
+                  rugHunterEligible={nextRugHunterEligible}
+                  durationSeconds={blitzDuration}
                   compact={!roomy}
                 />
               </Animated.View>
@@ -1013,6 +1436,10 @@ function BlitzScreenContent({
                 formatUsd={formatUsdCompact}
                 formatPct={formatSignedPct}
                 truncateAddr={truncateAddress}
+                practiceMode={practiceBlitzEnabled}
+                seekerMultiplier={seekerMultiplier}
+                rugHunterEligible={currentRugHunterEligible}
+                durationSeconds={blitzDuration}
                 compact={!roomy}
               />
             </SwipeCard>
@@ -1026,7 +1453,7 @@ function BlitzScreenContent({
 
             {/* Messages sit over the foot of the deck so the controls below never move */}
             {pendingWager && !isPlacingBet ? (
-              <View style={[styles.notice, styles.noticeFloating]}>
+              <View style={[styles.notice, styles.noticeFloating, styles.noticeWarn]}>
                 <Text style={styles.noticeTitle}>Wager sent, round not started</Text>
                 <Text style={styles.noticeText}>
                   Your 0.05 SOL {pendingWager.direction} call on ${pendingWager.token.symbol} left
@@ -1050,8 +1477,21 @@ function BlitzScreenContent({
                 </View>
               </View>
             ) : actionBanner ? (
-              <View style={[styles.notice, styles.noticeFloating]}>
-                <Text style={styles.noticeText}>{actionBanner}</Text>
+              <View style={[styles.notice, styles.noticeFloating, styles.noticeWarn]}>
+                <View style={styles.noticeHeaderRow}>
+                  <Text style={[styles.noticeText, styles.noticeGrow]}>{actionBanner}</Text>
+                  <Pressable
+                    onPress={() => {
+                      setActionBanner(null);
+                      setShowFaucetCta(false);
+                    }}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="Dismiss message"
+                  >
+                    <Text style={styles.noticeDismiss}>✕</Text>
+                  </Pressable>
+                </View>
                 {showFaucetCta ? (
                   <ChunkyButton
                     label="Open Solana faucet ↗"
@@ -1063,10 +1503,27 @@ function BlitzScreenContent({
                 {!isConnected && onNavigateToConnect ? (
                   <ChunkyButton label="Connect wallet" compact onPress={onNavigateToConnect} />
                 ) : null}
+                {IS_DEV_BUILD && !practiceBlitzEnabled ? (
+                  <ChunkyButton
+                    label="Try Practice mode (0 SOL)"
+                    compact
+                    onPress={() => void handleEnablePracticeMode()}
+                  />
+                ) : null}
               </View>
             ) : xRayNotice ? (
               <View style={[styles.notice, styles.noticeFloating]}>
-                <Text style={styles.noticeText}>{xRayNotice}</Text>
+                <View style={styles.noticeHeaderRow}>
+                  <Text style={[styles.noticeText, styles.noticeGrow]}>{xRayNotice}</Text>
+                  <Pressable
+                    onPress={() => setXRayNotice(null)}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="Dismiss X-ray notice"
+                  >
+                    <Text style={styles.noticeDismiss}>✕</Text>
+                  </Pressable>
+                </View>
               </View>
             ) : null}
           </View>
@@ -1077,29 +1534,92 @@ function BlitzScreenContent({
               compact
               onPress={skipToNextCard}
               disabled={deckLocked}
-              label="Skip"
+              label="SKIP"
               accessibilityLabel="Skip to the next token. You can also shake the phone."
               // The chevrons dart forward each time a card is skipped
               icon={<Sprite name="iconSkip" width={36} playKey={skipPulse} />}
             />
-            <ChunkyButton
-              tone="hull"
-              compact
-              onPress={handleOpenSpyglassXRay}
-              label={xRayActive ? 'X-ray open' : 'X-ray'}
-              accessibilityLabel="Open the Spyglass X-ray security scan"
-              // The lens keeps scanning while a free scan is on offer
-              icon={<Sprite name="iconXray" width={34} playing={Boolean(hasSeekerSgt)} />}
-            />
+            <View style={styles.durationPicker} accessibilityRole="radiogroup">
+              {BLITZ_DURATION_OPTIONS.map((secs) => {
+                const selected = blitzDuration === secs;
+                return (
+                  <Pressable
+                    key={secs}
+                    disabled={deckLocked}
+                    onPress={() => {
+                      if (selected) return;
+                      void Haptics.selectionAsync().catch(() => {});
+                      setBlitzDuration(secs);
+                    }}
+                    style={[styles.durationChip, selected && styles.durationChipActive]}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`${secs} second Blitz round`}
+                  >
+                    <Text
+                      style={[
+                        styles.durationChipText,
+                        selected && styles.durationChipTextActive,
+                      ]}
+                    >
+                      {secs}s
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <View>
+              <ChunkyButton
+                // Gold while this token's scan is open; faded once the session's scan is spent
+                tone={xRayActive ? 'gold' : 'hull'}
+                compact
+                onPress={handleOpenSpyglassXRay}
+                label="X-RAY"
+                style={xRayUsedElsewhere ? styles.utilityBtnSpent : undefined}
+                accessibilityLabel={
+                  !hasSeekerSgt
+                    ? 'Spyglass X-ray security scan (Seeker perk)'
+                    : xRayActive
+                      ? 'Open active Spyglass X-ray security scan'
+                      : xRayUsedElsewhere
+                        ? 'Spyglass X-ray already used this session'
+                        : 'Open Spyglass X-ray security scan (ready)'
+                }
+                // The lens keeps scanning while a free scan is on offer
+                icon={
+                  <Sprite
+                    name="iconXray"
+                    width={34}
+                    playing={Boolean(hasSeekerSgt) && !xRayUsedElsewhere}
+                  />
+                }
+              />
+              <View
+                pointerEvents="none"
+                style={[styles.xRayStatusDot, { backgroundColor: xRayStatusColor }]}
+              />
+            </View>
           </View>
 
           <View style={styles.actionDock}>
             <DuelBar
+              compact
               onPump={() => handleButtonDecision('PUMP')}
               onDump={() => handleButtonDecision('DUMP')}
               disabled={deckLocked}
               busyLabel={betButtonSuffix}
-              note="0.05 SOL"
+              note={
+                practiceBlitzEnabled
+                  ? `+${100 * seekerMultiplier} pts`
+                  : '0.05 SOL'
+              }
+              dumpNote={
+                currentRugHunterEligible
+                  ? practiceBlitzEnabled
+                    ? `+${Math.round(100 * seekerMultiplier * 1.5)} pts`
+                    : '0.05 SOL · +50%'
+                  : undefined
+              }
             />
           </View>
         </View>
@@ -1109,20 +1629,27 @@ function BlitzScreenContent({
             <>
               <Sprite name="helmSpin" width={72} />
               <Text style={styles.emptyTitle}>Scanning the pools</Text>
+              <Text style={styles.emptyText}>Pulling live Solana trending pools…</Text>
             </>
           ) : (
             <>
+              <Sprite name="sceneTie" width={210} loopFps={6} />
               <Text style={styles.emptyTitle}>
                 {feedError ? 'Lost the signal' : 'No pools in range'}
               </Text>
               {feedError ? <Text style={styles.emptyText}>{feedError}</Text> : null}
-              <ChunkyButton label="Try again" onPress={reloadFeed} />
+              <ChunkyButton
+                icon={<RefreshIcon size={30} />}
+                accessibilityLabel="Try loading pools again"
+                onPress={reloadFeed}
+                style={styles.centeredIconCta}
+              />
             </>
           )}
         </View>
       )}
 
-      <CoinGeckoAttribution />
+      <CoinGeckoAttribution style={styles.attributionCompact} />
 
       {/* Spyglass X-Ray: a bottom sheet over the deck */}
       <Modal
@@ -1137,12 +1664,34 @@ function BlitzScreenContent({
             onPress={() => setXRayOpen(false)}
             accessibilityLabel="Close X-ray"
           />
-          <View style={styles.sheet}>
+          <View
+            style={[
+              styles.sheet,
+              {
+                maxHeight: Math.round(windowHeight * 0.85),
+                paddingBottom: Math.max(insets.bottom + 14, 22),
+              },
+            ]}
+          >
             <View style={styles.sheetGrip} />
             <View style={styles.sheetHeader}>
               <Sprite name="spyglassScan" width={30} />
               <Text style={styles.sheetTitle}>Spyglass X-ray</Text>
+              <View style={styles.noticeGrow} />
+              <Pressable
+                onPress={() => setXRayOpen(false)}
+                hitSlop={12}
+                style={styles.sheetCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close Spyglass X-ray"
+              >
+                <CloseIcon size={16} />
+              </Pressable>
             </View>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.sheetBodyScroll}
+            >
 
             {!hasSeekerSgt ? (
               <>
@@ -1161,11 +1710,56 @@ function BlitzScreenContent({
                   />
                 ) : null}
               </>
-            ) : currentToken ? (
+            ) : currentToken && xRayRisk && xRayFlow ? (
               <>
-                <Text style={styles.sheetLead} numberOfLines={1}>
-                  ${currentToken.symbol} · {currentToken.name}
-                </Text>
+                <View style={styles.sheetTokenRow}>
+                  <Text style={styles.sheetLead} numberOfLines={1}>
+                    ${currentToken.symbol} · {currentToken.name}
+                  </Text>
+                  <View
+                    style={[
+                      styles.riskBadge,
+                      xRayRisk.level === 'HIGH'
+                        ? styles.riskBadgeHigh
+                        : xRayRisk.level === 'MEDIUM'
+                          ? styles.riskBadgeMed
+                          : styles.riskBadgeLow,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.riskBadgeText,
+                        {
+                          color:
+                            xRayRisk.level === 'HIGH'
+                              ? pirateTheme.colors.krakenCrimson
+                              : xRayRisk.level === 'MEDIUM'
+                                ? pirateTheme.colors.treasureGold
+                                : pirateTheme.colors.seaDevilEmerald,
+                        },
+                      ]}
+                    >
+                      {xRayRisk.label}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Visual 5m Buy vs Sell order-flow pressure meter */}
+                <View style={styles.flowWrap}>
+                  <View style={styles.flowLabels}>
+                    <Text style={styles.flowBuyLabel}>
+                      BUYS {currentToken.buys_5m} ({xRayFlow.buyPct}%)
+                    </Text>
+                    <Text style={styles.flowSellLabel}>
+                      ({xRayFlow.sellPct}%) {currentToken.sells_5m} SELLS
+                    </Text>
+                  </View>
+                  <View style={styles.flowTrack}>
+                    <View style={[styles.flowBuyFill, { flex: Math.max(1, xRayFlow.buyPct) }]} />
+                    <View style={[styles.flowSellFill, { flex: Math.max(1, xRayFlow.sellPct) }]} />
+                  </View>
+                </View>
+
                 <View style={styles.sheetLedger}>
                   <LedgerRow
                     onDark
@@ -1180,13 +1774,13 @@ function BlitzScreenContent({
                   />
                   <LedgerRow
                     onDark
-                    label="Order flow · 5m"
-                    value={`${currentToken.buys_5m} buys / ${currentToken.sells_5m} sells`}
+                    label="Pool liquidity"
+                    value={formatUsdCompact(currentToken.liquidity_usd)}
                   />
                   <LedgerRow
                     onDark
                     label="Mint authority"
-                    value={currentToken.mint_authority_revoked ? 'Revoked' : 'Active'}
+                    value={currentToken.mint_authority_revoked ? 'Revoked ✓' : 'Active !'}
                     valueStyle={{
                       color: currentToken.mint_authority_revoked
                         ? pirateTheme.colors.seaDevilEmerald
@@ -1196,7 +1790,7 @@ function BlitzScreenContent({
                   <LedgerRow
                     onDark
                     label="Freeze authority"
-                    value={currentToken.freeze_authority_revoked ? 'Revoked' : 'Active'}
+                    value={currentToken.freeze_authority_revoked ? 'Revoked ✓' : 'Active !'}
                     valueStyle={{
                       color: currentToken.freeze_authority_revoked
                         ? pirateTheme.colors.seaDevilEmerald
@@ -1204,23 +1798,25 @@ function BlitzScreenContent({
                     }}
                   />
                 </View>
-                <Text style={styles.sheetVerdict}>
-                  {currentToken.top_10_holders_pct > 50
-                    ? 'Ten wallets hold more than half the supply. Whale risk is high.'
-                    : 'Supply is spread across holders.'}
-                </Text>
-                <Text style={styles.sheetMonoLabel}>Mint</Text>
-                <Text style={styles.sheetMono} selectable>
+                <Text style={styles.sheetVerdict}>{xRayRisk.summary}</Text>
+                <View style={styles.sheetMonoHead}>
+                  <Text style={styles.sheetMonoLabel}>Mint</Text>
+                  <Text style={styles.sheetCopyHint}>HOLD TO COPY</Text>
+                </View>
+                <Text style={styles.sheetMono} selectable numberOfLines={1} ellipsizeMode="middle">
                   {currentToken.token_address}
                 </Text>
-                <Text style={styles.sheetMonoLabel}>Pool</Text>
-                <Text style={styles.sheetMono} selectable>
+                <View style={styles.sheetMonoHead}>
+                  <Text style={styles.sheetMonoLabel}>Pool</Text>
+                </View>
+                <Text style={styles.sheetMono} selectable numberOfLines={1} ellipsizeMode="middle">
                   {currentToken.pool_address}
                 </Text>
               </>
             ) : null}
 
             <CoinGeckoAttribution variant="card" />
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -1233,89 +1829,159 @@ function BlitzScreenContent({
         onRequestClose={handleCloseSettlement}
       >
         <View style={styles.resultBackdrop}>
-          {settlementResult ? (
-            <ScrollCard
-              key={settlementResult.bet_id}
-              width={scrollWidth}
-              contentStyle={styles.result}
-            >
-              <Sprite
-                name={
-                  settlementResult.status === 'WON'
-                    ? 'sceneWin'
-                    : settlementResult.status === 'TIE'
-                      ? 'sceneTie'
-                      : 'sceneLoss'
-                }
-                width={Math.round(scrollWidth * 0.8)}
-                loopFps={6}
-              />
-
-              <Text
-                style={[
-                  styles.resultHeadline,
-                  {
-                    color:
+          <ScrollView
+            contentContainerStyle={styles.resultScrollWrap}
+            showsVerticalScrollIndicator={false}
+          >
+            {settlementResult ? (
+              <View ref={settlementShotRef} collapsable={false}>
+                <ScrollCard
+                  key={settlementResult.bet_id}
+                  width={scrollWidth}
+                  contentStyle={styles.result}
+                >
+                  <Sprite
+                    name={
                       settlementResult.status === 'WON'
-                        ? EMERALD_INK
+                        ? 'sceneWin'
                         : settlementResult.status === 'TIE'
-                          ? GOLD_INK
-                          : pirateTheme.colors.strawHatRed,
-                  },
-                ]}
-              >
-                {settlementResult.status === 'WON'
-                  ? 'Treasure claimed'
-                  : settlementResult.status === 'TIE'
-                    ? 'Dead calm'
-                    : 'Walk the plank'}
-              </Text>
-              <Text style={styles.resultPayout}>
-                {settlementResult.status === 'WON'
-                  ? '+0.095 SOL'
-                  : settlementResult.status === 'TIE'
-                    ? '0.05 SOL refunded'
-                    : '−0.05 SOL'}
-              </Text>
+                          ? 'sceneTie'
+                          : 'sceneLoss'
+                    }
+                    width={resultSpriteWidth}
+                    loopFps={6}
+                  />
 
-              <View style={styles.resultLedger}>
-                <LedgerRow label="Entry" value={formatChartPrice(settlementResult.entry_price)} />
-                <LedgerRow label="Exit" value={formatChartPrice(settlementResult.exit_price)} />
-                <LedgerRow
-                  label="Move"
-                  value={formatMovePct(
-                    pctChange(settlementResult.entry_price, settlementResult.exit_price),
-                  )}
-                />
-                <LedgerRow label="Bounty" value={`+${settlementResult.points_awarded} pts`} />
-                <LedgerRow label="Streak" value={`${settlementResult.current_streak}`} />
+                  {settledMeta ? (
+                    <View style={styles.resultMetaPill}>
+                      <Text style={styles.resultMetaText}>
+                        ${settledMeta.symbol} · CALLED {settledMeta.direction}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {settlementResult.status === 'WON' && settlementResult.rug_hunter_bonus ? (
+                    <View style={styles.rugHunterWinPill}>
+                      <Text style={styles.rugHunterWinText}>★ RUG HUNTER BONUS (+50% PTS)</Text>
+                    </View>
+                  ) : null}
+
+                  <Text
+                    style={[
+                      styles.resultHeadline,
+                      {
+                        color:
+                          settlementResult.status === 'WON'
+                            ? EMERALD_INK
+                            : settlementResult.status === 'TIE'
+                              ? GOLD_INK
+                              : pirateTheme.colors.strawHatRed,
+                      },
+                    ]}
+                  >
+                    {settlementResult.status === 'WON'
+                      ? 'Treasure claimed'
+                      : settlementResult.status === 'TIE'
+                        ? 'Dead calm'
+                        : 'Walk the plank'}
+                  </Text>
+                  <Text style={styles.resultPayout}>
+                    {settlementIsPractice
+                      ? settlementResult.status === 'WON'
+                        ? 'Practice win · 0 SOL'
+                        : settlementResult.status === 'TIE'
+                          ? 'Practice tie · 0 SOL'
+                          : 'Practice loss · 0 SOL'
+                      : settlementResult.status === 'WON'
+                        ? '+0.095 SOL'
+                        : settlementResult.status === 'TIE'
+                          ? '0.05 SOL refunded'
+                          : '−0.05 SOL'}
+                  </Text>
+
+                  <View style={styles.resultLedger}>
+                    <LedgerRow label="Entry" value={formatChartPrice(settlementResult.entry_price)} />
+                    <LedgerRow label="Exit" value={formatChartPrice(settlementResult.exit_price)} />
+                    <LedgerRow
+                      label="Move"
+                      value={formatMovePct(settlementMovePct)}
+                      valueStyle={{
+                        color:
+                          settlementMovePct > 0
+                            ? EMERALD_INK
+                            : settlementMovePct < 0
+                              ? pirateTheme.colors.strawHatRed
+                              : GOLD_INK,
+                      }}
+                    />
+                    {!settlementIsPractice ? (
+                      <>
+                        <LedgerRow
+                          label="Bounty"
+                          value={`+${formatPoints(settlementResult.points_awarded)} pts`}
+                          valueStyle={
+                            settlementResult.points_awarded > 0
+                              ? { color: EMERALD_INK }
+                              : undefined
+                          }
+                        />
+                        <LedgerRow label="Streak" value={`${settlementResult.current_streak}`} />
+                      </>
+                    ) : settlementResult.status === 'WON' ? (
+                      <LedgerRow
+                        label="Practice bounty"
+                        value={`+${formatPoints(settlementResult.points_awarded)} pts (demo)`}
+                        valueStyle={{ color: EMERALD_INK }}
+                      />
+                    ) : null}
+                  </View>
+
+                  {settlementIsPractice ? (
+                    <View style={styles.payoutRow}>
+                      <Text style={styles.payoutText}>
+                        Practice mode · no SOL left or entered your wallet
+                      </Text>
+                    </View>
+                  ) : settlementResult.status !== 'LOST' ? (
+                    <View style={styles.payoutRow}>
+                      {settlementResult.payout_state === 'CONFIRMED' ? (
+                        <Text style={[styles.payoutText, { color: EMERALD_INK }]}>
+                          ✓ Payout confirmed on Devnet
+                        </Text>
+                      ) : (
+                        <>
+                          <Sprite name="coinSpin" width={20} />
+                          <Text style={styles.payoutText}>Payout on its way to your wallet…</Text>
+                        </>
+                      )}
+                    </View>
+                  ) : null}
+                  {settlementResult.payout_tx_sig ? (
+                    <Text style={styles.payoutSig} selectable>
+                      Vault tx {truncateMiddle(settlementResult.payout_tx_sig, 10, 10)}
+                    </Text>
+                  ) : null}
+
+                  <View style={styles.resultActions}>
+                    <ChunkyButton
+                      tone="hull"
+                      icon={shareLabel ? <CheckIcon size={32} /> : <ShareIcon size={34} />}
+                      accessibilityLabel={shareLabel ?? 'Share Wanted Poster'}
+                      onPress={() => void handleShareSettlement()}
+                      style={styles.resultActionBtn}
+                    />
+                    <ChunkyButton
+                      tone={settlementResult.status === 'WON' ? 'emerald' : 'gold'}
+                      icon={<NextArrowIcon size={38} />}
+                      accessibilityLabel="Next token"
+                      onPress={handleCloseSettlement}
+                      style={styles.resultActionBtn}
+                    />
+                  </View>
+                </ScrollCard>
               </View>
-
-              {settlementResult.status !== 'LOST' ? (
-                <View style={styles.payoutRow}>
-                  {settlementResult.payout_state === 'CONFIRMED' ? (
-                    <Text style={styles.payoutText}>✓ Payout confirmed on Devnet</Text>
-                  ) : (
-                    <>
-                      <Sprite name="coinSpin" width={20} />
-                      <Text style={styles.payoutText}>Payout on its way to your wallet…</Text>
-                    </>
-                  )}
-                </View>
-              ) : null}
-              {settlementResult.payout_tx_sig ? (
-                <Text style={styles.payoutSig} selectable>
-                  Vault tx {truncateMiddle(settlementResult.payout_tx_sig, 10, 10)}
-                </Text>
-              ) : null}
-
-              <ChunkyButton
-                label="Next token"
-                onPress={handleCloseSettlement}
-                style={styles.resultCta}
-              />
-            </ScrollCard>
-          ) : null}
+            ) : null}
+          </ScrollView>
         </View>
       </Modal>
     </View>
@@ -1367,19 +2033,93 @@ const styles = StyleSheet.create({
   stage: {
     flex: 1,
   },
+  liveStage: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+  },
+  multiplierPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: colors.ink,
+    backgroundColor: colors.seekerHakiViolet,
+  },
   multiplier: {
     ...type.label,
-    color: colors.seekerHakiViolet,
+    color: colors.ivory,
     fontFamily: fonts.hudBold,
-    fontSize: 15,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.7,
+  },
+  practiceBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: colors.seaDevilEmerald,
+    backgroundColor: 'rgba(0, 229, 160, 0.14)',
+  },
+  practiceDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.seaDevilEmerald,
+  },
+  practiceBadgeText: {
+    ...type.label,
+    color: colors.seaDevilEmerald,
+    fontFamily: fonts.hudBold,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.8,
+  },
+  badgePressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.96 }],
+  },
+  practiceControls: {
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  practiceSettleBtn: {
+    width: 64,
+    height: 44,
+    paddingHorizontal: 0,
+  },
+  utilityBtnSpent: {
+    opacity: 0.65,
+  },
+  xRayStatusDot: {
+    position: 'absolute',
+    top: -3,
+    right: -2,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 2,
+    borderColor: colors.ink,
+  },
+  attributionCompact: {
+    paddingVertical: 2,
+  },
+  centeredIconCta: {
+    minWidth: 140,
+    alignSelf: 'center',
   },
 
   // ---- deck
   deck: {
     flex: 1,
     alignSelf: 'center',
-    marginTop: 8,
-    marginBottom: 8,
+    marginTop: 6,
+    marginBottom: 6,
   },
   posterBackSheet: {
     width: '100%',
@@ -1395,12 +2135,65 @@ const styles = StyleSheet.create({
   // ---- controls
   utilityRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     width: '100%',
     maxWidth: 460,
     alignSelf: 'center',
-    paddingHorizontal: 20,
-    marginBottom: 8,
+    paddingHorizontal: 14,
+    marginBottom: 5,
+  },
+  durationPicker: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 2,
+    borderRadius: 999,
+    backgroundColor: colors.pirateHull,
+    borderWidth: 2,
+    borderColor: colors.ink,
+    gap: 2,
+    ...pirateTheme.celShadow(0, 2, colors.ink),
+  },
+  durationChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+  },
+  durationChipActive: {
+    backgroundColor: colors.treasureGold,
+    borderColor: colors.ink,
+  },
+  durationChipText: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    fontSize: 11.5,
+    lineHeight: 13.5,
+    letterSpacing: 0.6,
+    color: colors.slate,
+  },
+  durationChipTextActive: {
+    color: colors.ink,
+  },
+  liveRugBanner: {
+    marginHorizontal: 16,
+    marginBottom: 6,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: colors.treasureGold,
+    backgroundColor: 'rgba(255, 184, 0, 0.14)',
+    alignItems: 'center',
+  },
+  liveRugBannerText: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    fontSize: 11,
+    lineHeight: 14,
+    color: colors.treasureGold,
   },
   actionDock: {
     width: '100%',
@@ -1413,11 +2206,19 @@ const styles = StyleSheet.create({
   notice: {
     gap: 10,
     padding: 14,
-    marginHorizontal: 20,
+    marginHorizontal: 16,
     borderRadius: 14,
     borderWidth: 2,
     borderColor: colors.ink,
-    backgroundColor: colors.hullHighlight,
+    borderLeftWidth: 5,
+    borderLeftColor: colors.logPoseCyan,
+    backgroundColor: 'rgba(19, 39, 74, 0.96)',
+  },
+  noticeWarn: {
+    borderLeftColor: colors.treasureGold,
+  },
+  noticeError: {
+    borderLeftColor: colors.krakenCrimson,
   },
   noticeFloating: {
     position: 'absolute',
@@ -1425,6 +2226,18 @@ const styles = StyleSheet.create({
     right: -6,
     bottom: 0,
     marginHorizontal: 0,
+  },
+  noticeHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  noticeDismiss: {
+    fontFamily: fonts.hudBold,
+    fontSize: 16,
+    lineHeight: 20,
+    color: colors.slate,
+    paddingHorizontal: 2,
   },
   noticeTitle: {
     ...type.label,
@@ -1454,8 +2267,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
+    paddingHorizontal: 18,
     marginTop: 6,
+    marginBottom: 8,
     gap: 12,
   },
   callToken: {
@@ -1463,65 +2277,114 @@ const styles = StyleSheet.create({
   },
   callSymbol: {
     ...type.hero,
-    fontSize: 32,
-    lineHeight: 38,
+    fontSize: 30,
+    lineHeight: 36,
     color: colors.ivory,
   },
   callName: {
     ...type.body,
     color: colors.slate,
   },
+  callRight: {
+    alignItems: 'flex-end',
+    gap: 5,
+  },
   callStamp: {
     paddingHorizontal: 12,
     paddingVertical: 2,
     borderWidth: 3,
-    borderRadius: 6,
+    borderRadius: 8,
   },
   callStampPump: {
     borderColor: colors.seaDevilEmerald,
-    transform: [{ rotate: '-6deg' }],
+    backgroundColor: 'rgba(0, 229, 160, 0.12)',
+    transform: [{ rotate: '-4deg' }],
   },
   callStampDump: {
     borderColor: colors.krakenCrimson,
-    transform: [{ rotate: '6deg' }],
+    backgroundColor: 'rgba(255, 51, 88, 0.12)',
+    transform: [{ rotate: '4deg' }],
   },
   callStampText: {
     fontFamily: fonts.display,
-    fontSize: 22,
-    lineHeight: 28,
+    fontSize: 20,
+    lineHeight: 25,
     letterSpacing: 1,
+  },
+  standingPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    backgroundColor: 'rgba(11, 26, 51, 0.88)',
+  },
+  standingText: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    fontSize: 10.5,
+    lineHeight: 13,
+    letterSpacing: 0.8,
+  },
+  voyageWrap: {
+    flex: 1,
+    paddingHorizontal: 16,
+  },
+  liveConsole: {
+    marginHorizontal: 16,
+    marginTop: 10,
+    marginBottom: 6,
+    borderRadius: 14,
+    borderWidth: 2.5,
+    borderColor: colors.ink,
+    backgroundColor: 'rgba(19, 39, 74, 0.92)',
+    overflow: 'hidden',
   },
   quoteRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    marginTop: 6,
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 12,
+  },
+  quoteCol: {
+    flex: 1,
+  },
+  quoteDivider: {
+    width: 1.5,
+    height: 36,
+    backgroundColor: 'rgba(163, 184, 217, 0.22)',
   },
   quoteRight: {
     alignItems: 'flex-end',
   },
   quoteLabel: {
     ...type.label,
+    fontSize: 11.5,
     color: colors.slate,
   },
   quoteFigure: {
     ...type.figure,
-    fontSize: 34,
-    lineHeight: 38,
+    fontSize: 28,
+    lineHeight: 32,
+  },
+  consoleFoot: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(163, 184, 217, 0.22)',
+    backgroundColor: 'rgba(11, 26, 51, 0.55)',
   },
   stakeLine: {
     ...type.caption,
     color: colors.slate,
-    paddingHorizontal: 20,
-    marginTop: 2,
-    marginBottom: 10,
+    textAlign: 'center',
   },
   settlingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    marginBottom: 10,
+    marginVertical: 8,
   },
   settlingText: {
     ...type.label,
@@ -1533,7 +2396,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 16,
+    gap: 14,
     paddingHorizontal: 32,
   },
   emptyTitle: {
@@ -1554,6 +2417,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(5, 10, 22, 0.72)',
   },
   sheet: {
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
     backgroundColor: colors.pirateHull,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
@@ -1562,7 +2428,6 @@ const styles = StyleSheet.create({
     borderColor: colors.ink,
     paddingHorizontal: 22,
     paddingTop: 10,
-    paddingBottom: 18,
     gap: 10,
   },
   sheetGrip: {
@@ -1579,14 +2444,101 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  sheetBodyScroll: {
+    gap: 10,
+  },
+  sheetCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(11, 26, 51, 0.7)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(163, 184, 217, 0.25)',
+  },
+  sheetCloseGlyph: {
+    fontFamily: fonts.hudBold,
+    fontSize: 16,
+    color: colors.ivory,
+  },
   sheetTitle: {
     ...type.title,
     color: colors.ivory,
+  },
+  sheetTokenRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
   },
   sheetLead: {
     ...type.bodyBold,
     fontSize: 17,
     color: colors.treasureGold,
+    flex: 1,
+  },
+  riskBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1.5,
+  },
+  riskBadgeLow: {
+    borderColor: colors.seaDevilEmerald,
+    backgroundColor: 'rgba(0, 229, 160, 0.14)',
+  },
+  riskBadgeMed: {
+    borderColor: colors.treasureGold,
+    backgroundColor: 'rgba(255, 184, 0, 0.14)',
+  },
+  riskBadgeHigh: {
+    borderColor: colors.krakenCrimson,
+    backgroundColor: 'rgba(255, 51, 88, 0.16)',
+  },
+  riskBadgeText: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  flowWrap: {
+    gap: 5,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: 'rgba(11, 26, 51, 0.6)',
+    borderWidth: 1,
+    borderColor: 'rgba(163, 184, 217, 0.18)',
+  },
+  flowLabels: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  flowBuyLabel: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    fontSize: 11,
+    color: colors.seaDevilEmerald,
+  },
+  flowSellLabel: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    fontSize: 11,
+    color: colors.krakenCrimson,
+  },
+  flowTrack: {
+    height: 8,
+    borderRadius: 999,
+    overflow: 'hidden',
+    flexDirection: 'row',
+    borderWidth: 1.5,
+    borderColor: colors.ink,
+  },
+  flowBuyFill: {
+    backgroundColor: colors.seaDevilEmerald,
+  },
+  flowSellFill: {
+    backgroundColor: colors.krakenCrimson,
   },
   sheetBody: {
     ...type.body,
@@ -1597,12 +2549,24 @@ const styles = StyleSheet.create({
   },
   sheetVerdict: {
     ...type.body,
+    fontSize: 14,
     color: colors.slate,
+  },
+  sheetMonoHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 2,
   },
   sheetMonoLabel: {
     ...type.label,
     color: colors.slate,
-    marginTop: 2,
+  },
+  sheetCopyHint: {
+    ...type.label,
+    fontSize: 10,
+    color: colors.treasureGold,
+    opacity: 0.85,
   },
   sheetMono: {
     ...type.mono,
@@ -1613,20 +2577,67 @@ const styles = StyleSheet.create({
   // ---- result scroll
   resultBackdrop: {
     flex: 1,
+    backgroundColor: 'rgba(5, 10, 22, 0.86)',
+  },
+  resultScrollWrap: {
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(5, 10, 22, 0.86)',
+    paddingVertical: 20,
   },
   result: {
     alignItems: 'center',
     gap: 4,
+  },
+  resultMetaPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: 'rgba(36, 23, 14, 0.4)',
+    backgroundColor: 'rgba(36, 23, 14, 0.08)',
+    marginTop: 2,
+  },
+  resultMetaText: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    fontSize: 11,
+    lineHeight: 14,
+    color: colors.sepiaInk,
+  },
+  rugHunterWinPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: colors.strawHatRed,
+    backgroundColor: 'rgba(217, 43, 43, 0.12)',
+    marginTop: 2,
+  },
+  rugHunterWinText: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    fontSize: 11,
+    lineHeight: 14,
+    color: colors.strawHatRed,
+  },
+  resultActions: {
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    marginTop: 14,
+  },
+  resultActionBtn: {
+    flex: 1,
   },
   resultHeadline: {
     ...type.title,
     fontSize: 26,
     lineHeight: 32,
     textAlign: 'center',
-    marginTop: 4,
+    marginTop: 2,
   },
   resultPayout: {
     ...type.figure,
@@ -1651,15 +2662,12 @@ const styles = StyleSheet.create({
     ...type.label,
     fontFamily: fonts.hudBold,
     color: colors.ink,
+    textAlign: 'center',
   },
   payoutSig: {
     ...type.mono,
     fontSize: 12,
     color: colors.ink,
     opacity: 0.6,
-  },
-  resultCta: {
-    alignSelf: 'stretch',
-    marginTop: 12,
   },
 });

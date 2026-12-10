@@ -14,7 +14,7 @@ const COINGECKO_BASE_URL = 'https://pro-api.coingecko.com/api/v3';
 export const TRENDING_TTL_MS = 30_000;
 export const TRENDING_STALE_TTL_MS = 120_000;
 export const TOKEN_INFO_TTL_SECONDS = 300;
-export const PRICE_TTL_MS = 3_000;
+export const PRICE_TTL_MS = 1_500;
 export const SETTLEMENT_TIMEOUT_MS = 2_000;
 export const OHLCV_TTL_SECONDS = 600;
 
@@ -578,24 +578,59 @@ async function loadArcadeSeries(
  * hidden candle of another. Windows whose candle 31 closes exactly at candle 30 (neither PUMP nor
  * DUMP is right) or that are almost flat are skipped.
  */
+/**
+ * Picks one 31-candle window out of a series. Windows are aligned to multiples of 31 counted
+ * from the newest candle, so they never overlap: the 30 candles shown in one round are never the
+ * hidden candle of another. Windows whose candle 31 closes exactly at candle 30 (neither PUMP nor
+ * DUMP is right) or that are almost flat are skipped.
+ *
+ * Valid windows are weighted by Candle 31 drama (percentage move + move relative to the 30-candle
+ * price range) so explosive breakouts and rug-pulls show up far more often than microscopic ticks,
+ * while still keeping every non-flat window reachable and direction unpredictable.
+ */
 export function pickArcadeWindow(candles: CandleTuple[]): CandleTuple[] | null {
   const windowCount = Math.floor(candles.length / ARCADE_WINDOW);
   if (windowCount < 1) return null;
 
-  const order = shuffled(Array.from({ length: windowCount }, (_, i) => i));
-  for (const k of order) {
+  const candidates: Array<{ window: CandleTuple[]; weight: number }> = [];
+  for (let k = 0; k < windowCount; k++) {
     const end = candles.length - k * ARCADE_WINDOW;
     const window = candles.slice(end - ARCADE_WINDOW, end);
     const entryClose = window[ARCADE_WINDOW - 2][4];
     const nextClose = window[ARCADE_WINDOW - 1][4];
     if (!(entryClose > 0) || !(nextClose > 0) || entryClose === nextClose) continue;
 
-    const distinctCloses = new Set(window.slice(0, ARCADE_WINDOW - 1).map((c) => c[4])).size;
+    const visible = window.slice(0, ARCADE_WINDOW - 1);
+    const distinctCloses = new Set(visible.map((c) => c[4])).size;
     if (distinctCloses < 8) continue;
 
-    return window;
+    let minLow = Infinity;
+    let maxHigh = -Infinity;
+    for (const c of visible) {
+      if (c[3] < minLow) minLow = c[3];
+      if (c[2] > maxHigh) maxHigh = c[2];
+    }
+    const priceSpan = Math.max(maxHigh - minLow, entryClose * 0.001);
+    const absMove = Math.abs(nextClose - entryClose);
+    const absPct = (absMove / entryClose) * 100;
+    const rangeRatio = absMove / priceSpan;
+
+    // Spicy windows (>= 0.4% move or big relative breakout) receive up to ~13x selection weight.
+    const dramaBoost = Math.min(12, absPct * 2.6 + rangeRatio * 10);
+    const weight = 1 + dramaBoost;
+    candidates.push({ window, weight });
   }
-  return null;
+
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0].window;
+
+  const totalWeight = candidates.reduce((sum, c) => sum + c.weight, 0);
+  let target = randomUnit() * totalWeight;
+  for (const candidate of candidates) {
+    target -= candidate.weight;
+    if (target <= 0) return candidate.window;
+  }
+  return candidates[candidates.length - 1].window;
 }
 
 /** Fresh random walk for when CoinGecko is unconfigured or down. Never cached, never repeated. */
@@ -604,11 +639,19 @@ function buildSyntheticWindow(basePrice: number, timeframe: ArcadeTimeframe): Ca
   const candles: CandleTuple[] = [];
   let price = basePrice * (0.6 + randomUnit() * 0.8);
   const drift = (randomUnit() - 0.5) * 0.004;
-  const volatility = 0.006 + randomUnit() * 0.014;
+  const volatility = 0.009 + randomUnit() * 0.018;
 
   for (let i = 0; i < ARCADE_WINDOW; i++) {
+    const isFinalCandle = i === ARCADE_WINDOW - 1;
     let delta = drift + (randomUnit() + randomUnit() + randomUnit() - 1.5) * volatility;
-    if (Math.abs(delta) < 0.0005) delta = delta < 0 ? -0.0005 : 0.0005;
+    if (isFinalCandle) {
+      // Ensure the hidden candle 31 delivers a punchy, unmistakable pump or rug-pull
+      const sign = delta >= 0 ? 1 : -1;
+      const magnitude = Math.max(Math.abs(delta) * 1.6, 0.012 + randomUnit() * 0.035);
+      delta = sign * magnitude;
+    } else if (Math.abs(delta) < 0.0005) {
+      delta = delta < 0 ? -0.0005 : 0.0005;
+    }
     const open = Number(price.toPrecision(6));
     let close = Number((open * (1 + delta)).toPrecision(6));
     if (close === open) close = Number((open * (delta < 0 ? 0.999 : 1.001)).toPrecision(6));

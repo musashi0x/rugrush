@@ -30,6 +30,10 @@ const MWA_ADDRESS_B64_KEY = 'rugrush_mwa_address_b64';
 const WALLET_KIND_KEY = 'rugrush_wallet_kind';
 const USER_PROFILE_KEY = 'rugrush_user_profile';
 const DEBUG_SGT_KEY = 'rugrush_debug_sgt';
+const PRACTICE_BLITZ_KEY = 'rugrush_practice_blitz';
+
+export const IS_DEV_BUILD =
+  typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
 
 /** How long the wallet app may take to approve before the sign-in attempt is abandoned. */
 export const WALLET_APPROVAL_TIMEOUT_MS = 90_000;
@@ -62,8 +66,11 @@ export interface UseMwaAuthReturn {
   isConnecting: boolean;
   connectPhase: ConnectPhase;
   isTogglingSgt: boolean;
+  isUpdatingProfile: boolean;
   hasSeekerSgt: boolean;
   debugSgtEnabled: boolean;
+  /** Dev-only: allows playing full 60s Blitz rounds locally with 0 SOL and no wallet signing. */
+  practiceBlitzEnabled: boolean;
   error: string | null;
   /** Devnet SOL balance of the connected wallet in lamports; null until first loaded. */
   solBalanceLamports: number | null;
@@ -73,6 +80,7 @@ export interface UseMwaAuthReturn {
   /** Stops waiting on a sign-in attempt that is stuck in the wallet. */
   cancelConnect: () => void;
   toggleDebugSgt: (enabled: boolean) => Promise<void>;
+  togglePracticeBlitz: (enabled: boolean) => Promise<void>;
   refreshBalance: () => Promise<number | null>;
   /** Opens the official Solana faucet in the browser (the RPC airdrop method is closed). */
   openFaucet: () => Promise<void>;
@@ -82,6 +90,7 @@ export interface UseMwaAuthReturn {
   refreshProfile: (profile: UserProfile) => Promise<void>;
   /** Stores the session a wallet visit returned (the wallet may have issued a new token). */
   rememberWalletSession: (session: WalletSession) => Promise<void>;
+  updateCaptainName: (captainName: string | null) => Promise<UserProfile | null>;
   signOut: () => Promise<void>;
   isDeletingAccount: boolean;
   /**
@@ -146,9 +155,11 @@ export function useMwaAuth(): UseMwaAuthReturn {
   const [walletKind, setWalletKind] = useState<WalletKind>('mwa');
   const [preferredWalletKind, setPreferredWalletKind] = useState<WalletKind>('mwa');
   const [debugSgtEnabled, setDebugSgtEnabled] = useState<boolean>(false);
+  const [practiceBlitzEnabled, setPracticeBlitzEnabled] = useState<boolean>(false);
   const [isRestoring, setIsRestoring] = useState<boolean>(true);
   const [connectPhase, setConnectPhase] = useState<ConnectPhase>('idle');
   const [isTogglingSgt, setIsTogglingSgt] = useState<boolean>(false);
+  const [isUpdatingProfile, setIsUpdatingProfile] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [solBalanceLamports, setSolBalanceLamports] = useState<number | null>(null);
   const [isRefreshingBalance, setIsRefreshingBalance] = useState<boolean>(false);
@@ -196,6 +207,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
           storedProfile,
           storedDebugSgt,
           storedWalletKind,
+          storedPracticeBlitz,
         ] = await Promise.all([
           apiClient.getToken(),
           safeGetStore(MWA_AUTH_TOKEN_KEY),
@@ -203,12 +215,16 @@ export function useMwaAuth(): UseMwaAuthReturn {
           safeGetStore(USER_PROFILE_KEY),
           safeGetStore(DEBUG_SGT_KEY),
           safeGetStore(WALLET_KIND_KEY),
+          safeGetStore(PRACTICE_BLITZ_KEY),
         ]);
 
         if (!active) return;
 
         if (storedDebugSgt === '1') {
           setDebugSgtEnabled(true);
+        }
+        if (IS_DEV_BUILD && storedPracticeBlitz === '1') {
+          setPracticeBlitzEnabled(true);
         }
 
         if (storedJwt && storedProfile) {
@@ -368,6 +384,12 @@ export function useMwaAuth(): UseMwaAuthReturn {
     [debugSgtEnabled, token],
   );
 
+  const togglePracticeBlitz = useCallback(async (enabled: boolean) => {
+    const next = IS_DEV_BUILD ? enabled : false;
+    setPracticeBlitzEnabled(next);
+    await safeSetStore(PRACTICE_BLITZ_KEY, next ? '1' : '0');
+  }, []);
+
   const refreshBalance = useCallback(async (): Promise<number | null> => {
     if (!walletAddress) {
       setSolBalanceLamports(null);
@@ -440,6 +462,26 @@ export function useMwaAuth(): UseMwaAuthReturn {
     await safeSetStore(USER_PROFILE_KEY, JSON.stringify(profile));
   }, []);
 
+  const updateCaptainName = useCallback(
+    async (captainName: string | null): Promise<UserProfile | null> => {
+      if (!token) return null;
+      setIsUpdatingProfile(true);
+      setError(null);
+      try {
+        const res = await apiClient.updateProfile(captainName);
+        setUser(res.user);
+        await safeSetStore(USER_PROFILE_KEY, JSON.stringify(res.user));
+        return res.user;
+      } catch (err) {
+        setError(describeError(err, 'Could not save your Captain name. Try again.'));
+        return null;
+      } finally {
+        setIsUpdatingProfile(false);
+      }
+    },
+    [token],
+  );
+
   const signOut = useCallback(async () => {
     setError(null);
     connectAttemptRef.current += 1;
@@ -488,19 +530,23 @@ export function useMwaAuth(): UseMwaAuthReturn {
       isConnecting,
       connectPhase,
       isTogglingSgt,
+      isUpdatingProfile,
       hasSeekerSgt,
       debugSgtEnabled,
+      practiceBlitzEnabled: IS_DEV_BUILD && practiceBlitzEnabled,
       error,
       solBalanceLamports,
       isRefreshingBalance,
       connectAndSignIn,
       cancelConnect,
       toggleDebugSgt,
+      togglePracticeBlitz,
       refreshBalance,
       openFaucet,
       signLeaderboardSubmission,
       refreshProfile,
       rememberWalletSession,
+      updateCaptainName,
       signOut,
       isDeletingAccount,
       deleteAccount,
@@ -520,8 +566,10 @@ export function useMwaAuth(): UseMwaAuthReturn {
       isRefreshingBalance,
       isRestoring,
       isTogglingSgt,
+      isUpdatingProfile,
       openFaucet,
       preferredWalletKind,
+      practiceBlitzEnabled,
       refreshBalance,
       refreshProfile,
       rememberWalletSession,
@@ -529,7 +577,9 @@ export function useMwaAuth(): UseMwaAuthReturn {
       signOut,
       solBalanceLamports,
       toggleDebugSgt,
+      togglePracticeBlitz,
       token,
+      updateCaptainName,
       user,
       walletAddress,
       walletSession,

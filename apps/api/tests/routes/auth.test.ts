@@ -718,4 +718,90 @@ describe('Auth Routes', () => {
       expect(await rowsFor(env, wallet)).toMatchObject({ blitz_bets: 0 });
     });
   });
+
+  it('updates and clears captain_name via POST /api/auth/profile and propagates to leaderboard', async () => {
+    const { env, kv } = createTestEnv();
+    const wallet = createTestWallet();
+    vi.spyOn(seekerClaims, 'resolveSeekerPerk').mockResolvedValue(false);
+    vi.spyOn(skrNameService, 'lookupSkrName').mockResolvedValue(undefined);
+
+    const nonceRes = await app.request(
+      '/api/auth/nonce',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wallet_address: wallet.publicKeyBase58 }),
+      },
+      env
+    );
+    const { nonce, sign_in_payload: payload } = (await nonceRes.json()) as {
+      nonce: string;
+      sign_in_payload: SiwsPayload;
+    };
+    const verifyRes = await app.request(
+      '/api/auth/verify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wallet_address: wallet.publicKeyBase58,
+          nonce,
+          ...signSiws(wallet, payload),
+        }),
+      },
+      env
+    );
+    expect(verifyRes.status).toBe(200);
+    const { token } = (await verifyRes.json()) as { token: string };
+
+    // Reject too-short name
+    const badRes = await app.request(
+      '/api/auth/profile',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ captain_name: 'X' }),
+      },
+      env
+    );
+    expect(badRes.status).toBe(400);
+
+    // Save valid captain name & invalidate leaderboard cache
+    await kv.put('leaderboard:top50', JSON.stringify({ updated_at: Date.now(), entries: [] }), {
+      expirationTtl: 60,
+    });
+    const okRes = await app.request(
+      '/api/auth/profile',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ captain_name: '  Captain   Luffy.sol  ' }),
+      },
+      env
+    );
+    expect(okRes.status).toBe(200);
+    const okBody = (await okRes.json()) as { user: { captain_name: string | null } };
+    expect(okBody.user.captain_name).toBe('Captain Luffy.sol');
+    expect(await kv.get('leaderboard:top50')).toBeNull();
+
+    // Appears on leaderboard
+    const boardRes = await app.request('/api/leaderboard', { method: 'GET' }, env);
+    expect(boardRes.status).toBe(200);
+    const board = (await boardRes.json()) as { entries: { captain_name: string | null }[] };
+    expect(board.entries[0]?.captain_name).toBe('Captain Luffy.sol');
+
+    // Empty string clears back to null
+    const clearRes = await app.request(
+      '/api/auth/profile',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ captain_name: '   ' }),
+      },
+      env
+    );
+    expect(clearRes.status).toBe(200);
+    const clearBody = (await clearRes.json()) as { user: { captain_name: string | null } };
+    expect(clearBody.user.captain_name).toBeNull();
+  });
 });

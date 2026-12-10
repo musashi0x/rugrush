@@ -1,5 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
-import type { BlitzToken, Direction } from '../types/api';
+import type { BlitzDurationSeconds, BlitzToken, Direction } from '../types/api';
 
 /**
  * Survives app restarts, tab switches and lost responses during a Blitz round.
@@ -14,6 +14,7 @@ export interface PendingWager {
   walletAddress: string;
   direction: Direction;
   token: BlitzToken;
+  durationSeconds?: BlitzDurationSeconds;
   lastValidBlockHeight: number | null;
   createdAt: number;
   /** Last reason the server refused it, if any (shown in the recovery banner). */
@@ -25,6 +26,8 @@ export interface StoredRound {
   walletAddress: string;
   entryPrice: number;
   expiresAt: number;
+  durationSeconds?: BlitzDurationSeconds;
+  rugHunterBonus?: boolean;
   seekerMultiplier: 1 | 2;
   direction: Direction;
   token: BlitzToken;

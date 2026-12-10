@@ -1,0 +1,40 @@
+# VCS & OS
+.git
+.gitignore
+.DS_Store
+
+# Dependencies & caches (installed fresh inside image)
+node_modules
+apps/*/node_modules
+.wrangler
+apps/api/.wrangler
+apps/api/dist
+dist
+.expo
+apps/mobile/.expo
+*.tsbuildinfo
+*.log
+
+# Secrets & keystores (never bake into images; mounted at runtime)
+.env
+.env.*
+apps/*/.env
+apps/*/.env.*
+.dev.vars
+.dev.vars.*
+apps/*/.dev.vars
+apps/*/.dev.vars.*
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Unused workspace files for API build context (keep apps/mobile/package.json for npm workspaces)
+apps/mobile/*
+!apps/mobile/package.json
+openspec
+*.docx
+README.md
+apps/*/README.md

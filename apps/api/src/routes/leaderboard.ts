@@ -53,7 +53,7 @@ leaderboardRoutes.get('/', optionalAuth, async (c) => {
 
   if (!cached) {
     const rows = await c.env.DB.prepare(
-      `SELECT wallet_address, has_seeker_sgt, total_points, current_streak, best_streak, wins, losses, skr_name
+      `SELECT wallet_address, captain_name, has_seeker_sgt, total_points, current_streak, best_streak, wins, losses, skr_name
        FROM users
        ORDER BY total_points DESC, best_streak DESC, created_at ASC
        LIMIT 50`
@@ -62,6 +62,7 @@ leaderboardRoutes.get('/', optionalAuth, async (c) => {
     const entries: LeaderboardEntry[] = (rows.results ?? []).map((row, idx) => ({
       rank: idx + 1,
       wallet_address: row.wallet_address,
+      captain_name: row.captain_name ?? null,
       has_seeker_sgt: row.has_seeker_sgt === 1 ? 1 : 0,
       total_points: Number(row.total_points ?? 0),
       current_streak: Number(row.current_streak ?? 0),
@@ -98,6 +99,7 @@ leaderboardRoutes.get('/', optionalAuth, async (c) => {
         callerRank = {
           rank,
           wallet_address: callerRow.wallet_address,
+          captain_name: callerRow.captain_name ?? null,
           has_seeker_sgt: callerRow.has_seeker_sgt === 1 ? 1 : 0,
           total_points: Number(callerRow.total_points ?? 0),
           current_streak: Number(callerRow.current_streak ?? 0),
@@ -226,20 +228,25 @@ leaderboardRoutes.post('/submit', requireAuth, async (c) => {
        AND resolved_at IS NOT NULL
        AND user_guess IS NOT NULL
        AND wallet_address IS NULL
-     RETURNING id, is_correct, created_at`
+     RETURNING id, is_correct, created_at, points_awarded`
   )
     .bind(walletAddress, sessionId)
-    .all<Pick<ArcadeRoundRow, 'id' | 'is_correct' | 'created_at'>>();
+    .all<Pick<ArcadeRoundRow, 'id' | 'is_correct' | 'created_at' | 'points_awarded'>>();
 
   const claimedRounds = [...(claimed.results ?? [])].sort(
     (a, b) => Number(a.created_at) - Number(b.created_at)
   );
 
-  // Reconcile chronologically: wins extend the streak, losses reset it.
+  // Reconcile chronologically: wins extend the streak (preserving any Overdrive + Snap Call
+  // pre-SGT points recorded on the round), losses reset it.
   for (const round of claimedRounds) {
     roundsCredited += 1;
     if (round.is_correct === 1) {
-      pointsCredited += 50 * multiplier;
+      const basePoints =
+        typeof round.points_awarded === 'number' && round.points_awarded > 0
+          ? round.points_awarded
+          : 50;
+      pointsCredited += basePoints * multiplier;
       currentStreak += 1;
       bestStreak = Math.max(bestStreak, currentStreak);
       winsAdded += 1;

@@ -26,19 +26,73 @@ import type {
   AppEnv,
   Bindings,
   BlitzBetRow,
+  BlitzDurationSeconds,
   BlitzStatus,
   Direction,
   PayoutState,
+  TokenSecurityInfo,
+  TrendingPoolsPayload,
   UserRow,
 } from '../types';
 
 const VOLATILITY_ALERT_THRESHOLD_PCT = 15;
 const VOLATILITY_COOLDOWN_SECONDS = 300;
 const SETTLE_LOCK_TTL_SECONDS = 60;
-const ROUND_DURATION_MS = 60_000;
+const ALLOWED_BLITZ_DURATIONS = new Set<number>([3, 5, 15, 30, 60]);
+const DEFAULT_BLITZ_DURATION_SECONDS: BlitzDurationSeconds = 5;
+const RUG_HUNTER_MULTIPLIER = 1.5;
 const CLAIM_PREFIX = 'PENDING:';
 /** A claim older than this belongs to a settle attempt that died; it is safe to take over. */
 const CLAIM_STALE_MS = 90_000;
+
+/**
+ * Checks whether a cached token carries rug-risk signals (active authority, high whale
+ * concentration, or shallow liquidity). Only DUMP calls on flagged tokens earn Rug Hunter Bonus.
+ */
+async function evaluateRugHunterEligible(
+  env: Bindings,
+  tokenAddress: string,
+  direction: Direction
+): Promise<boolean> {
+  if (direction !== 'DUMP') return false;
+
+  // 1. Check cached trending pools (contains liquidity + security flags)
+  for (const key of ['cg:trending_pools:solana', 'cg:trending_pools:solana:stale']) {
+    try {
+      const raw = await env.CACHE.get(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as TrendingPoolsPayload;
+      const match = parsed.tokens?.find((t) => t.token_address === tokenAddress);
+      if (match) {
+        return (
+          !match.mint_authority_revoked ||
+          !match.freeze_authority_revoked ||
+          match.top_10_holders_pct > 35 ||
+          match.liquidity_usd < 25_000
+        );
+      }
+    } catch {
+      // Ignore malformed cache entry
+    }
+  }
+
+  // 2. Fall back to cached token security info if available
+  try {
+    const rawInfo = await env.CACHE.get(`cg:token_info:solana:${tokenAddress}`);
+    if (rawInfo) {
+      const info = JSON.parse(rawInfo) as Partial<TokenSecurityInfo>;
+      return (
+        info.mint_authority_revoked === false ||
+        info.freeze_authority_revoked === false ||
+        (typeof info.top_10_holders_pct === 'number' && info.top_10_holders_pct > 35)
+      );
+    }
+  } catch {
+    // Ignore malformed cache entry
+  }
+
+  return false;
+}
 
 function scheduleBackgroundTask(c: Context<AppEnv>, promise: Promise<unknown>): void {
   try {
@@ -57,6 +111,7 @@ export interface SettlementResponse {
   /** null: nothing owed. SENT: payout signed/queued, not yet confirmed. CONFIRMED: landed on-chain. */
   payout_state: PayoutState | null;
   points_awarded: number;
+  rug_hunter_bonus: boolean;
   current_streak: number;
   best_streak: number;
   /** The player's total after this bet, so the app can show it without adding points itself. */
@@ -113,6 +168,7 @@ async function settledResponse(env: Bindings, bet: BlitzBetRow): Promise<Settlem
     payout_tx_sig: isClaimToken(bet.payout_tx_sig) ? null : bet.payout_tx_sig,
     payout_state: bet.payout_state ?? null,
     points_awarded: bet.points_awarded,
+    rug_hunter_bonus: bet.rug_hunter_bonus === 1,
     ...(await readUserStats(env, bet.wallet_address)),
     server_time: Date.now(),
   };
@@ -226,7 +282,11 @@ export async function settleSingleBet(
     const isTie = exitPrice === bet.entry_price;
 
     nextStatus = isWin ? 'WON' : isTie ? 'TIE' : 'LOST';
-    pointsAwarded = nextStatus === 'WON' ? 100 * seekerMultiplier : 0;
+    const hasRugHunterBonus = bet.rug_hunter_bonus === 1;
+    pointsAwarded =
+      nextStatus === 'WON'
+        ? Math.round(100 * seekerMultiplier * (hasRugHunterBonus ? RUG_HUNTER_MULTIPLIER : 1))
+        : 0;
 
     const payoutLamports =
       nextStatus === 'WON' ? WIN_PAYOUT_LAMPORTS : nextStatus === 'TIE' ? TIE_REFUND_LAMPORTS : 0;
@@ -331,6 +391,7 @@ export async function settleSingleBet(
       payout_tx_sig: prepared?.signature ?? null,
       payout_state: payoutState,
       points_awarded: pointsAwarded,
+      rug_hunter_bonus: hasRugHunterBonus,
       ...(await readUserStats(env, bet.wallet_address)),
       server_time: Date.now(),
     };
@@ -585,6 +646,8 @@ async function existingBetResponse(
       bet_id: existing.id,
       entry_price: existing.entry_price,
       expires_at: existing.expires_at,
+      duration_seconds: Number(existing.duration_seconds ?? DEFAULT_BLITZ_DURATION_SECONDS),
+      rug_hunter_bonus: existing.rug_hunter_bonus === 1,
       seeker_multiplier: hasSgt ? 2 : 1,
       server_time: Date.now(),
       status: existing.status,
@@ -601,6 +664,7 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
     token_symbol?: unknown;
     direction?: unknown;
     bet_tx_sig?: unknown;
+    duration_seconds?: unknown;
     debug_sgt?: unknown;
   };
   try {
@@ -617,6 +681,15 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
   const betTxSig =
     typeof body?.bet_tx_sig === 'string' ? body.bet_tx_sig.trim() : '';
   const debugSgt = typeof body?.debug_sgt === 'boolean' ? body.debug_sgt : false;
+
+  let durationSeconds: BlitzDurationSeconds = DEFAULT_BLITZ_DURATION_SECONDS;
+  if (body?.duration_seconds !== undefined) {
+    const rawDuration = Number(body.duration_seconds);
+    if (!Number.isInteger(rawDuration) || !ALLOWED_BLITZ_DURATIONS.has(rawDuration)) {
+      return c.json({ error: 'duration_seconds must be 3, 5, 15, 30, or 60' }, 400);
+    }
+    durationSeconds = rawDuration as BlitzDurationSeconds;
+  }
 
   if (
     !isValidSolanaAddress(tokenAddress) ||
@@ -690,14 +763,21 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
 
   const betId = crypto.randomUUID();
   const createdAt = Date.now();
-  const expiresAt = createdAt + ROUND_DURATION_MS;
+  const expiresAt = createdAt + durationSeconds * 1000;
+  const rugHunterEligible = await evaluateRugHunterEligible(
+    c.env,
+    tokenAddress,
+    direction as Direction
+  );
+  const rugHunterInt = rugHunterEligible ? 1 : 0;
 
   try {
     await c.env.DB.prepare(
       `INSERT INTO blitz_bets (
          id, wallet_address, token_address, token_symbol, direction,
-         amount_lamports, entry_price, bet_tx_sig, status, points_awarded, created_at, expires_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?)`
+         amount_lamports, entry_price, bet_tx_sig, status, points_awarded,
+         created_at, expires_at, duration_seconds, rug_hunter_bonus
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?, ?, ?)`
     )
       .bind(
         betId,
@@ -709,7 +789,9 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
         entryPrice,
         betTxSig,
         createdAt,
-        expiresAt
+        expiresAt,
+        durationSeconds,
+        rugHunterInt
       )
       .run();
   } catch (err) {
@@ -730,6 +812,8 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
       bet_id: betId,
       entry_price: entryPrice,
       expires_at: expiresAt,
+      duration_seconds: durationSeconds,
+      rug_hunter_bonus: rugHunterEligible,
       seeker_multiplier: seekerMultiplier,
       server_time: Date.now(),
     },

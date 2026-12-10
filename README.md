@@ -26,133 +26,104 @@ Every commit in this repository dates from 9 December 2026 onward (`git log --re
 
 ## Table of Contents
 
-1. [Overview & Dual-Mode Gameplay](#overview--dual-mode-gameplay)
-2. [Architecture & Monorepo Structure](#architecture--monorepo-structure)
-3. [How CoinGecko API is used](#how-coingecko-api-is-used)
-4. [How Solana Mobile is used](#how-solana-mobile-is-used)
-5. [Security Boundary](#security-boundary)
-6. [Local Setup](#local-setup)
-7. [Verification & Release APK Commands](#verification--release-apk-commands)
-8. [Art Assets](#art-assets)
+1. [How to Play](#how-to-play)
+2. [Architecture](#architecture)
+3. [Art & Visual Style](#art--visual-style)
+4. [How CoinGecko API is used](#how-coingecko-api-is-used)
+5. [How Solana Mobile is used](#how-solana-mobile-is-used)
+6. [Security Boundary](#security-boundary)
+7. [Local Setup](#local-setup)
+8. [Verification & Release APK Commands](#verification--release-apk-commands)
 9. [Known Limitations](#known-limitations)
 
 ---
 
-## Overview & Dual-Mode Gameplay
+## How to Play
 
-RugRush uses an **anime pirate** cel-shaded UI (`#0B1020` Abyssal Sea, `#161E35` Pirate Hull, `#F4E4BC` Parchment, `#FFB800` Treasure Gold, `#00E5A0` Sea-Devil Emerald, `#FF3358` Kraken Crimson, `#9945FF` Seeker Haki Violet) while keeping all REST payloads and on-chain SPL Memo payloads strictly canonical (`PUMP` / `DUMP`, `ACTIVE` / `WON` / `LOST` / `TIE`).
+RugRush is an anime pirate crypto prediction arcade built for **Solana Mobile / Seeker**. Browse cel-shaded wanted posters of trending Solana tokens, make a quick **PUMP** or **DUMP** call, and climb the Grand Line Bounty Board.
+
+![How to Play RugRush](docs/diagrams/how-to-play.png)
+
+> Editable diagram source: [`docs/diagrams/how-to-play.excalidraw`](docs/diagrams/how-to-play.excalidraw)
 
 ### Mode A — Live 60s Blitz (`BlitzScreen`)
-- Swipe a cel-shaded wanted-poster token card **RIGHT (`PUMP`)** or **LEFT (`DUMP`)** (or tap quick action buttons) to wager **0.05 SOL** (`50_000_000` lamports) on Solana Devnet via Mobile Wallet Adapter (MWA).
-- Displays CoinGecko on-chain telemetry: live USD price, 5m `%` change, pool liquidity, 5m buys vs. sells, Top-10 holder concentration, and Solana Mint / Freeze authority revocation badges.
-- Polls live token price every **3s** on a live sparkline chart during the 60-second countdown with final-5s heartbeat haptics. The countdown runs on **server time** (every API response carries `server_time`), so a phone with a wrong clock still sees a true 60s round.
-- Settles **server-side at the moment the round expires** (Durable Object alarm, no client call needed) against live CoinGecko spot pricing (`<= 2s` timeout, bypassing KV cache):
-  - **WIN**: Vault sends **0.095 SOL** (`95_000_000` lamports) + `100 × multiplier` bounty points and increments streak.
-  - **TIE**: Vault refunds **0.05 SOL** (`50_000_000` lamports); streak unchanged.
-  - **LOSS**: Streak resets to `0`.
-- The result is shown immediately; the payout line on the settlement scroll moves from *on its way* to *confirmed on Devnet* (`payout_state`: `SENT` → `CONFIRMED`).
-- A wager whose transaction landed but could not be registered (network drop, app killed) is kept in `expo-secure-store` and re-submitted with the same signature until the server accepts it — the stake is never silently lost.
-- **Shake-to-Skip**: Shake the phone (accelerometer X/Y threshold + 1s debounce) to cycle to the next trending pool without placing a wager.
+- Swipe a wanted-poster token card **RIGHT (`PUMP`)** or **LEFT (`DUMP`)** (or tap quick action buttons) to stake **0.05 SOL** (`50_000_000` lamports) on Solana Devnet via Mobile Wallet Adapter (MWA).
+- Tap **Spyglass X-Ray** before swiping to inspect CoinGecko on-chain rug-safety telemetry: live USD price, 5m `%` change, pool liquidity, 5m buys vs. sells, Top-10 holder concentration, and Solana Mint / Freeze authority revocation badges.
+- **Shake-to-Skip**: Shake the phone to cycle to the next trending token without placing a wager.
+- Watch the live sparkline chart update every **3s** during the 60-second countdown (synced to server time) with final-5s heartbeat haptics.
+- When time runs out, the server settles automatically against live CoinGecko spot pricing — no extra tap needed. Pending wagers survive network drops or app restarts via `expo-secure-store`, so a confirmed stake is never lost.
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="apps/mobile/assets/art/modal-win.png" alt="Blitz Win Treasure Chest" width="240" /><br />
+      <strong>WIN</strong><br />
+      Vault auto-sends <strong>0.095 SOL</strong><br />
+      + <code>100 × multiplier</code> pts &amp; streak +1
+    </td>
+    <td align="center" width="33%">
+      <img src="apps/mobile/assets/art/modal-tie.png" alt="Blitz Tie Horizon" width="240" /><br />
+      <strong>TIE</strong><br />
+      Vault refunds <strong>0.05 SOL</strong><br />
+      Streak stays unchanged
+    </td>
+    <td align="center" width="33%">
+      <img src="apps/mobile/assets/art/modal-loss.png" alt="Blitz Loss Shipwreck" width="240" /><br />
+      <strong>LOSS</strong><br />
+      Round forfeited<br />
+      Streak resets to <code>0</code>
+    </td>
+  </tr>
+</table>
 
 ### Mode B — Blind Chart Arcade (`ArcadeScreen`)
-- Fetches **30 anonymized OHLCV candles** (`1m` or `15m`) with token identity and real Unix timestamps stripped server-side.
-- Gives players a **10-second** nautical compass timer to predict whether hidden **Candle 31** closes `PUMP` (above Candle 30) or `DUMP` (below Candle 30). The deadline is enforced by the server (10s + 5s network grace; later guesses get `410`).
-- Candle 31 never leaves the server before the guess: each round is a random 31-candle window cut from a longer series, with prices rebased so the window cannot be matched against a public chart.
-- Animates a wanted-poster identity & `%` delta reveal (`+50 × multiplier` points per correct call).
-- Works both **signed-in** (live D1 credit) and **as a guest**: guest rounds share a server-issued `session_id`, and one MWA Ed25519 signature later credits the **whole session** — wins and losses, in order — so winning rounds cannot be cherry-picked.
+- Study **30 anonymized OHLCV candles** (`1m` or `15m`) with the token name, real prices, and timestamps stripped server-side so charts cannot be looked up.
+- Beat the **10-second** compass timer to predict whether hidden **Candle 31** closes **PUMP** (above Candle 30) or **DUMP** (below Candle 30). Candle 31 never leaves the server until your guess is locked in.
+- Watch the wanted-poster identity & `%` delta reveal (`+50 × multiplier` points per correct call).
+- Play **signed-in** (live credit) or **as a guest**: guest rounds share a server-issued session, and one MWA wallet signature later credits the entire session in order so winning rounds cannot be cherry-picked.
 
 ### Grand Line Bounty Board (`LeaderboardScreen`)
-- Displays the Top 50 players ranked by `total_points` (`60s` KV cache, invalidated on every score mutation), Seeker SGT `2X` badges, win/loss records, best streaks, and a pinned caller rank card.
+- Tracks the **Top 50** captains ranked by total bounty points, win/loss records, best streaks, a pinned personal rank card, and **Seeker SGT `2X`** perk badges.
 
 ---
 
-## Architecture & Monorepo Structure
+## Architecture
 
-```
-+-----------------------------------------------------------------------+
-|  apps/mobile  (Expo React Native 0.88.0 + TypeScript + Android Native)|
-|  - MWA 2.0 SIWS Auth & 0.05 SOL + SPL Memo Transactions               |
-|  - Reanimated / Gesture Handler Swipe Physics, Haptics, Accelerometer |
-|  - Encrypted JWT storage (expo-secure-store)                          |
-+-----------------------------------+-----------------------------------+
-                                    | HTTPS / JSON (Bearer JWT)
-                                    v
-+-----------------------------------------------------------------------+
-|  apps/api  (Cloudflare Workers + Hono + TypeScript)                   |
-|  - Routes: /api/auth/*, /api/blitz/*, /api/arcade/*, /api/leaderboard |
-|  - Durable Object BetSettler: alarm settles each bet at its expiry    |
-|  - Cron Trigger (* * * * *): fallback sweep + payout reconciliation   |
-|  - Bindings: D1 (DB: rugrush-db), KV (CACHE), DO (SETTLER)            |
-+------------------+----------------------------------+-----------------+
-                   | x-cg-pro-api-key (Workers Secret) | @solana/web3.js
-                   v                                  v
-+----------------------------------+  +---------------------------------+
-|  CoinGecko Pro On-Chain API      |  |  Solana Devnet RPC & Vault      |
-|  pro-api.coingecko.com/api/v3    |  |  - getParsedTransaction verify  |
-|  - trending_pools, token info,   |  |  - SPL & Token-2022 SGT checks  |
-|    token_price, pool ohlcv       |  |  - Vault 0.095 / 0.05 SOL send  |
-+----------------------------------+  +---------------------------------+
-                   |
-                   v
-+----------------------------------+
-|  Expo Push API                   |
-|  exp.host/--/api/v2/push/send    |
-|  - Blitz settlement & >15% 5m    |
-|    volatility alerts             |
-+----------------------------------+
+![How RugRush Works](docs/diagrams/architecture.png)
+
+> Editable diagram source: [`docs/diagrams/architecture.excalidraw`](docs/diagrams/architecture.excalidraw)
+
+This monorepo is split into two packages:
+- **`apps/mobile`** — Native Android / Solana Seeker app (Expo React Native + TypeScript) handling swipe physics, haptics, shake-to-skip, and MWA wallet signing.
+- **`apps/api`** — Cloudflare Workers + Hono backend acting as the fair referee: serves cached CoinGecko market data, enforces round timers, settles wagers automatically via Durable Objects, triggers Solana Vault payouts, and sends Expo push alerts.
+
+---
+
+## Art & Visual Style
+
+RugRush uses a custom **anime pirate** cel-shaded visual system (`#0B1020` Abyssal Sea, `#161E35` Pirate Hull, `#F4E4BC` Parchment, `#FFB800` Treasure Gold, `#00E5A0` Sea-Devil Emerald, `#FF3358` Kraken Crimson, `#9945FF` Seeker Haki Violet). All art is drawn procedurally (no image model) by Python scripts in `apps/mobile/art-src/` using [`claude-drawing`](https://github.com/cloveric/claude-drawing-skill).
+
+![RugRush Art Assets Contact Sheet](apps/mobile/assets/art/contact-sheet.png)
+
+- **Frame-by-frame sprite sheets** (not tweened bitmaps): `gen_sprites_ui.py` draws HUD & control animations (doubloon, streak flame, tab icons, fuse spark, powder keg, hourglass, ship, helm loader, flag, PUMP flare, DUMP anchor, spyglass); `gen_sprites_fx.py` draws scenes & effects (win/loss/tie/timeout scenes, verdict stamps, fog over candle 31, the tab-change swash: foam front, crest and light on the water, waterline strip) plus static textures; `gen_sprites_intro.py` draws the opening sequence (the coin rolls in, the straw hat lands and it becomes the logo, the logo dives), which `IntroScene` plays over the native splash (a tap skips it; with system animations off it is a still logo and a cut); `gen_sprites_login.py` draws the sign-in screen's backdrop (the logo riding a swell, a turning sunburst, a twinkling star).
+- `sprite_common.py` packs frames into `apps/mobile/assets/art/sprites/<name>.png` + `<name>.json` (frame size, grid, fps, loop / intro frames, and an optional per-frame `track` that pans the whole cel across the screen), and `build_sprites_ts.py` builds `src/components/art/sprites.ts` (never edit `sprites.ts` by hand).
+- Bundled Google Fonts under SIL OFL (`apps/mobile/assets/fonts/OFL-*.txt`): **Alfa Slab One** for titles and **Barlow / Barlow Condensed** for text and numbers.
+
+<details>
+<summary>Regenerate sprite sheets &amp; TypeScript manifest</summary>
+
+```bash
+cd apps/mobile/art-src
+# Expects the skill library at ~/.claude/skills/claude-drawing/lib (or set CLAUDE_DRAWING_LIB)
+python3 gen_sprites_ui.py          # or: python3 gen_sprites_ui.py coin-spin
+python3 gen_sprites_fx.py          # or: python3 gen_sprites_fx.py scene-win
+python3 gen_sprites_intro.py       # or: python3 gen_sprites_intro.py intro-crown
+python3 gen_sprites_login.py       # or: python3 gen_sprites_login.py login-logo
+python3 build_sprites_ts.py        # regenerate the TypeScript manifest
+RR_PREVIEW_DIR=/tmp/rr python3 gen_sprites_ui.py   # also writes a GIF and frame strip per sprite
 ```
 
-### Repository Layout
-
-```
-.
-├── package.json                                  # Root npm workspaces & scripts
-├── .env.example                                  # Non-sensitive env template
-├── README.md
-├── apps/
-│   ├── api/                                      # Cloudflare Workers Hono backend
-│   │   ├── wrangler.toml                         # DB (rugrush-db), CACHE KV, SETTLER DO, cron trigger
-│   │   ├── .dev.vars.example                     # Template for local secrets (.dev.vars is gitignored)
-│   │   ├── migrations/0001_init.sql              # users, blitz_bets, arcade_rounds + indexes
-│   │   ├── migrations/0002_payout_state_and_arcade_sessions.sql
-│   │   ├── src/
-│   │   │   ├── index.ts                          # Hono app, CORS, routes, scheduled() sweep
-│   │   │   ├── settler.ts                        # BetSettler Durable Object (settle at expiry)
-│   │   │   ├── types.ts                          # Bindings, DTOs, D1 row types
-│   │   │   ├── middleware/auth.ts                # HS256 JWT verification (requireAuth/optionalAuth)
-│   │   │   ├── routes/{auth,blitz,arcade,leaderboard}.ts
-│   │   │   ├── routes/site.ts                    # Public landing page, /privacy and /terms
-│   │   │   └── services/{coingecko,solana,notifications}.ts
-│   │   └── tests/                                # Vitest unit & route suites
-│   └── mobile/                                   # Expo React Native Android app
-│       ├── index.js                              # Loads ./polyfill before registerRootComponent(App)
-│       ├── polyfill.js                           # react-native-get-random-values, Buffer, quick-crypto
-│       ├── metro.config.js                       # Buffer resolver & isolated Metro cache
-│       ├── app.json                              # com.rugrush.app Android config & Expo plugins
-│       ├── android/                              # Generated via expo prebuild --platform android
-│       ├── assets/art/                           # Procedurally drawn textures; sprites/ holds the animation sheets
-│       ├── assets/fonts/                         # Alfa Slab One, Barlow, Barlow Condensed (OFL)
-│       ├── art-src/                              # Python generators for assets/art (see Art Assets)
-│       ├── src/
-│       │   ├── App.tsx                           # Tab navigation, wave-wipe transition & MwaAuthProvider
-│       │   ├── config/env.ts                     # EXPO_PUBLIC_* & Solana constants
-│       │   ├── theme/pirateTheme.ts              # Anime pirate cel-shaded design tokens
-│       │   ├── services/apiClient.ts             # Typed REST client, timeouts, SecureStore JWT injection
-│       │   ├── services/serverClock.ts           # Device-vs-server clock offset for countdowns
-│       │   ├── services/solanaRpc.ts             # Shared Connection, balance, HTTP signature polling
-│       │   ├── services/errors.ts                # Player-facing error messages, timeouts
-│       │   ├── services/{blitzSession,arcadeSession}.ts  # Persisted pending wager / round / guest session
-│       │   ├── hooks/{useMwaAuth,useBlitzBet,useShakeToSkip}.ts
-│       │   ├── components/{CoinGeckoAttribution,SwipeCard,FuseTimer,TabBar}.tsx
-│       │   ├── components/charts/                # PriceVoyage (live round), SealedCandles (arcade), chartData
-│       │   ├── components/ui/                    # ChunkyButton, DuelBar, ScreenHeader, LedgerRow
-│       │   ├── components/{IntroScene.tsx,introSequence.ts}  # Opening sequence and its state machine
-│       │   ├── components/art/                   # Sprite player, sprites.ts manifest, ScrollCard, WaveWipe, Tiled
-│       │   ├── navigation/stage.ts               # Which screen fills the stage (Crew without a wallet is sign-in)
-│       │   └── screens/{LoginScreen,ConnectScreen,BlitzScreen,ArcadeScreen,LeaderboardScreen}.tsx
-│       └── __tests__/                            # Vitest mobile client, gameplay & resilience unit tests
-└── openspec/changes/build-rugrush-mvp/           # OpenSpec proposal, design, specs & tasks
-```
+</details>
 
 ---
 
@@ -351,28 +322,6 @@ Verify end-to-end on device:
 Fake Wallet notes:
 - Its authorize screen shows **Status: Verification failed**. That is the wallet failing to verify the dapp identity URI (`https://rugrush.app`) against a Digital Asset Links file on that domain; it is cosmetic for testing and can only be fixed by hosting `/.well-known/assetlinks.json` on a domain the project owns.
 - It creates a **new account on every fresh authorization**. Signing out and back in therefore yields a new, empty wallet; real wallets keep the same account.
-
----
-
-## Art Assets
-
-All art is drawn procedurally (no image model) by the Python scripts in `apps/mobile/art-src/`, using the [`claude-drawing`](https://github.com/cloveric/claude-drawing-skill) skill library.
-
-- **Animations are frame-by-frame sprite sheets**, not tweened bitmaps: every frame is a separate drawing (anticipation, squash and stretch, smears, overshoot). `gen_sprites_ui.py` draws the HUD and control sprites (spinning doubloon, streak flame, tab icons, fuse spark, powder keg, hourglass, ship, helm loader, flag, PUMP flare, DUMP anchor, spyglass); `gen_sprites_fx.py` draws the scenes and effects (win / loss / tie / timeout scenes, verdict stamps, fog over candle 31, breaking-wave transition, waterline strip) plus the static textures (sea-chart background, rope, pin, wax seal); `gen_sprites_intro.py` draws the opening sequence (`intro-roll`: the coin rolls in and settles, `intro-crown`: the straw hat lands and it becomes the logo, `intro-plunge`: the logo dives), which `IntroScene` plays over the plain navy native splash before the breaking wave lifts on the Arcade screen. A tap skips it; with system animations off it is a still logo and a cut. `gen_sprites_login.py` draws the sign-in screen's backdrop (`login-logo`: the logo riding a swell, `login-rays`: a sunburst turning behind it, `login-twinkle`: a star).
-- `sprite_common.py` packs frames into `assets/art/sprites/<name>.png` + `<name>.json` (frame size, grid, fps, loop / intro frames, and an optional per-frame `track` that pans the whole cel across the screen, so a coin rolling in from off-screen still fits a small cell), and `build_sprites_ts.py` turns those sidecars into `src/components/art/sprites.ts`. The `<Sprite>` component steps through the sheet one cell at a time on the UI thread.
-
-```bash
-cd apps/mobile/art-src
-# Expects the skill library at ~/.claude/skills/claude-drawing/lib (or set CLAUDE_DRAWING_LIB)
-python3 gen_sprites_ui.py          # or: python3 gen_sprites_ui.py coin-spin
-python3 gen_sprites_fx.py          # or: python3 gen_sprites_fx.py scene-win
-python3 gen_sprites_intro.py       # or: python3 gen_sprites_intro.py intro-crown
-python3 gen_sprites_login.py       # or: python3 gen_sprites_login.py login-logo
-python3 build_sprites_ts.py        # regenerate the TypeScript manifest (never edit sprites.ts by hand)
-RR_PREVIEW_DIR=/tmp/rr python3 gen_sprites_ui.py   # also writes a GIF and a frame strip per sprite
-```
-
-Typefaces are bundled from Google Fonts under the SIL Open Font License (`apps/mobile/assets/fonts/OFL-*.txt`): **Alfa Slab One** for titles and **Barlow / Barlow Condensed** for text and numbers.
 
 ---
 

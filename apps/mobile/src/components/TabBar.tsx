@@ -20,6 +20,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import * as Haptics from 'expo-haptics';
 import { pirateTheme } from '../theme/pirateTheme';
 import { Sprite, spriteHeight } from './art/Sprite';
 import { type SpriteName } from './art/sprites';
@@ -41,7 +42,7 @@ const LAP_MS = 3400;
 const PARK_MS = 380;
 /** How far the dock's fill runs on below the bar, in dp. */
 const DOCK_SPILL = 48;
-const ACTIVE_RAISE = 6;
+const ACTIVE_RAISE = 4;
 /**
  * The fringe of foam behind the front: where its line of foam lies against the front's, in dp
  * (their drawings put it 0.6 dp lower), how far ahead it laps at rest, and how far ahead it is
@@ -301,7 +302,7 @@ export function TabBar<T extends string>({
       {/* Where the foam lies at rest, above the dock */}
       <View pointerEvents="none" style={{ height: LIP }} />
       <View
-        style={[styles.dock, { paddingBottom: Math.max(bottomInset, 6) }]}
+        style={[styles.dock, { paddingBottom: Math.max(bottomInset - 2, 4) }]}
         accessibilityRole="tablist"
       >
         {/* The shallow water behind the foam deepening into the hull colour under the icons */}
@@ -319,26 +320,29 @@ export function TabBar<T extends string>({
         </View>
         {/* ...and on past the bottom of the bar, so none of the water behind shows below it */}
         <View pointerEvents="none" style={styles.dockSpill} />
-        {tabs.map((tab, index) => {
-          const active = tab.id === selected;
-          return (
-            <TabButton
-              key={tab.id}
-              tab={tab}
-              index={index}
-              tappedIndex={tappedIndex}
-              active={active}
-              playSeq={playSeq}
-              tide={tide}
-              badgeColor={badge && badge.tab === tab.id ? badge.color : null}
-              onPress={() => {
-                if (active) return;
-                setPlaySeq((n) => n + 1);
-                onSelect(tab.id);
-              }}
-            />
-          );
-        })}
+        <View style={styles.dockInner}>
+          {tabs.map((tab, index) => {
+            const active = tab.id === selected;
+            return (
+              <TabButton
+                key={tab.id}
+                tab={tab}
+                index={index}
+                tappedIndex={tappedIndex}
+                active={active}
+                playSeq={playSeq}
+                tide={tide}
+                badgeColor={badge && badge.tab === tab.id ? badge.color : null}
+                onPress={() => {
+                  if (active) return;
+                  void Haptics.selectionAsync().catch(() => {});
+                  setPlaySeq((n) => n + 1);
+                  onSelect(tab.id);
+                }}
+              />
+            );
+          })}
+        </View>
       </View>
     </Animated.View>
   );
@@ -388,13 +392,14 @@ function TabButton<T extends string>({
     >
       <Animated.View style={[styles.iconBox, bobStyle]}>
         {active ? (
-          <Sprite name={tab.sprite} width={38} playKey={playSeq} />
+          <Sprite name={tab.sprite} width={30} playKey={playSeq} />
         ) : (
-          <Sprite name={tab.sprite} width={30} frame={0} style={styles.iconIdle} />
+          <Sprite name={tab.sprite} width={24} frame={0} style={styles.iconIdle} />
         )}
         {badgeColor ? <View style={[styles.badge, { backgroundColor: badgeColor }]} /> : null}
       </Animated.View>
       <Text style={[styles.label, active && styles.labelActive]}>{tab.label}</Text>
+      <View style={[styles.keel, active && styles.keelActive]} />
     </Pressable>
   );
 }
@@ -419,8 +424,13 @@ const styles = StyleSheet.create({
     opacity: RIPPLE_OPACITY,
   },
   dock: {
+    paddingTop: 0,
+    alignItems: 'center',
+  },
+  dockInner: {
     flexDirection: 'row',
-    paddingTop: 2,
+    width: '100%',
+    maxWidth: 540,
   },
   dockFill: {
     position: 'absolute',
@@ -442,30 +452,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: 1,
-    paddingBottom: 4,
+    paddingBottom: 1,
   },
   iconBox: {
-    height: 40,
+    height: 30,
     alignItems: 'center',
     justifyContent: 'flex-end',
   },
   iconIdle: {
-    opacity: 0.5,
+    opacity: 0.52,
   },
   badge: {
     position: 'absolute',
-    top: 4,
-    right: -6,
-    width: 9,
-    height: 9,
-    borderRadius: 5,
+    top: 2,
+    right: -5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     borderWidth: 1.5,
     borderColor: colors.ink,
   },
   label: {
     ...type.label,
-    fontSize: 12,
-    lineHeight: 15,
+    fontSize: 10.5,
+    lineHeight: 13,
     color: colors.slate,
   },
   labelActive: {
@@ -481,5 +491,15 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
+  },
+  keel: {
+    width: 20,
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: 'transparent',
+    marginTop: 1,
+  },
+  keelActive: {
+    backgroundColor: colors.treasureGold,
   },
 });

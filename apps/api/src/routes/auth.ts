@@ -39,6 +39,7 @@ export async function purgeExpiredNonces(env: Bindings): Promise<number> {
 function toUserProfile(row: UserRow): UserProfile {
   return {
     wallet_address: row.wallet_address,
+    captain_name: row.captain_name ?? null,
     has_seeker_sgt: row.has_seeker_sgt === 1 ? 1 : 0,
     current_streak: Number(row.current_streak ?? 0),
     best_streak: Number(row.best_streak ?? 0),
@@ -48,6 +49,36 @@ function toUserProfile(row: UserRow): UserProfile {
 }
 
 const MAX_SIGNED_MESSAGE_LENGTH = 4096;
+
+const CAPTAIN_NAME_MAX_LEN = 24;
+const CAPTAIN_NAME_MIN_LEN = 2;
+const CAPTAIN_NAME_ALLOWED = /^[A-Za-z0-9 ._'-]+$/;
+
+export function sanitizeCaptainName(raw: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (raw === null || raw === undefined) {
+    return { ok: true, value: null };
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'captain_name must be a string or null' };
+  }
+  const normalized = raw.trim().replace(/\s+/g, ' ');
+  if (normalized === '') {
+    return { ok: true, value: null };
+  }
+  if (normalized.length < CAPTAIN_NAME_MIN_LEN || normalized.length > CAPTAIN_NAME_MAX_LEN) {
+    return {
+      ok: false,
+      error: `Captain name must be ${CAPTAIN_NAME_MIN_LEN}–${CAPTAIN_NAME_MAX_LEN} characters`,
+    };
+  }
+  if (!CAPTAIN_NAME_ALLOWED.test(normalized)) {
+    return {
+      ok: false,
+      error: "Captain name may only contain letters, numbers, spaces, '.', '_', '-', or '''",
+    };
+  }
+  return { ok: true, value: normalized };
+}
 
 export const authRoutes = new Hono<AppEnv>();
 
@@ -237,6 +268,7 @@ authRoutes.post('/verify', async (c) => {
     ? toUserProfile(row)
     : {
         wallet_address: walletAddress,
+        captain_name: null,
         has_seeker_sgt: perk ? 1 : 0,
         current_streak: 0,
         best_streak: 0,
@@ -359,6 +391,40 @@ authRoutes.post('/debug-sgt', requireAuth, async (c) => {
     'UPDATE users SET has_seeker_sgt = ?, updated_at = ? WHERE wallet_address = ?'
   )
     .bind(hasSgtInt, now, walletAddress)
+    .run();
+
+  await c.env.CACHE.delete('leaderboard:top50');
+
+  const row = await c.env.DB.prepare('SELECT * FROM users WHERE wallet_address = ?')
+    .bind(walletAddress)
+    .first<UserRow>();
+
+  if (!row) {
+    return c.json({ error: 'User not found' }, 404);
+  }
+
+  return c.json({ user: toUserProfile(row) });
+});
+
+authRoutes.post('/profile', requireAuth, async (c) => {
+  const walletAddress = c.get('walletAddress')!;
+  let body: { captain_name?: unknown };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body' }, 400);
+  }
+
+  const parsed = sanitizeCaptainName(body?.captain_name);
+  if (!parsed.ok) {
+    return c.json({ error: parsed.error }, 400);
+  }
+
+  const now = Date.now();
+  await c.env.DB.prepare(
+    'UPDATE users SET captain_name = ?, updated_at = ? WHERE wallet_address = ?'
+  )
+    .bind(parsed.value, now, walletAddress)
     .run();
 
   await c.env.CACHE.delete('leaderboard:top50');

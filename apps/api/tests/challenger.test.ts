@@ -229,7 +229,7 @@ describe('Gate 2 Empirical Challenger Probes', () => {
       )
         .bind(wallet.publicKeyBase58)
         .first<{ total_points: number; wins: number; current_streak: number }>();
-      expect(userRow?.total_points).toBe(50);
+      expect(userRow?.total_points).toBe(63); // 50 * 1x * 1.25 (Snap Call within 3s)
       expect(userRow?.wins).toBe(1);
       expect(userRow?.current_streak).toBe(1);
     });

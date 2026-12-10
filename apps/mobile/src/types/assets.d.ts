@@ -9,3 +9,9 @@ declare module '*.ttf' {
   const assetId: number;
   export default assetId;
 }
+
+// Bundled arcade sound effect files, played via expo-audio on native.
+declare module '*.wav' {
+  const assetId: number;
+  export default assetId;
+}

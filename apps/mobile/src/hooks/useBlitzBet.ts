@@ -18,7 +18,12 @@ import { TimeoutError, describeError, withTimeout } from '../services/errors';
 import { getConnection, waitForSignature } from '../services/solanaRpc';
 import { WalletAccountMismatchError } from '../services/wallet/mwaSession';
 import { getWalletTransport, type WalletSession } from '../services/wallet/transport';
-import type { BlitzBetResponse, BlitzToken, Direction } from '../types/api';
+import type {
+  BlitzBetResponse,
+  BlitzDurationSeconds,
+  BlitzToken,
+  Direction,
+} from '../types/api';
 
 export interface PlaceBlitzBetParams {
   token: BlitzToken;
@@ -26,6 +31,7 @@ export interface PlaceBlitzBetParams {
   walletAddress: string;
   /** The connected wallet; its transport signs and sends the wager. */
   walletSession?: WalletSession | null;
+  durationSeconds?: BlitzDurationSeconds;
   debugSgt?: boolean;
   /** Called with the session the wallet visit returned so the caller can store the new token. */
   onSessionUpdated?: (session: WalletSession) => void;
@@ -138,6 +144,7 @@ export async function registerWagerWithRetry(
         token_symbol: wager.token.symbol,
         direction: wager.direction,
         bet_tx_sig: wager.txSignature,
+        duration_seconds: wager.durationSeconds,
         debug_sgt: options.debugSgt || undefined,
       });
     } catch (err) {
@@ -284,6 +291,7 @@ export function useBlitzBet(): UseBlitzBetReturn {
           walletAddress: params.walletAddress,
           direction: params.direction,
           token: params.token,
+          durationSeconds: params.durationSeconds,
           lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
           createdAt: Date.now(),
           lastError: null,

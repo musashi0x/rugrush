@@ -56,6 +56,8 @@ export function resolveSwipeDirection(
 export interface SwipeCardHandle {
   /** Programmatically stamp and launch the card as if swiped in `direction`. */
   commitDirection: (direction: Direction) => void;
+  /** Pure visual stamp slam + recoil punch for button taps (never gates or delays submission). */
+  playLockSlam: (direction: Direction) => void;
   /** Sweep the card offscreen on a wind-gust arc, then invoke `onComplete`. */
   blowAway: (side: 1 | -1, onComplete: () => void) => void;
   /** Instantly reset transforms to rest with no spring-back (used after deck promotion). */
@@ -69,6 +71,11 @@ export interface SwipeCardProps {
   onLaunch?: (direction: Direction) => void;
   /** Optional shared value (0..1) updated on the UI thread as the card pulls away or exits. */
   dragProgress?: SharedValue<number>;
+  /**
+   * When true, committing a swipe or tap slams the stamp and snaps the card tightly back to center
+   * with a punch recoil instead of flying offscreen (used by Arcade to watch Candle 31 erupt live).
+   */
+  lockOnCommit?: boolean;
   disabled?: boolean;
   /** Changing this springs the card smoothly back to center (e.g. MWA cancel or next round). */
   resetKey?: number | string;
@@ -86,6 +93,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
     onSwipe,
     onLaunch,
     dragProgress,
+    lockOnCommit = false,
     disabled = false,
     resetKey,
     instantResetKey,
@@ -242,6 +250,38 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
           handleCommit(direction);
           return;
         }
+        if (lockOnCommit) {
+          // Stamp slams hard onto the chart and locks in place with crisp recoil so Candle 31 erupts live
+          forcedStamp.set(
+            withSequence(
+              withTiming(side, { duration: 75, easing: Easing.out(Easing.cubic) }),
+              withTiming(side, { duration: 240 }),
+              withTiming(0, { duration: 180, easing: Easing.out(Easing.quad) }),
+            ),
+          );
+          cardScale.set(
+            withSequence(
+              withTiming(1.045, { duration: 65, easing: Easing.out(Easing.quad) }),
+              withTiming(0.975, { duration: 75, easing: Easing.inOut(Easing.quad) }),
+              withSpring(1, { damping: 14, stiffness: 360, mass: 0.7 }),
+            ),
+          );
+          extraRotate.set(
+            withSequence(
+              withTiming(side * 3.2, { duration: 65, easing: Easing.out(Easing.quad) }),
+              withSpring(0, { damping: 14, stiffness: 320, mass: 0.7 }),
+            ),
+          );
+          translateX.set(
+            withSequence(
+              withTiming(side * 14, { duration: 65, easing: Easing.out(Easing.quad) }),
+              withSpring(0, SNAP_SPRING),
+            ),
+          );
+          translateY.set(withSpring(0, SNAP_SPRING));
+          handleCommit(direction);
+          return;
+        }
         // Stamp slams onto the paper first, then the poster whips offscreen with anime punch
         forcedStamp.set(
           withTiming(side, { duration: 90, easing: Easing.out(Easing.cubic) }),
@@ -362,6 +402,40 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
       },
 
       snapToCenter,
+
+      playLockSlam: (direction: Direction) => {
+        isCommitted.set(true);
+        suppressStamp.set(false);
+        if (reducedMotion) return;
+        const side: 1 | -1 = direction === 'PUMP' ? 1 : -1;
+        forcedStamp.set(
+          withSequence(
+            withTiming(side, { duration: 75, easing: Easing.out(Easing.cubic) }),
+            withTiming(side, { duration: 240 }),
+            withTiming(0, { duration: 180, easing: Easing.out(Easing.quad) }),
+          ),
+        );
+        cardScale.set(
+          withSequence(
+            withTiming(1.045, { duration: 65, easing: Easing.out(Easing.quad) }),
+            withTiming(0.975, { duration: 75, easing: Easing.inOut(Easing.quad) }),
+            withSpring(1, { damping: 14, stiffness: 360, mass: 0.7 }),
+          ),
+        );
+        extraRotate.set(
+          withSequence(
+            withTiming(side * 3.2, { duration: 65, easing: Easing.out(Easing.quad) }),
+            withSpring(0, { damping: 14, stiffness: 320, mass: 0.7 }),
+          ),
+        );
+        translateX.set(
+          withSequence(
+            withTiming(side * 14, { duration: 65, easing: Easing.out(Easing.quad) }),
+            withSpring(0, SNAP_SPRING),
+          ),
+        );
+        translateY.set(withSpring(0, SNAP_SPRING));
+      },
     }),
     [
       cardOpacity,
@@ -372,6 +446,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
       forcedStamp,
       handleCommit,
       isCommitted,
+      lockOnCommit,
       notifyLaunch,
       offscreenDistance,
       reducedMotion,
@@ -441,6 +516,30 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
             isCommitted.set(true);
             runOnJS(notifyLaunch)(decision);
             const side: 1 | -1 = decision === 'PUMP' ? 1 : -1;
+            if (lockOnCommit) {
+              // Lock the chart card on-stage with a punchy stamp slam instead of tossing it offscreen
+              forcedStamp.set(
+                withSequence(
+                  withTiming(side, { duration: 60, easing: Easing.out(Easing.cubic) }),
+                  withTiming(side, { duration: 240 }),
+                  withTiming(0, { duration: 180, easing: Easing.out(Easing.quad) }),
+                ),
+              );
+              cardScale.set(
+                withSequence(
+                  withTiming(1.04, { duration: 60, easing: Easing.out(Easing.quad) }),
+                  withSpring(1, { damping: 15, stiffness: 340, mass: 0.75 }),
+                ),
+              );
+              extraRotate.set(withSpring(0, SNAP_SPRING));
+              translateX.set(withSpring(0, { damping: 18, stiffness: 340, mass: 0.8 }));
+              translateY.set(withSpring(0, SNAP_SPRING));
+              if (dragProgress) {
+                dragProgress.set(withSpring(0, SNAP_SPRING));
+              }
+              runOnJS(handleCommit)(decision);
+              return;
+            }
             const targetX = side * offscreenDistance;
             // Fast flicks fly off snappier; slow drags carry through smoothly
             const speed = Math.abs(event.velocityX);
@@ -511,9 +610,11 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
       disabled,
       dragProgress,
       extraRotate,
+      forcedStamp,
       handleCommit,
       isCommitted,
       lastCrossedDirection,
+      lockOnCommit,
       notifyLaunch,
       offscreenDistance,
       suppressStamp,

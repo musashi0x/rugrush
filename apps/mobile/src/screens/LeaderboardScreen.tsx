@@ -4,6 +4,7 @@ import { ART_WANTED } from '../components/art/assets';
 import { Sprite } from '../components/art/Sprite';
 import { ChunkyButton, GhostButton } from '../components/ui/Buttons';
 import { ScreenHeader } from '../components/ui/Hud';
+import { RefreshIcon } from '../components/ui/PirateIcons';
 import {
   useMwaAuth,
   useOptionalMwaAuthContext,
@@ -12,8 +13,9 @@ import {
 import { apiClient } from '../services/apiClient';
 import { describeError } from '../services/errors';
 import { pirateTheme } from '../theme/pirateTheme';
+import { formatPoints } from '../utils/format';
+import { getPirateRank, resolveCaptainIdentity } from '../utils/pirateIdentity';
 import type { LeaderboardEntry } from '../types/api';
-import { playerLabel } from '../utils/format';
 
 export interface LeaderboardScreenProps {
   auth?: UseMwaAuthReturn;
@@ -23,6 +25,12 @@ export interface LeaderboardScreenProps {
 export function truncateLeaderboardWallet(address: string): string {
   if (address.length <= 12) return address;
   return `${address.slice(0, 5)}...${address.slice(-4)}`;
+}
+
+export function formatWinRate(wins: number, losses: number): string | null {
+  const total = wins + losses;
+  if (!Number.isFinite(total) || total <= 0) return null;
+  return `${Math.round((wins / total) * 100)}% WR`;
 }
 
 const PODIUM_ORDER = [1, 0, 2] as const;
@@ -43,6 +51,8 @@ function Podium({
         if (!entry) return <View key={slot} style={styles.podiumSlot} />;
         const first = entryIndex === 0;
         const isMe = Boolean(walletAddress && entry.wallet_address === walletAddress);
+        const identity = resolveCaptainIdentity(entry.wallet_address, entry.captain_name, entry.skr_name);
+        const rankInfo = getPirateRank(entry.total_points);
         return (
           <View
             key={entry.wallet_address}
@@ -53,9 +63,7 @@ function Podium({
               { transform: [{ rotate: PODIUM_TILT[slot] }] },
             ]}
             accessible
-            accessibilityLabel={`Rank ${entry.rank}, ${playerLabel(entry)}, ${
-              entry.total_points
-            } points${isMe ? ', you' : ''}`}
+            accessibilityLabel={`Rank ${entry.rank}, ${identity.displayName}, ${rankInfo.title}, ${entry.total_points} points${isMe ? ', you' : ''}`}
           >
             <Image
               source={ART_WANTED.posterSheet}
@@ -74,16 +82,26 @@ function Podium({
                   style={[styles.podiumWantedArt, first && styles.podiumWantedArtFirst]}
                 />
               )}
-              <Text style={[styles.podiumRank, first && styles.podiumRankFirst]}>{entry.rank}</Text>
-              <Text style={styles.podiumWallet} numberOfLines={1} ellipsizeMode="middle">
-                {playerLabel(entry)}
-              </Text>
-              {/* A .skr name is a label, not proof of who this is: the address stays visible */}
-              {entry.skr_name ? (
-                <Text style={styles.podiumAddress} numberOfLines={1}>
-                  {truncateLeaderboardWallet(entry.wallet_address)}
+              <View style={styles.podiumRankRow}>
+                <Text style={[styles.podiumRank, first && styles.podiumRankFirst]}>
+                  #{entry.rank}
                 </Text>
-              ) : null}
+                {entry.has_seeker_sgt === 1 ? (
+                  <View style={styles.podiumSgtPill}>
+                    <Text style={styles.podiumSgtText}>2×</Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={styles.podiumName} numberOfLines={1} adjustsFontSizeToFit>
+                {identity.displayName}
+              </Text>
+              <Text style={styles.podiumTier} numberOfLines={1}>
+                {rankInfo.title.toUpperCase()}
+              </Text>
+              {/* A name is a label, not proof of who this is: the address stays visible */}
+              <Text style={styles.podiumAddress} numberOfLines={1}>
+                {truncateLeaderboardWallet(entry.wallet_address)}
+              </Text>
               <View style={styles.podiumRule} />
               <View style={styles.podiumBountyRow}>
                 <Image
@@ -92,9 +110,11 @@ function Podium({
                   resizeMode="contain"
                   style={styles.podiumEmblem}
                 />
-                <Text style={styles.podiumPoints}>{entry.total_points}</Text>
+                <Text style={styles.podiumPoints} numberOfLines={1} adjustsFontSizeToFit>
+                  {formatPoints(entry.total_points)}
+                </Text>
               </View>
-              <Text style={styles.podiumMeta}>
+              <Text style={styles.podiumMeta} numberOfLines={1}>
                 {entry.wins}W · {entry.losses}L
               </Text>
             </View>
@@ -108,29 +128,45 @@ function Podium({
 
 /** Everyone below the podium is a line in the ledger, not a card. */
 function LedgerEntry({ entry, isCaller }: { entry: LeaderboardEntry; isCaller: boolean }) {
+  const winRate = formatWinRate(entry.wins, entry.losses);
+  const identity = resolveCaptainIdentity(entry.wallet_address, entry.captain_name, entry.skr_name);
+  const rankInfo = getPirateRank(entry.total_points);
   return (
     <View
       style={[styles.entry, isCaller && styles.entryCaller]}
       accessible
-      accessibilityLabel={`Rank ${entry.rank}, ${playerLabel(entry)}, ${
-        entry.total_points
-      } points${isCaller ? ', you' : ''}`}
+      accessibilityLabel={`Rank ${entry.rank}, ${identity.displayName}, ${rankInfo.title}, ${entry.total_points} points${isCaller ? ', you' : ''}`}
     >
-      <Text style={styles.entryRank}>{entry.rank}</Text>
+      <Text style={[styles.entryRank, isCaller && styles.entryRankCaller]}>#{entry.rank}</Text>
       <View style={styles.entryWho}>
         <View style={styles.entryNameRow}>
-          <Text style={styles.entryWallet} numberOfLines={1} ellipsizeMode="middle">
-            {playerLabel(entry)}
+          <Text style={styles.entryWallet} numberOfLines={1}>
+            {identity.displayName}
           </Text>
-          {entry.has_seeker_sgt === 1 ? <Text style={styles.entrySgt}>2×</Text> : null}
-          {isCaller ? <Text style={styles.entryYou}>YOU</Text> : null}
+          {entry.has_seeker_sgt === 1 ? (
+            <View style={styles.entrySgtPill}>
+              <Text style={styles.entrySgt}>2×</Text>
+            </View>
+          ) : null}
+          {isCaller ? (
+            <View style={styles.entryYouPill}>
+              <Text style={styles.entryYou}>YOU</Text>
+            </View>
+          ) : null}
         </View>
         <Text style={styles.entryMeta} numberOfLines={1}>
-          {entry.skr_name ? `${truncateLeaderboardWallet(entry.wallet_address)} · ` : ''}
-          {entry.wins}W · {entry.losses}L · best streak {entry.best_streak}
+          <Text style={[styles.entryTierInline, { color: rankInfo.accentColor }]}>
+            {rankInfo.title}
+          </Text>
+          {/* A name is a label, not proof of who this is: the address stays visible */}
+          {` · ${truncateLeaderboardWallet(entry.wallet_address)} · `}
+          {entry.wins}W/{entry.losses}L{winRate ? ` (${winRate})` : ''} · best {entry.best_streak}
         </Text>
       </View>
-      <Text style={styles.entryPoints}>{entry.total_points}</Text>
+      <View style={styles.entryPointsCol}>
+        <Text style={styles.entryPoints}>{formatPoints(entry.total_points)}</Text>
+        <Text style={styles.entryPointsUnit}>PTS</Text>
+      </View>
     </View>
   );
 }
@@ -214,9 +250,15 @@ function LeaderboardScreenContent({
         </View>
       ) : error ? (
         <View style={styles.center}>
+          <Sprite name="sceneTie" width={210} loopFps={6} />
           <Text style={styles.centerTitle}>Board unreadable</Text>
           <Text style={styles.centerText}>{error}</Text>
-          <ChunkyButton label="Try again" onPress={() => void fetchBoard(false)} />
+          <ChunkyButton
+            icon={<RefreshIcon size={30} />}
+            accessibilityLabel="Try loading bounty board again"
+            onPress={() => void fetchBoard(false)}
+            style={styles.retryBtn}
+          />
         </View>
       ) : (
         <FlatList
@@ -226,7 +268,15 @@ function LeaderboardScreenContent({
           showsVerticalScrollIndicator={false}
           ListHeaderComponent={
             entries.length >= 3 ? (
-              <Podium topThree={entries.slice(0, 3)} walletAddress={walletAddress} />
+              <>
+                <Podium topThree={entries.slice(0, 3)} walletAddress={walletAddress} />
+                {entries.length > 3 ? (
+                  <View style={styles.ledgerHeading}>
+                    <Text style={styles.ledgerHeadingText}>CREW STANDINGS</Text>
+                    <Text style={styles.ledgerHeadingCount}>{entries.length} pirates</Text>
+                  </View>
+                ) : null}
+              </>
             ) : undefined
           }
           ItemSeparatorComponent={Separator}
@@ -248,6 +298,7 @@ function LeaderboardScreenContent({
           ListEmptyComponent={
             entries.length === 0 ? (
               <View style={styles.center}>
+                <Sprite name="flagWave" width={120} />
                 <Text style={styles.centerTitle}>No bounties yet</Text>
                 <Text style={styles.centerText}>Play a round and take the top spot.</Text>
               </View>
@@ -266,26 +317,39 @@ function LeaderboardScreenContent({
       {/* Your own standing stays within reach of the thumb, whatever the list shows */}
       {callerRank ? (
         <View style={styles.youBar} accessible accessibilityLabel={`Your rank ${callerRank.rank}`}>
-          <Text style={styles.youRank}>#{callerRank.rank}</Text>
-          <View style={styles.youStats}>
-            <View style={styles.youStat}>
-              <Sprite name="coinSpin" width={20} />
-              <Text style={styles.youValue}>{callerRank.total_points}</Text>
+          <View style={styles.youBarInner}>
+            <View style={styles.youRankCol}>
+              <Text style={styles.youRankKicker}>
+                {getPirateRank(callerRank.total_points).title.toUpperCase()}
+              </Text>
+              <Text style={styles.youRank}>#{callerRank.rank}</Text>
             </View>
-            <View style={styles.youStat}>
-              <Sprite name="flame" width={20} playing={callerRank.current_streak > 0} />
-              <Text style={styles.youValue}>{callerRank.current_streak}</Text>
+            <View style={styles.youStats}>
+              <View style={styles.youStat}>
+                <Sprite name="coinSpin" width={20} />
+                <Text style={styles.youValue}>{formatPoints(callerRank.total_points)}</Text>
+              </View>
+              <View style={styles.youStat}>
+                <Sprite name="flame" width={20} playing={callerRank.current_streak > 0} />
+                <Text style={styles.youValue}>{callerRank.current_streak}</Text>
+              </View>
+              <Text style={styles.youMeta} numberOfLines={1}>
+                {callerRank.wins}W · {callerRank.losses}L
+              </Text>
             </View>
-            <Text style={styles.youMeta}>
-              {callerRank.wins}W · {callerRank.losses}L
-            </Text>
+            {callerRank.has_seeker_sgt === 1 ? (
+              <View style={styles.youSgtPill}>
+                <Text style={styles.youSgt}>2× PTS</Text>
+              </View>
+            ) : null}
           </View>
-          {callerRank.has_seeker_sgt === 1 ? <Text style={styles.youSgt}>2× PTS</Text> : null}
         </View>
       ) : !isConnected && onNavigateToConnect ? (
         <View style={styles.youBar}>
-          <Text style={styles.youPrompt}>Connect a wallet to post your bounty</Text>
-          <ChunkyButton label="Connect" compact onPress={onNavigateToConnect} />
+          <View style={styles.youBarInner}>
+            <Text style={styles.youPrompt}>Connect a wallet to post your bounty</Text>
+            <ChunkyButton label="Connect" compact onPress={onNavigateToConnect} />
+          </View>
         </View>
       ) : null}
     </View>
@@ -404,26 +468,53 @@ const styles = StyleSheet.create({
   podiumWantedArtFirst: {
     height: 20,
   },
+  podiumRankRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
   podiumRank: {
     fontFamily: fonts.display,
-    fontSize: 32,
-    lineHeight: 38,
+    fontSize: 28,
+    lineHeight: 34,
     color: colors.sepiaInk,
   },
   podiumRankFirst: {
-    fontSize: 44,
-    lineHeight: 50,
+    fontSize: 38,
+    lineHeight: 44,
     color: colors.strawHatRed,
   },
-  podiumWallet: {
-    ...type.mono,
-    // Full width of the poster, so a long .skr name is cut with an ellipsis inside its edges
+  podiumSgtPill: {
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: colors.ink,
+    backgroundColor: colors.seekerHakiViolet,
+  },
+  podiumSgtText: {
+    fontFamily: fonts.hudBold,
+    fontSize: 10,
+    lineHeight: 12,
+    color: colors.ivory,
+  },
+  podiumName: {
+    ...type.bodyBold,
+    // Full width of the poster, so a long name shrinks or is cut inside its edges
     alignSelf: 'stretch',
     paddingHorizontal: 6,
-    textAlign: 'center',
-    fontSize: 12,
+    fontSize: 12.5,
     lineHeight: 15,
     color: colors.sepiaInk,
+    textAlign: 'center',
+  },
+  podiumTier: {
+    ...type.label,
+    fontSize: 9.5,
+    lineHeight: 12,
+    letterSpacing: 1,
+    color: colors.sepiaMuted,
   },
   podiumAddress: {
     ...type.mono,
@@ -449,8 +540,8 @@ const styles = StyleSheet.create({
   },
   podiumPoints: {
     ...type.value,
-    fontSize: 20,
-    lineHeight: 23,
+    fontSize: 19,
+    lineHeight: 22,
     color: colors.sepiaInk,
   },
   podiumMeta: {
@@ -460,25 +551,52 @@ const styles = StyleSheet.create({
     color: colors.sepiaMuted,
   },
 
-  entry: {
+  ledgerHeading: {
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingBottom: 6,
+  },
+  ledgerHeadingText: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    fontSize: 12,
+    color: colors.treasureGold,
+  },
+  ledgerHeadingCount: {
+    ...type.caption,
+    color: colors.slate,
+  },
+  entry: {
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
     paddingVertical: 11,
     paddingHorizontal: 20,
+    backgroundColor: 'rgba(11, 26, 51, 0.45)',
   },
   entryCaller: {
-    backgroundColor: 'rgba(255, 184, 0, 0.1)',
+    backgroundColor: 'rgba(255, 184, 0, 0.14)',
     borderLeftWidth: 4,
     borderLeftColor: colors.treasureGold,
     paddingLeft: 16,
   },
   entryRank: {
     fontFamily: fonts.display,
-    fontSize: 20,
-    lineHeight: 26,
-    width: 34,
+    fontSize: 18,
+    lineHeight: 24,
+    minWidth: 42,
     color: colors.slate,
+  },
+  entryRankCaller: {
+    color: colors.treasureGold,
   },
   entryWho: {
     flex: 1,
@@ -486,38 +604,76 @@ const styles = StyleSheet.create({
   entryNameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   entryWallet: {
-    ...type.mono,
-    fontSize: 17,
-    lineHeight: 21,
+    ...type.bodyBold,
+    fontSize: 16,
+    lineHeight: 20,
     color: colors.ivory,
+    flexShrink: 1,
+  },
+  entryTierInline: {
+    fontFamily: fonts.hudBold,
+    letterSpacing: 0.4,
+  },
+  entrySgtPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: colors.ink,
+    backgroundColor: colors.seekerHakiViolet,
   },
   entrySgt: {
     ...type.label,
     fontFamily: fonts.hudBold,
-    color: colors.seekerHakiViolet,
+    fontSize: 10.5,
+    lineHeight: 13,
+    color: colors.ivory,
+  },
+  entryYouPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: colors.ink,
+    backgroundColor: colors.treasureGold,
   },
   entryYou: {
     ...type.label,
     fontFamily: fonts.hudBold,
-    color: colors.treasureGold,
+    fontSize: 10.5,
+    lineHeight: 13,
+    color: colors.ink,
   },
   entryMeta: {
     ...type.caption,
     color: colors.slate,
+    marginTop: 1,
+  },
+  entryPointsCol: {
+    alignItems: 'flex-end',
   },
   entryPoints: {
     ...type.value,
-    fontSize: 22,
-    lineHeight: 26,
+    fontSize: 21,
+    lineHeight: 24,
     color: colors.treasureGold,
   },
+  entryPointsUnit: {
+    ...type.label,
+    fontSize: 10,
+    lineHeight: 12,
+    color: colors.slate,
+    opacity: 0.75,
+  },
   separator: {
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
     height: StyleSheet.hairlineWidth,
-    marginHorizontal: 20,
-    backgroundColor: 'rgba(163, 184, 217, 0.28)',
+    backgroundColor: 'rgba(163, 184, 217, 0.24)',
   },
   updatedAt: {
     ...type.caption,
@@ -543,29 +699,47 @@ const styles = StyleSheet.create({
     color: colors.slate,
     textAlign: 'center',
   },
+  retryBtn: {
+    minWidth: 140,
+    alignSelf: 'center',
+  },
 
   youBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
     backgroundColor: colors.parchment,
     borderTopWidth: 3,
     borderBottomWidth: 3,
     borderColor: colors.ink,
   },
+  youBarInner: {
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+  },
+  youRankCol: {
+    alignItems: 'flex-start',
+  },
+  youRankKicker: {
+    ...type.label,
+    fontSize: 9.5,
+    lineHeight: 11,
+    color: colors.sepiaMuted,
+  },
   youRank: {
     fontFamily: fonts.display,
-    fontSize: 26,
-    lineHeight: 32,
+    fontSize: 24,
+    lineHeight: 28,
     color: colors.ink,
   },
   youStats: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
   },
   youStat: {
     flexDirection: 'row',
@@ -581,10 +755,20 @@ const styles = StyleSheet.create({
     color: colors.ink,
     opacity: 0.65,
   },
+  youSgtPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: colors.ink,
+    backgroundColor: colors.seekerHakiViolet,
+  },
   youSgt: {
     ...type.label,
     fontFamily: fonts.hudBold,
-    color: colors.seekerHakiViolet,
+    fontSize: 11,
+    lineHeight: 14,
+    color: colors.ivory,
   },
   youPrompt: {
     ...type.bodyBold,
