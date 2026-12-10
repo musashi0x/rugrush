@@ -52,9 +52,9 @@ export function WantedPosterFrame({
   // brackets to x=54 (8.44%), y=40..54 (4.5..6%). Proportional insets guarantee content never
   // crosses the drawn frame at any mobile, tablet, or desktop web aspect ratio.
   const safeInsets: ViewStyle = {
-    paddingHorizontal: Math.max(20, Math.round(frameSize.width * 0.092)),
-    paddingTop: Math.max(18, Math.round(frameSize.height * 0.056)),
-    paddingBottom: Math.max(20, Math.round(frameSize.height * 0.068)),
+    paddingHorizontal: Math.max(20, Math.round(frameSize.width * 0.09)),
+    paddingTop: Math.max(14, Math.round(frameSize.height * 0.052)),
+    paddingBottom: Math.max(16, Math.round(frameSize.height * 0.058)),
   };
 
   return (
@@ -177,12 +177,20 @@ export function BlitzWantedPoster({
       {/* Compact 2-column token dossier so every stat + mugshot fits on every phone */}
       <View style={[styles.dossier, compact && styles.dossierCompact]}>
         <View style={styles.dossierRow}>
-          <DossierCell label="LIQ" value={formatUsd(token.liquidity_usd)} />
+          <DossierCell label="LIQ" value={formatUsd(token.liquidity_usd)} compact={compact} />
           <View style={styles.dossierDivider} />
-          <DossierCell label="5M B/S" value={`${token.buys_5m} / ${token.sells_5m}`} />
+          <DossierCell
+            label="5M B/S"
+            value={`${token.buys_5m} / ${token.sells_5m}`}
+            compact={compact}
+          />
         </View>
         <View style={styles.dossierRow}>
-          <DossierCell label="TOP 10" value={`${token.top_10_holders_pct.toFixed(1)}%`} />
+          <DossierCell
+            label="TOP 10"
+            value={`${token.top_10_holders_pct.toFixed(1)}%`}
+            compact={compact}
+          />
           <View style={styles.dossierDivider} />
           <View style={styles.authorityCell}>
             <AuthorityPill label="MINT" revoked={token.mint_authority_revoked} />
@@ -240,11 +248,23 @@ function TokenMugshot({ token, compact }: { token: BlitzToken; compact: boolean 
   );
 }
 
-function DossierCell({ label, value }: { label: string; value: string }) {
+function DossierCell({
+  label,
+  value,
+  compact = false,
+}: {
+  label: string;
+  value: string;
+  compact?: boolean;
+}) {
   return (
     <View style={styles.dossierCell}>
-      <Text style={styles.dossierLabel}>{label}</Text>
-      <Text style={styles.dossierValue} numberOfLines={1} adjustsFontSizeToFit>
+      <Text style={[styles.dossierLabel, compact && styles.dossierLabelCompact]}>{label}</Text>
+      <Text
+        style={[styles.dossierValue, compact && styles.dossierValueCompact]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+      >
         {value}
       </Text>
     </View>
@@ -359,6 +379,7 @@ const styles = StyleSheet.create({
   },
   frameContent: {
     flex: 1,
+    overflow: 'hidden',
   },
   pin: {
     position: 'absolute',
@@ -378,48 +399,51 @@ const styles = StyleSheet.create({
   masthead: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 4,
+    marginBottom: 3,
   },
   wantedTitle: {
     fontFamily: fonts.display,
-    fontSize: 29,
-    lineHeight: 33,
-    letterSpacing: 4.6,
+    fontSize: 28,
+    lineHeight: 32,
+    letterSpacing: 4.4,
     color: colors.sepiaInk,
     textAlign: 'center',
+    includeFontPadding: false,
   },
   wantedTitleCompact: {
-    fontSize: 24,
-    lineHeight: 27,
-    letterSpacing: 3.8,
+    fontSize: 21,
+    lineHeight: 24,
+    letterSpacing: 3.4,
   },
   deckCounter: {
     position: 'absolute',
     right: 2,
-    top: 4,
+    top: 3,
     fontFamily: fonts.hudBold,
     fontSize: 10,
     lineHeight: 12,
     letterSpacing: 0.5,
     color: colors.sepiaMuted,
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
 
   // ---- Mugshot portrait frame
   mugshotOuter: {
     flex: 1,
-    minHeight: 78,
+    minHeight: 74,
     maxHeight: 250,
     borderWidth: 2.5,
     borderColor: colors.sepiaInk,
     backgroundColor: colors.parchmentEdge,
     padding: 3,
-    marginBottom: 6,
+    marginBottom: 5,
   },
   mugshotOuterCompact: {
-    minHeight: 62,
-    maxHeight: 140,
-    marginBottom: 4,
+    minHeight: 48,
+    maxHeight: 128,
+    padding: 2,
+    marginBottom: 3,
   },
   mugshotInner: {
     flex: 1,
@@ -441,9 +465,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   mugshotBadgeCompact: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     borderWidth: 2.5,
   },
   mugshotImage: {
@@ -455,10 +479,11 @@ const styles = StyleSheet.create({
     fontSize: 42,
     lineHeight: 48,
     color: colors.sepiaInk,
+    includeFontPadding: false,
   },
   mugshotInitialCompact: {
-    fontSize: 30,
-    lineHeight: 34,
+    fontSize: 26,
+    lineHeight: 30,
   },
 
   // ---- PUMP OR DUMP banner
@@ -467,7 +492,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    marginBottom: 2,
+    marginBottom: 1,
   },
   bannerFlourish: {
     flex: 1,
@@ -477,37 +502,40 @@ const styles = StyleSheet.create({
   },
   verdictBannerText: {
     fontFamily: fonts.hudBold,
-    fontSize: 15,
-    lineHeight: 18,
-    letterSpacing: 3.4,
+    fontSize: 14,
+    lineHeight: 17,
+    letterSpacing: 3.2,
     color: colors.sepiaInk,
+    includeFontPadding: false,
   },
   verdictBannerTextCompact: {
-    fontSize: 13,
-    lineHeight: 16,
-    letterSpacing: 2.8,
+    fontSize: 11,
+    lineHeight: 13,
+    letterSpacing: 2.4,
   },
 
   // ---- Token title
   tokenSymbol: {
     fontFamily: fonts.display,
-    fontSize: 28,
-    lineHeight: 33,
+    fontSize: 26,
+    lineHeight: 30,
     letterSpacing: 0.8,
     color: colors.sepiaInk,
     textAlign: 'center',
+    includeFontPadding: false,
   },
   tokenSymbolCompact: {
-    fontSize: 23,
-    lineHeight: 27,
+    fontSize: 20,
+    lineHeight: 23,
   },
   tokenSub: {
     ...type.caption,
-    fontSize: 12,
-    lineHeight: 15,
+    fontSize: 11,
+    lineHeight: 14,
     color: colors.sepiaMuted,
     textAlign: 'center',
-    marginBottom: 6,
+    marginBottom: 4,
+    includeFontPadding: false,
   },
 
   // ---- Price & 5m delta
@@ -515,40 +543,42 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
-    paddingVertical: 5,
+    paddingVertical: 4,
     borderTopWidth: 2,
     borderBottomWidth: 1.5,
     borderColor: colors.sepiaInk,
-    marginBottom: 6,
+    marginBottom: 5,
   },
   priceBandCompact: {
-    paddingVertical: 3,
-    marginBottom: 4,
+    paddingVertical: 2,
+    marginBottom: 3,
   },
   priceValue: {
     ...type.figure,
-    fontSize: 26,
-    lineHeight: 30,
+    fontSize: 25,
+    lineHeight: 28,
     color: colors.sepiaInk,
+    includeFontPadding: false,
   },
   priceValueCompact: {
-    fontSize: 22,
-    lineHeight: 25,
+    fontSize: 19,
+    lineHeight: 22,
   },
   priceDelta: {
     ...type.value,
-    fontSize: 17,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 19,
+    includeFontPadding: false,
   },
 
   // ---- 2-column compact dossier
   dossier: {
-    gap: 5,
-    marginBottom: 6,
+    gap: 4,
+    marginBottom: 5,
   },
   dossierCompact: {
-    gap: 3,
-    marginBottom: 4,
+    gap: 2,
+    marginBottom: 3,
   },
   dossierRow: {
     flexDirection: 'row',
@@ -563,31 +593,41 @@ const styles = StyleSheet.create({
   },
   dossierDivider: {
     width: 1.5,
-    height: 14,
+    height: 13,
     backgroundColor: colors.sepiaInk,
     opacity: 0.32,
-    marginHorizontal: 10,
+    marginHorizontal: 8,
   },
   dossierLabel: {
     fontFamily: fonts.hud,
     fontSize: 11,
-    lineHeight: 14,
-    letterSpacing: 0.9,
+    lineHeight: 13,
+    letterSpacing: 0.8,
     color: colors.sepiaMuted,
+    includeFontPadding: false,
+  },
+  dossierLabelCompact: {
+    fontSize: 10,
+    lineHeight: 12,
   },
   dossierValue: {
     fontFamily: fonts.hudBold,
-    fontSize: 15,
-    lineHeight: 18,
+    fontSize: 14,
+    lineHeight: 17,
     color: colors.sepiaInk,
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  dossierValueCompact: {
+    fontSize: 13,
+    lineHeight: 15,
   },
   authorityCell: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 8,
+    gap: 7,
   },
   authPill: {
     flexDirection: 'row',
@@ -595,24 +635,26 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   authDot: {
-    width: 15,
-    height: 15,
-    borderRadius: 8,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
     alignItems: 'center',
     justifyContent: 'center',
   },
   authGlyph: {
     fontFamily: fonts.hudBold,
-    fontSize: 10,
-    lineHeight: 12,
+    fontSize: 9,
+    lineHeight: 11,
     color: colors.parchment,
+    includeFontPadding: false,
   },
   authLabel: {
     fontFamily: fonts.hudBold,
-    fontSize: 11,
-    lineHeight: 14,
-    letterSpacing: 0.6,
+    fontSize: 10,
+    lineHeight: 12,
+    letterSpacing: 0.5,
     color: colors.sepiaInk,
+    includeFontPadding: false,
   },
 
   // ---- One Piece Berry-style Bounty row
@@ -621,34 +663,35 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    borderTopWidth: 2.5,
+    borderTopWidth: 2,
     borderBottomWidth: 1.5,
     borderColor: colors.sepiaInk,
-    paddingVertical: 5,
-    marginBottom: 4,
-  },
-  bountyRowCompact: {
-    paddingVertical: 3,
+    paddingVertical: 4,
     marginBottom: 3,
   },
+  bountyRowCompact: {
+    paddingVertical: 2,
+    marginBottom: 2,
+  },
   bountyEmblem: {
-    width: 24,
-    height: 24,
+    width: 22,
+    height: 22,
   },
   bountyEmblemCompact: {
-    width: 20,
-    height: 20,
+    width: 17,
+    height: 17,
   },
   bountyAmount: {
     fontFamily: fonts.display,
-    fontSize: 25,
-    lineHeight: 30,
+    fontSize: 24,
+    lineHeight: 28,
     letterSpacing: 0.8,
     color: colors.strawHatRed,
+    includeFontPadding: false,
   },
   bountyAmountCompact: {
-    fontSize: 21,
-    lineHeight: 25,
+    fontSize: 18,
+    lineHeight: 21,
   },
 
   // ---- MARINE-style micro-footer
@@ -661,16 +704,18 @@ const styles = StyleSheet.create({
     fontFamily: fonts.hud,
     fontSize: 9,
     lineHeight: 11,
-    letterSpacing: 0.8,
+    letterSpacing: 0.7,
     color: colors.sepiaMuted,
     opacity: 0.82,
+    includeFontPadding: false,
   },
   marineStamp: {
     fontFamily: fonts.hudBold,
-    fontSize: 11,
-    lineHeight: 13,
-    letterSpacing: 2.2,
+    fontSize: 10,
+    lineHeight: 12,
+    letterSpacing: 2,
     color: colors.sepiaInk,
+    includeFontPadding: false,
   },
 
   // ---- Deck FX overlay

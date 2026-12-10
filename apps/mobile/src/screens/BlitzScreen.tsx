@@ -820,12 +820,12 @@ function BlitzScreenContent({
   const deckLocked = isPlacingBet || Boolean(pendingWager);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const scrollWidth = Math.min(windowWidth - 24, 430);
-  // Keep authentic vertical One Piece bounty-poster proportions across phone, tablet, and desktop web
+  // Phones use full poster width; tablets & desktop web keep vertical One Piece proportions
   const availableDeckHeight = Math.max(360, windowHeight - 280);
-  const deckWidth = Math.max(
-    260,
-    Math.min(windowWidth - 40, Math.round(availableDeckHeight * 0.72), 420),
-  );
+  const deckWidth =
+    windowWidth <= 460
+      ? Math.max(280, windowWidth - 36)
+      : Math.max(300, Math.min(windowWidth - 40, Math.round(availableDeckHeight * 0.72), 420));
   // Short phones tighten poster spacing while keeping the One Piece mugshot visible
   const roomy = windowHeight >= 740;
 
