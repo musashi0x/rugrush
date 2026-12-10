@@ -38,6 +38,13 @@ const NATIVE_SOURCES: Record<ArcadeSfxName, number> = {
 let mutedState = false;
 let nativeModeConfigured = false;
 const nativePlayers = new Map<ArcadeSfxName, AudioPlayer>();
+const nativePlaySeq = new Map<ArcadeSfxName, number>();
+
+function warnDev(context: string, err: unknown) {
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    console.warn(`[arcadeSfx] ${context}:`, err);
+  }
+}
 
 // Minimal Web Audio API typings so this compiles cleanly without DOM lib assumptions.
 interface WebAudioParam {
@@ -83,9 +90,6 @@ function getWebAudioContext(): WebAudioContextLike | null {
       return null;
     }
   }
-  if (webCtx.state === 'suspended') {
-    void webCtx.resume().catch(() => {});
-  }
   return webCtx;
 }
 
@@ -118,10 +122,7 @@ function playWebTone(
   osc.stop(now + opts.duration + 0.02);
 }
 
-function playWebSfx(name: ArcadeSfxName, pitchRatio: number) {
-  const ctx = getWebAudioContext();
-  if (!ctx) return;
-
+function scheduleWebSfx(ctx: WebAudioContextLike, name: ArcadeSfxName, pitchRatio: number) {
   try {
     switch (name) {
       case 'tick':
@@ -242,9 +243,28 @@ function playWebSfx(name: ArcadeSfxName, pitchRatio: number) {
         });
         break;
     }
-  } catch {
-    // Never let audio failures disrupt gameplay
+  } catch (err) {
+    warnDev(`playWebSfx(${name}) failed`, err);
   }
+}
+
+function playWebSfx(name: ArcadeSfxName, pitchRatio: number) {
+  const ctx = getWebAudioContext();
+  if (!ctx) return;
+
+  if (ctx.state === 'suspended') {
+    void ctx
+      .resume()
+      .then(() => {
+        if (!mutedState) {
+          scheduleWebSfx(ctx, name, pitchRatio);
+        }
+      })
+      .catch(() => {});
+    return;
+  }
+
+  scheduleWebSfx(ctx, name, pitchRatio);
 }
 
 async function ensureNativeAudioMode() {
@@ -255,8 +275,9 @@ async function ensureNativeAudioMode() {
       playsInSilentMode: true,
       interruptionMode: 'mixWithOthers',
     });
-  } catch {
-    // Ignore unsupported audio mode flags
+  } catch (err) {
+    nativeModeConfigured = false;
+    warnDev('setAudioModeAsync failed', err);
   }
 }
 
@@ -270,12 +291,34 @@ function playNativeSfx(name: ArcadeSfxName, pitchRatio: number) {
     }
     const clampedRate = Math.max(0.75, Math.min(1.65, pitchRatio));
     player.shouldCorrectPitch = false;
-    player.playbackRate = clampedRate;
+    // `playbackRate` is getter-only on native expo-audio AudioPlayer (Android & iOS);
+    // assigning to it throws a TypeError in strict mode and aborts playback.
+    player.setPlaybackRate(clampedRate);
     player.volume = name === 'jitter' ? 0.5 : 0.9;
-    void player.seekTo(0).catch(() => {});
-    player.play();
-  } catch {
-    // Isolate native audio errors
+
+    const seq = (nativePlaySeq.get(name) ?? 0) + 1;
+    nativePlaySeq.set(name, seq);
+
+    const startPlayback = () => {
+      if (mutedState || nativePlaySeq.get(name) !== seq || nativePlayers.get(name) !== player) {
+        return;
+      }
+      try {
+        player.play();
+      } catch (err) {
+        warnDev(`play(${name}) failed`, err);
+      }
+    };
+
+    void player
+      .seekTo(0, 0, 0)
+      .then(startPlayback)
+      .catch((err) => {
+        warnDev(`seekTo(${name}) failed`, err);
+        startPlayback();
+      });
+  } catch (err) {
+    warnDev(`playNativeSfx(${name}) failed`, err);
   }
 }
 
@@ -336,6 +379,7 @@ export function releaseArcadeSfx(): void {
     }
   }
   nativePlayers.clear();
+  nativePlaySeq.clear();
 }
 
 // Escalating Haptic patterns tuned for mobile tactile tension

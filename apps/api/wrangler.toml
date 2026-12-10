@@ -12,7 +12,7 @@ ENVIRONMENT = "production"
 # which Cloudflare Workers (and local workerd) always add, so it cannot be used here. This public
 # endpoint accepts Worker traffic; for real load set SOLANA_RPC_URL to a keyed provider
 # (`wrangler secret put SOLANA_RPC_URL`, or .dev.vars locally).
-SOLANA_RPC_URL = "https://solana-devnet.api.onfinality.io/public"
+# SOLANA_RPC_URL is configured via `wrangler secret put SOLANA_RPC_URL` (keyed Helius Devnet RPC).
 # Replace with YOUR Devnet Vault public key (must match VAULT_PRIVATE_KEY and the mobile
 # EXPO_PUBLIC_VAULT_PUBLIC_KEY). Locally, .dev.vars may override it.
 VAULT_PUBLIC_KEY = "Ewp11ko4SQN6YnULwiCoHWq4qZJK8fnnu5S2UYSFzsPD"
@@ -25,12 +25,12 @@ SGT_MINT_ADDRESSES = ""
 [[d1_databases]]
 binding = "DB"
 database_name = "rugrush-db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "dc9e96f1-e6d6-448a-86a9-ac93c34b5ecb"
 migrations_dir = "migrations"
 
 [[kv_namespaces]]
 binding = "CACHE"
-id = "00000000000000000000000000000000"
+id = "e95819f20477414c9db5ab71520b89c4"
 
 # Settles each Blitz bet at the moment it expires (see src/settler.ts).
 [[durable_objects.bindings]]

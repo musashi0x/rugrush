@@ -27,15 +27,23 @@ import {
   assessTokenRugRisk,
   computeBuySellRatio,
   evaluateBlitzCountdownTick,
+  formatBetBusyLabel,
   formatSignedPct,
   formatUsdCompact,
   getLiveRoundStanding,
+  playBlitzSettlementSfx,
   settlePracticeBlitzRound,
 } from '../src/screens/BlitzScreen';
 import {
   formatWinRate,
   truncateLeaderboardWallet,
 } from '../src/screens/LeaderboardScreen';
+import {
+  clearSeenBlitzTokens,
+  markBlitzTokenSeen,
+  orderBlitzFeedTokens,
+  prepareBlitzDeck,
+} from '../src/services/blitzSession';
 import {
   formatBlitzWinShareText,
   formatCaptainShareText,
@@ -156,15 +164,25 @@ vi.mock('expo-sensors', () => ({
 }));
 
 vi.mock('expo-audio', () => ({
-  createAudioPlayer: vi.fn(() => ({
-    play: vi.fn(),
-    pause: vi.fn(),
-    seekTo: vi.fn(async () => undefined),
-    remove: vi.fn(),
-    volume: 1,
-    playbackRate: 1,
-    shouldCorrectPitch: false,
-  })),
+  createAudioPlayer: vi.fn(() => {
+    let rate = 1;
+    const player = {
+      play: vi.fn(),
+      pause: vi.fn(),
+      seekTo: vi.fn(async () => undefined),
+      setPlaybackRate: vi.fn((nextRate: number) => {
+        rate = nextRate;
+      }),
+      remove: vi.fn(),
+      volume: 1,
+      shouldCorrectPitch: false,
+    };
+    Object.defineProperty(player, 'playbackRate', {
+      get: () => rate,
+      enumerable: true,
+    });
+    return player;
+  }),
   setAudioModeAsync: vi.fn(async () => undefined),
 }));
 
@@ -574,5 +592,151 @@ describe('Arcade uncredited rounds, reveal delta, Blitz & Leaderboard helpers', 
     expect(computeExpectedPoints({ streak: 0, hasSeekerSgt: false, snapActive: true })).toBe(63);
     expect(computeExpectedPoints({ streak: 3, hasSeekerSgt: true, snapActive: true })).toBe(250);
     expect(computeExpectedPoints({ streak: 8, hasSeekerSgt: false, snapActive: true })).toBe(313);
+  });
+
+  it('dedupes Blitz feed by highest liquidity and prioritizes unseen tokens across tab switches', () => {
+    clearSeenBlitzTokens();
+    const makeTok = (addr: string, symbol: string, pool: string, liq: number): BlitzToken => ({
+      token_address: addr,
+      pool_address: pool,
+      symbol,
+      name: symbol,
+      image_url: null,
+      price_usd: 1.0,
+      price_change_5m: 5.0,
+      liquidity_usd: liq,
+      buys_5m: 20,
+      sells_5m: 10,
+      top_10_holders_pct: 20,
+      mint_authority_revoked: true,
+      freeze_authority_revoked: true,
+    });
+
+    const raw = [
+      makeTok('MintA', 'AAA', 'PoolA1', 50_000),
+      makeTok('MintB', 'BBB', 'PoolB1', 80_000),
+      makeTok('MintA', 'AAA', 'PoolA2', 200_000), // duplicate with deeper liquidity
+      makeTok('MintC', 'CCC', 'PoolC1', 60_000),
+    ];
+
+    // First load: deduped to 3 unique tokens, MintA stays at rank 0 with PoolA2
+    const initial = prepareBlitzDeck(raw);
+    expect(initial.map((t) => `${t.token_address}:${t.pool_address}`)).toEqual([
+      'MintA:PoolA2',
+      'MintB:PoolB1',
+      'MintC:PoolC1',
+    ]);
+
+    // Player skips/plays MintA and MintB, then switches tabs and returns -> MintC + new MintD come first
+    markBlitzTokenSeen('MintA');
+    markBlitzTokenSeen('MintB');
+    const refreshed = prepareBlitzDeck([
+      ...raw,
+      makeTok('MintD', 'DDD', 'PoolD1', 90_000),
+    ]);
+    expect(refreshed.map((t) => t.token_address)).toEqual([
+      'MintC',
+      'MintD',
+      'MintA',
+      'MintB',
+    ]);
+
+    // Once every token in the feed is seen, the session rolls over cleanly in trending order
+    markBlitzTokenSeen('MintC');
+    markBlitzTokenSeen('MintD');
+    const rolled = orderBlitzFeedTokens([
+      makeTok('MintA', 'AAA', 'PoolA2', 200_000),
+      makeTok('MintB', 'BBB', 'PoolB1', 80_000),
+    ]);
+    expect(rolled.allSeen).toBe(true);
+    expect(rolled.tokens.map((t) => t.token_address)).toEqual(['MintA', 'MintB']);
+
+    const afterReset = prepareBlitzDeck([
+      makeTok('MintA', 'AAA', 'PoolA2', 200_000),
+      makeTok('MintB', 'BBB', 'PoolB1', 80_000),
+    ]);
+    expect(afterReset.map((t) => t.token_address)).toEqual(['MintA', 'MintB']);
+    clearSeenBlitzTokens();
+  });
+
+  it('formats distinct busy labels for signing, confirming, verifying, and retrying', () => {
+    expect(
+      formatBetBusyLabel({
+        isStartingPractice: true,
+        betPhase: 'idle',
+        registerAttempt: 0,
+        registerMaxAttempts: 3,
+      }),
+    ).toBe('STARTING PRACTICE...');
+    expect(
+      formatBetBusyLabel({
+        isStartingPractice: false,
+        betPhase: 'signing',
+        registerAttempt: 0,
+        registerMaxAttempts: 3,
+      }),
+    ).toBe('SIGN IN WALLET...');
+    expect(
+      formatBetBusyLabel({
+        isStartingPractice: false,
+        betPhase: 'confirming',
+        registerAttempt: 0,
+        registerMaxAttempts: 3,
+      }),
+    ).toBe('CONFIRMING ON-CHAIN...');
+    expect(
+      formatBetBusyLabel({
+        isStartingPractice: false,
+        betPhase: 'registering',
+        registerAttempt: 1,
+        registerMaxAttempts: 3,
+      }),
+    ).toBe('VERIFYING & LOCKING...');
+    expect(
+      formatBetBusyLabel({
+        isStartingPractice: false,
+        betPhase: 'registering',
+        registerAttempt: 2,
+        registerMaxAttempts: 3,
+      }),
+    ).toBe('RETRYING (2/3)...');
+    expect(
+      formatBetBusyLabel({
+        isStartingPractice: false,
+        betPhase: 'idle',
+        registerAttempt: 0,
+        registerMaxAttempts: 3,
+      }),
+    ).toBeNull();
+  });
+
+  it('triggers distinct Blitz settlement SFX for win, rug-hunter bonus, tie, and loss', async () => {
+    const sfxModule = await import('../src/services/arcadeSfx');
+    const spy = vi.spyOn(sfxModule, 'playArcadeSfx');
+    vi.useFakeTimers();
+
+    try {
+      playBlitzSettlementSfx({ status: 'WON', current_streak: 1, rug_hunter_bonus: false });
+      expect(spy).toHaveBeenCalledWith('win', { pitchRatio: 1 });
+      vi.advanceTimersByTime(150);
+      expect(spy).not.toHaveBeenCalledWith('fever', expect.anything());
+
+      spy.mockClear();
+      playBlitzSettlementSfx({ status: 'WON', current_streak: 3, rug_hunter_bonus: true });
+      expect(spy).toHaveBeenCalledWith('win', { pitchRatio: 1.12 });
+      vi.advanceTimersByTime(120);
+      expect(spy).toHaveBeenCalledWith('fever', { pitchRatio: 1.05 });
+
+      spy.mockClear();
+      playBlitzSettlementSfx({ status: 'TIE', current_streak: 0, rug_hunter_bonus: false });
+      expect(spy).toHaveBeenCalledWith('slam', { pitchRatio: 0.85 });
+
+      spy.mockClear();
+      playBlitzSettlementSfx({ status: 'LOST', current_streak: 0, rug_hunter_bonus: false });
+      expect(spy).toHaveBeenCalledWith('rug');
+    } finally {
+      vi.useRealTimers();
+      spy.mockRestore();
+    }
   });
 });

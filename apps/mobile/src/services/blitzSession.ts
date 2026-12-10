@@ -113,3 +113,85 @@ export function saveStoredRound(round: StoredRound): Promise<void> {
 export function clearStoredRound(): Promise<void> {
   return remove(ACTIVE_ROUND_KEY);
 }
+
+/**
+ * In-memory set of Blitz token addresses already skipped or played during this app session.
+ * Lives at module scope so switching tabs (which unmounts BlitzScreen) does not reset the deck
+ * back to the same top-1 card.
+ */
+const seenBlitzTokens = new Set<string>();
+
+export function markBlitzTokenSeen(tokenAddress: string | null | undefined): void {
+  const addr = tokenAddress?.trim();
+  if (addr) {
+    seenBlitzTokens.add(addr);
+  }
+}
+
+export function getSeenBlitzTokens(): ReadonlySet<string> {
+  return seenBlitzTokens;
+}
+
+export function clearSeenBlitzTokens(): void {
+  seenBlitzTokens.clear();
+}
+
+/**
+ * Deduplicates feed tokens by `token_address` (keeping highest liquidity while preserving
+ * first-seen trending rank) and orders unseen tokens before previously seen ones.
+ */
+export function orderBlitzFeedTokens(
+  rawTokens: readonly BlitzToken[],
+  seen: ReadonlySet<string> = seenBlitzTokens,
+): { tokens: BlitzToken[]; allSeen: boolean } {
+  const deduped = new Map<string, { rank: number; token: BlitzToken }>();
+  for (const token of rawTokens) {
+    const addr = token.token_address?.trim();
+    if (!addr) continue;
+    const existing = deduped.get(addr);
+    if (!existing) {
+      deduped.set(addr, { rank: deduped.size, token });
+    } else if (token.liquidity_usd > existing.token.liquidity_usd) {
+      existing.token = {
+        ...token,
+        image_url: token.image_url ?? existing.token.image_url,
+      };
+    }
+  }
+
+  const ordered = [...deduped.values()]
+    .sort((a, b) => a.rank - b.rank)
+    .map((entry) => entry.token);
+
+  if (ordered.length === 0) {
+    return { tokens: [], allSeen: false };
+  }
+
+  const unseen: BlitzToken[] = [];
+  const alreadySeen: BlitzToken[] = [];
+  for (const token of ordered) {
+    if (seen.has(token.token_address)) {
+      alreadySeen.push(token);
+    } else {
+      unseen.push(token);
+    }
+  }
+
+  if (unseen.length === 0) {
+    return { tokens: alreadySeen, allSeen: true };
+  }
+
+  return { tokens: [...unseen, ...alreadySeen], allSeen: false };
+}
+
+/**
+ * Prepares a fresh feed for display on BlitzScreen: unseen tokens come first in trending order,
+ * and once every token in the feed has been seen this session, the seen set rolls over cleanly.
+ */
+export function prepareBlitzDeck(rawTokens: readonly BlitzToken[]): BlitzToken[] {
+  const { tokens, allSeen } = orderBlitzFeedTokens(rawTokens, seenBlitzTokens);
+  if (allSeen) {
+    seenBlitzTokens.clear();
+  }
+  return tokens;
+}

@@ -663,7 +663,7 @@ const styles = StyleSheet.create({
   // ---- Tier 2: Hero Grand Line Mugshot Photograph
   mugshotFrame: {
     flex: 1,
-    minHeight: 118,
+    minHeight: 84,
     maxHeight: 250,
     borderWidth: 3,
     borderColor: ONE_PIECE_INK,

@@ -1,0 +1,271 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  playArcadeSfx,
+  releaseArcadeSfx,
+  setSfxMuted,
+  warmupArcadeSfx,
+} from '../src/services/arcadeSfx';
+
+interface MockAudioPlayer {
+  source: unknown;
+  play: ReturnType<typeof vi.fn>;
+  pause: ReturnType<typeof vi.fn>;
+  seekTo: ReturnType<typeof vi.fn>;
+  setPlaybackRate: ReturnType<typeof vi.fn>;
+  remove: ReturnType<typeof vi.fn>;
+  volume: number;
+  shouldCorrectPitch: boolean;
+  readonly playbackRate: number;
+}
+
+const { platformState, createdPlayers, createAudioPlayerMock, setAudioModeAsyncMock } =
+  vi.hoisted(() => {
+    const platformState = { OS: 'android' as 'android' | 'ios' | 'web' };
+    const createdPlayers: MockAudioPlayer[] = [];
+
+    const createAudioPlayerMock = vi.fn((source: unknown) => {
+      let rate = 1;
+      const player = {
+        source,
+        play: vi.fn(),
+        pause: vi.fn(),
+        seekTo: vi.fn(async () => undefined),
+        setPlaybackRate: vi.fn((nextRate: number) => {
+          rate = nextRate;
+        }),
+        remove: vi.fn(),
+        volume: 1,
+        shouldCorrectPitch: true,
+      };
+      // Mirrors native expo-audio (Android & iOS), where `playbackRate` is getter-only.
+      Object.defineProperty(player, 'playbackRate', {
+        get: () => rate,
+        enumerable: true,
+      });
+      const typed = player as unknown as MockAudioPlayer;
+      createdPlayers.push(typed);
+      return typed;
+    });
+
+    const setAudioModeAsyncMock = vi.fn(async (_mode?: unknown) => undefined);
+
+    return { platformState, createdPlayers, createAudioPlayerMock, setAudioModeAsyncMock };
+  });
+
+vi.mock('react-native', () => ({
+  Platform: {
+    get OS() {
+      return platformState.OS;
+    },
+  },
+}));
+
+vi.mock('@react-native-async-storage/async-storage', () => ({
+  default: {
+    getItem: vi.fn(async () => null),
+    setItem: vi.fn(async () => undefined),
+  },
+}));
+
+vi.mock('expo-audio', () => ({
+  createAudioPlayer: (source: unknown) => createAudioPlayerMock(source),
+  setAudioModeAsync: (mode: unknown) => setAudioModeAsyncMock(mode),
+}));
+
+vi.mock('expo-haptics', () => ({
+  impactAsync: vi.fn(async () => undefined),
+  notificationAsync: vi.fn(async () => undefined),
+  selectionAsync: vi.fn(async () => undefined),
+  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
+}));
+
+describe('arcadeSfx native playback', () => {
+  beforeEach(async () => {
+    platformState.OS = 'android';
+    createdPlayers.length = 0;
+    createAudioPlayerMock.mockClear();
+    setAudioModeAsyncMock.mockClear();
+    releaseArcadeSfx();
+    await setSfxMuted(false);
+  });
+
+  it('uses setPlaybackRate (not readonly playbackRate) and awaits seekTo before play', async () => {
+    const callOrder: string[] = [];
+    let resolveSeek!: () => void;
+
+    createAudioPlayerMock.mockImplementationOnce((source: unknown) => {
+      let rate = 1;
+      const player = {
+        source,
+        play: vi.fn(() => {
+          callOrder.push('play');
+        }),
+        pause: vi.fn(),
+        seekTo: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              callOrder.push('seekTo');
+              resolveSeek = resolve;
+            }),
+        ),
+        setPlaybackRate: vi.fn((nextRate: number) => {
+          callOrder.push(`setPlaybackRate:${nextRate}`);
+          rate = nextRate;
+        }),
+        remove: vi.fn(),
+        volume: 1,
+        shouldCorrectPitch: true,
+      };
+      Object.defineProperty(player, 'playbackRate', {
+        get: () => rate,
+        enumerable: true,
+      });
+      const typed = player as unknown as MockAudioPlayer;
+      createdPlayers.push(typed);
+      return typed;
+    });
+
+    playArcadeSfx('slam', { pitchRatio: 1.08 });
+
+    const player = createdPlayers[0];
+    expect(player).toBeDefined();
+    expect(player.shouldCorrectPitch).toBe(false);
+    expect(player.setPlaybackRate).toHaveBeenCalledWith(1.08);
+    expect(player.playbackRate).toBe(1.08);
+    expect(player.volume).toBe(0.9);
+    expect(player.seekTo).toHaveBeenCalledWith(0, 0, 0);
+    expect(player.play).not.toHaveBeenCalled();
+
+    resolveSeek();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(player.play).toHaveBeenCalledTimes(1);
+    expect(callOrder).toEqual(['setPlaybackRate:1.08', 'seekTo', 'play']);
+  });
+
+  it('clamps pitchRatio and sets lower volume for jitter', async () => {
+    playArcadeSfx('jitter', { pitchRatio: 3.0 });
+    await Promise.resolve();
+
+    const player = createdPlayers[0];
+    expect(player.setPlaybackRate).toHaveBeenCalledWith(1.65);
+    expect(player.volume).toBe(0.5);
+    expect(player.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips play if muted while seekTo is still pending', async () => {
+    let resolveSeek!: () => void;
+    createAudioPlayerMock.mockImplementationOnce((source: unknown) => {
+      let rate = 1;
+      const player = {
+        source,
+        play: vi.fn(),
+        pause: vi.fn(),
+        seekTo: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              resolveSeek = resolve;
+            }),
+        ),
+        setPlaybackRate: vi.fn((nextRate: number) => {
+          rate = nextRate;
+        }),
+        remove: vi.fn(),
+        volume: 1,
+        shouldCorrectPitch: true,
+      };
+      Object.defineProperty(player, 'playbackRate', {
+        get: () => rate,
+        enumerable: true,
+      });
+      const typed = player as unknown as MockAudioPlayer;
+      createdPlayers.push(typed);
+      return typed;
+    });
+
+    playArcadeSfx('tick');
+    await setSfxMuted(true);
+    resolveSeek();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(createdPlayers[0].play).not.toHaveBeenCalled();
+  });
+
+  it('reuses pre-warmed players on warmupArcadeSfx', async () => {
+    warmupArcadeSfx();
+    expect(createAudioPlayerMock).toHaveBeenCalledTimes(8);
+
+    playArcadeSfx('win', { pitchRatio: 1.2 });
+    await Promise.resolve();
+
+    expect(createAudioPlayerMock).toHaveBeenCalledTimes(8);
+    const winPlayer = createdPlayers.find((p) => p.play.mock.calls.length > 0);
+    expect(winPlayer).toBeDefined();
+    expect(winPlayer?.setPlaybackRate).toHaveBeenCalledWith(1.2);
+  });
+
+  it('waits for suspended Web AudioContext to resume before scheduling oscillators', async () => {
+    platformState.OS = 'web';
+    const events: string[] = [];
+    let resolveResume!: () => void;
+
+    const fakeCtx = {
+      state: 'suspended',
+      currentTime: 1,
+      destination: { connect: vi.fn() },
+      resume: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            events.push('resume');
+            resolveResume = () => {
+              fakeCtx.state = 'running';
+              resolve();
+            };
+          }),
+      ),
+      createOscillator: vi.fn(() => ({
+        type: 'sine' as const,
+        frequency: {
+          setValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+          linearRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+        start: vi.fn(() => {
+          events.push('osc.start');
+        }),
+        stop: vi.fn(),
+      })),
+      createGain: vi.fn(() => ({
+        gain: {
+          setValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+          linearRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+      })),
+    };
+
+    const g = globalThis as unknown as { AudioContext?: unknown };
+    const prevAudioContext = g.AudioContext;
+    g.AudioContext = function FakeAudioContext() {
+      return fakeCtx;
+    };
+
+    try {
+      playArcadeSfx('tick');
+      expect(events).toEqual(['resume']);
+
+      resolveResume();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(events).toEqual(['resume', 'osc.start']);
+    } finally {
+      g.AudioContext = prevAudioContext;
+    }
+  });
+});

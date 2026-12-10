@@ -13,10 +13,43 @@ const COINGECKO_BASE_URL = 'https://pro-api.coingecko.com/api/v3';
 
 export const TRENDING_TTL_MS = 30_000;
 export const TRENDING_STALE_TTL_MS = 120_000;
+export const TRENDING_MAX_TOKENS = 25;
+export const TRENDING_PAGES = [1, 2] as const;
+export const TRENDING_DURATION = '1h';
 export const TOKEN_INFO_TTL_SECONDS = 300;
 export const PRICE_TTL_MS = 1_500;
 export const SETTLEMENT_TIMEOUT_MS = 2_000;
 export const OHLCV_TTL_SECONDS = 600;
+
+/** Wrapped SOL and major Solana stablecoins excluded from Blitz meme/altcoin trending cards. */
+export const EXCLUDED_BLITZ_TOKEN_ADDRESSES = new Set<string>([
+  'So11111111111111111111111111111111111111112', // WSOL
+  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // USDC
+  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', // USDT
+  '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo', // PYUSD
+  'USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA', // USDS
+  'USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB', // USD1
+  'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr', // EURC
+  '7kbnvuGBxxj8AG9qp8Scn56muWGaRaFqxg1FsRp3PaFT', // UXD
+  'USDH1SM1ojwWUga67PGrgFWUHibbjqMvuMaDkRJTgkX', // USDH
+]);
+
+export const EXCLUDED_BLITZ_SYMBOLS = new Set<string>([
+  'SOL',
+  'WSOL',
+  'USDC',
+  'USDT',
+  'PYUSD',
+  'USDS',
+  'USD1',
+  'DAI',
+  'EURC',
+  'FDUSD',
+  'USDE',
+  'USDG',
+  'USDH',
+  'UXD',
+]);
 
 export class CoinGeckoError extends Error {
   status: 502 | 503 | 404;
@@ -79,13 +112,19 @@ export const SEED_POOLS: SeedPoolMeta[] = [
 async function fetchCoinGeckoJson<T>(
   env: Bindings,
   path: string,
-  timeoutMs = 5_000
+  timeoutMs = 5_000,
+  signal?: AbortSignal
 ): Promise<T> {
   if (!env.COINGECKO_API_KEY) {
     throw new CoinGeckoError('COINGECKO_API_KEY is not configured', 503);
   }
+  if (signal?.aborted) {
+    throw new CoinGeckoError('CoinGecko request aborted', 502);
+  }
 
   const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`${COINGECKO_BASE_URL}${path}`, {
@@ -112,6 +151,7 @@ async function fetchCoinGeckoJson<T>(
     );
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -210,6 +250,106 @@ function stripNetworkPrefix(idOrAddress: string | undefined): string {
   return idOrAddress.startsWith('solana_') ? idOrAddress.slice('solana_'.length) : idOrAddress;
 }
 
+type TrendingPoolCandidate = Omit<BlitzToken, keyof TokenSecurityInfo>;
+
+function isExcludedBlitzToken(tokenAddress: string, symbol: string, priceUsd: number): boolean {
+  if (!tokenAddress || !(Number.isFinite(priceUsd) && priceUsd > 0)) {
+    return true;
+  }
+  if (EXCLUDED_BLITZ_TOKEN_ADDRESSES.has(tokenAddress)) {
+    return true;
+  }
+  return EXCLUDED_BLITZ_SYMBOLS.has(symbol.trim().toUpperCase());
+}
+
+export function normalizeAndDedupeTrendingPools(
+  pages: Array<Record<string, any>>,
+  maxTokens = TRENDING_MAX_TOKENS
+): TrendingPoolCandidate[] {
+  const includedById = new Map<string, any>();
+  const rawPools: any[] = [];
+
+  for (const page of pages) {
+    if (Array.isArray(page?.included)) {
+      for (const item of page.included) {
+        if (item?.id) {
+          includedById.set(item.id, item);
+        }
+      }
+    }
+    if (Array.isArray(page?.data)) {
+      rawPools.push(...page.data);
+    }
+  }
+
+  const bestByToken = new Map<string, { rank: number; candidate: TrendingPoolCandidate }>();
+
+  for (const pool of rawPools) {
+    const attrs = pool?.attributes ?? {};
+    const baseTokenRelId: string | undefined = pool?.relationships?.base_token?.data?.id;
+    const baseToken = baseTokenRelId ? includedById.get(baseTokenRelId) : undefined;
+    const baseAttrs = baseToken?.attributes ?? {};
+
+    const poolAddress = String(attrs.address ?? stripNetworkPrefix(pool?.id)).trim();
+    const tokenAddress = String(
+      baseAttrs.address ??
+        attrs.base_token_address ??
+        stripNetworkPrefix(baseTokenRelId) ??
+        poolAddress
+    ).trim();
+
+    const rawName = String(attrs.name ?? baseAttrs.name ?? 'Unknown');
+    const inferredSymbol = rawName.includes('/') ? rawName.split('/')[0].trim() : rawName;
+
+    const symbol = String(baseAttrs.symbol ?? attrs.base_token_symbol ?? inferredSymbol).trim();
+    const name = String(baseAttrs.name ?? attrs.base_token_name ?? symbol).trim();
+    const imageUrl = (baseAttrs.image_url ?? attrs.image_url ?? null) as string | null;
+
+    const priceUsd = Number(attrs.base_token_price_usd ?? attrs.price_usd ?? 0) || 0;
+    if (isExcludedBlitzToken(tokenAddress, symbol, priceUsd)) {
+      continue;
+    }
+
+    const priceChange5m =
+      Number(attrs.price_change_percentage?.m5 ?? attrs.price_change_5m ?? 0) || 0;
+    const liquidityUsd =
+      Number(attrs.reserve_in_usd ?? attrs.liquidity_usd ?? 0) || 0;
+    const buys5m = Number(attrs.transactions?.m5?.buys ?? attrs.buys_5m ?? 0) || 0;
+    const sells5m = Number(attrs.transactions?.m5?.sells ?? attrs.sells_5m ?? 0) || 0;
+
+    const candidate: TrendingPoolCandidate = {
+      token_address: tokenAddress,
+      pool_address: poolAddress,
+      symbol,
+      name,
+      image_url: imageUrl,
+      price_usd: priceUsd,
+      price_change_5m: priceChange5m,
+      liquidity_usd: liquidityUsd,
+      buys_5m: buys5m,
+      sells_5m: sells5m,
+    };
+
+    const existing = bestByToken.get(tokenAddress);
+    if (!existing) {
+      bestByToken.set(tokenAddress, { rank: bestByToken.size, candidate });
+    } else if (candidate.liquidity_usd > existing.candidate.liquidity_usd) {
+      // Keep the token's highest trending rank while upgrading to its deepest-liquidity pool
+      existing.candidate = {
+        ...candidate,
+        image_url: candidate.image_url ?? existing.candidate.image_url,
+      };
+    } else if (!existing.candidate.image_url && candidate.image_url) {
+      existing.candidate.image_url = candidate.image_url;
+    }
+  }
+
+  return [...bestByToken.values()]
+    .sort((a, b) => a.rank - b.rank)
+    .slice(0, maxTokens)
+    .map((entry) => entry.candidate);
+}
+
 export async function getTrendingPools(env: Bindings): Promise<TrendingPoolsPayload> {
   const freshKey = 'cg:trending_pools:solana';
   const staleKey = 'cg:trending_pools:solana:stale';
@@ -227,64 +367,37 @@ export async function getTrendingPools(env: Bindings): Promise<TrendingPoolsPayl
   }
 
   try {
-    const json = await fetchCoinGeckoJson<Record<string, any>>(
-      env,
-      '/onchain/networks/solana/trending_pools?include=base_token',
-      5_000
+    const pageResults = await Promise.allSettled(
+      TRENDING_PAGES.map((page) =>
+        fetchCoinGeckoJson<Record<string, any>>(
+          env,
+          `/onchain/networks/solana/trending_pools?include=base_token&duration=${TRENDING_DURATION}&page=${page}`,
+          5_000
+        )
+      )
     );
 
-    const pools: any[] = Array.isArray(json?.data) ? json.data.slice(0, 10) : [];
-    const included: any[] = Array.isArray(json?.included) ? json.included : [];
-    const includedById = new Map<string, any>();
-    for (const item of included) {
-      if (item?.id) {
-        includedById.set(item.id, item);
+    const fulfilledPages: Array<Record<string, any>> = [];
+    let firstRejection: unknown = null;
+    for (const res of pageResults) {
+      if (res.status === 'fulfilled') {
+        fulfilledPages.push(res.value);
+      } else if (firstRejection === null) {
+        firstRejection = res.reason;
       }
     }
 
+    if (fulfilledPages.length === 0) {
+      throw firstRejection ?? new CoinGeckoError('Failed to fetch trending pools', 502);
+    }
+
+    const candidates = normalizeAndDedupeTrendingPools(fulfilledPages, TRENDING_MAX_TOKENS);
+
     const tokens: BlitzToken[] = await Promise.all(
-      pools.map(async (pool) => {
-        const attrs = pool?.attributes ?? {};
-        const baseTokenRelId: string | undefined = pool?.relationships?.base_token?.data?.id;
-        const baseToken = baseTokenRelId ? includedById.get(baseTokenRelId) : undefined;
-        const baseAttrs = baseToken?.attributes ?? {};
-
-        const poolAddress = String(attrs.address ?? stripNetworkPrefix(pool?.id));
-        const tokenAddress = String(
-          baseAttrs.address ??
-            attrs.base_token_address ??
-            stripNetworkPrefix(baseTokenRelId) ??
-            poolAddress
-        );
-
-        const rawName = String(attrs.name ?? baseAttrs.name ?? 'Unknown');
-        const inferredSymbol = rawName.includes('/') ? rawName.split('/')[0].trim() : rawName;
-
-        const symbol = String(baseAttrs.symbol ?? attrs.base_token_symbol ?? inferredSymbol);
-        const name = String(baseAttrs.name ?? attrs.base_token_name ?? symbol);
-        const imageUrl = (baseAttrs.image_url ?? attrs.image_url ?? null) as string | null;
-
-        const priceUsd = Number(attrs.base_token_price_usd ?? attrs.price_usd ?? 0) || 0;
-        const priceChange5m =
-          Number(attrs.price_change_percentage?.m5 ?? attrs.price_change_5m ?? 0) || 0;
-        const liquidityUsd =
-          Number(attrs.reserve_in_usd ?? attrs.liquidity_usd ?? 0) || 0;
-        const buys5m = Number(attrs.transactions?.m5?.buys ?? attrs.buys_5m ?? 0) || 0;
-        const sells5m = Number(attrs.transactions?.m5?.sells ?? attrs.sells_5m ?? 0) || 0;
-
-        const security = await getTokenSecurityInfo(env, tokenAddress);
-
+      candidates.map(async (candidate) => {
+        const security = await getTokenSecurityInfo(env, candidate.token_address);
         return {
-          token_address: tokenAddress,
-          pool_address: poolAddress,
-          symbol,
-          name,
-          image_url: imageUrl,
-          price_usd: priceUsd,
-          price_change_5m: priceChange5m,
-          liquidity_usd: liquidityUsd,
-          buys_5m: buys5m,
-          sells_5m: sells5m,
+          ...candidate,
           top_10_holders_pct: security.top_10_holders_pct,
           mint_authority_revoked: security.mint_authority_revoked,
           freeze_authority_revoked: security.freeze_authority_revoked,
@@ -348,14 +461,29 @@ function extractTokenPrice(json: Record<string, any>, tokenAddress: string): num
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
+
+export const LIVE_PRICE_TIMEOUT_MS = 2_500;
+export const LIVE_PRICE_RETRY_DELAY_MS = 350;
 
 export async function getLivePrice(
   env: Bindings,
   tokenAddress: string,
-  retryDelayMs = 1_000
+  retryDelayMs = LIVE_PRICE_RETRY_DELAY_MS,
+  options?: { signal?: AbortSignal; timeoutMs?: number }
 ): Promise<PricePayload> {
   const key = `cg:price:solana:${tokenAddress}`;
 
@@ -372,11 +500,16 @@ export async function getLivePrice(
   }
 
   const path = `/onchain/simple/networks/solana/token_price/${encodeURIComponent(tokenAddress)}`;
+  const timeoutMs = options?.timeoutMs ?? LIVE_PRICE_TIMEOUT_MS;
+  const signal = options?.signal;
   let lastError: unknown;
 
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) {
+      throw new CoinGeckoError('Live price lookup aborted', 502);
+    }
     try {
-      const json = await fetchCoinGeckoJson<Record<string, any>>(env, path, 3_000);
+      const json = await fetchCoinGeckoJson<Record<string, any>>(env, path, timeoutMs, signal);
       const priceUsd = extractTokenPrice(json, tokenAddress);
       if (priceUsd === null) {
         throw new CoinGeckoError(`Token price not found for ${tokenAddress}`, 404);
@@ -391,11 +524,12 @@ export async function getLivePrice(
       return payload;
     } catch (err) {
       lastError = err;
+      if (signal?.aborted) throw err;
       if (err instanceof CoinGeckoError && err.status === 404) {
         throw err;
       }
       if (attempt === 0) {
-        await sleep(retryDelayMs);
+        await sleep(retryDelayMs, signal);
       }
     }
   }

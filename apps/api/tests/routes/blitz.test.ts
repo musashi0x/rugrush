@@ -809,6 +809,110 @@ describe('Blitz Routes', () => {
     expect(settled.points_awarded).toBe(300);
   });
 
+  it('runs tx verification and live price lookup concurrently and returns structured error codes', async () => {
+    const { env } = createTestEnv();
+    const { token } = await seedUserAndToken(env, false);
+    const tokenAddr = createTestWallet().publicKeyBase58;
+
+    // 1. Both verify and price start in parallel on the happy path
+    let resolveVerify!: () => void;
+    let resolvePrice!: (v: { token_address: string; price_usd: number; updated_at: number }) => void;
+    const verifySpy = vi
+      .spyOn(solanaService, 'verifyBlitzWagerTransaction')
+      .mockImplementationOnce(
+        () => new Promise<void>((r) => { resolveVerify = r; })
+      );
+    const priceSpy = vi
+      .spyOn(coingeckoService, 'getLivePrice')
+      .mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolvePrice = r;
+          })
+      );
+
+    const betReq = app.request(
+      '/api/blitz/bet',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          token_address: tokenAddr,
+          token_symbol: 'PINO',
+          direction: 'PUMP',
+          bet_tx_sig: 'SigParallel1',
+          duration_seconds: 5,
+        }),
+      },
+      env
+    );
+
+    await new Promise((r) => setTimeout(r, 10));
+    expect(verifySpy).toHaveBeenCalledTimes(1);
+    expect(priceSpy).toHaveBeenCalledTimes(1);
+
+    resolveVerify();
+    resolvePrice({ token_address: tokenAddr, price_usd: 0.001722, updated_at: Date.now() });
+    const okRes = await betReq;
+    expect(okRes.status).toBe(201);
+
+    // 2. tx_not_indexed fails fast, aborts sibling price lookup, and returns code: tx_not_indexed
+    let priceSignalAborted = false;
+    verifySpy.mockRejectedValueOnce(
+      new solanaService.SolanaServiceError(
+        'Transaction not found or not confirmed on Devnet',
+        400,
+        'tx_not_indexed'
+      )
+    );
+    priceSpy.mockImplementationOnce(async (_env, _addr, _delay, opts) => {
+      await new Promise((r) => setTimeout(r, 20));
+      priceSignalAborted = Boolean(opts?.signal?.aborted);
+      throw new coingeckoService.CoinGeckoError('Live price lookup aborted', 502);
+    });
+
+    const notIndexedRes = await app.request(
+      '/api/blitz/bet',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          token_address: tokenAddr,
+          token_symbol: 'PINO',
+          direction: 'PUMP',
+          bet_tx_sig: 'SigUnindexed2',
+        }),
+      },
+      env
+    );
+    expect(notIndexedRes.status).toBe(400);
+    expect(await notIndexedRes.json()).toMatchObject({ code: 'tx_not_indexed' });
+    expect(priceSignalAborted).toBe(true);
+
+    // 3. CoinGecko failure returns 502 with code: price_unavailable
+    verifySpy.mockResolvedValueOnce(undefined);
+    priceSpy.mockRejectedValueOnce(
+      new coingeckoService.CoinGeckoError('CoinGecko upstream error (502)', 502)
+    );
+
+    const priceErrRes = await app.request(
+      '/api/blitz/bet',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          token_address: tokenAddr,
+          token_symbol: 'PINO',
+          direction: 'PUMP',
+          bet_tx_sig: 'SigPriceErr3',
+        }),
+      },
+      env
+    );
+    expect(priceErrRes.status).toBe(502);
+    expect(await priceErrRes.json()).toMatchObject({ code: 'price_unavailable' });
+  });
+
   it('GET /api/blitz/vault says whether wagers can be paid out, without auth', async () => {
     const { env } = createTestEnv();
     const ok = await app.request('/api/blitz/vault', {}, env);

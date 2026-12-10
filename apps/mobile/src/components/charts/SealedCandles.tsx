@@ -556,18 +556,18 @@ export function SealedCandles({
               ) : null,
             )}
 
-            {/* C30 threshold badge right on the divider line */}
+            {/* Current-close threshold badge right on the divider line */}
             <View
               pointerEvents="none"
               style={[
                 styles.c30Badge,
                 {
-                  left: Math.max(4, geometry.gutterX - 31),
+                  right: Math.max(4, size.width - geometry.gutterX + 3),
                   top: Math.max(4, Math.min(size.height - 20, geometry.lastCloseY - 9)),
                 },
               ]}
             >
-              <Text style={styles.c30BadgeText}>C30</Text>
+              <Text style={styles.c30BadgeText}>NOW</Text>
             </View>
 
             {/* Live-ticking & slamming Candle 31 rendered on UI thread for 60-120fps overshoot */}

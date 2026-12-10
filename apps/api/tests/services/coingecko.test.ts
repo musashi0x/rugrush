@@ -3,12 +3,14 @@ import {
   ARCADE_WINDOW,
   CoinGeckoError,
   SEED_POOLS,
+  TRENDING_MAX_TOKENS,
   getArcadeOhlcv,
   getLivePrice,
   getSettlementPrice,
   getTokenSecurityInfo,
   getTrendingPools,
   isAuthorityRevoked,
+  normalizeAndDedupeTrendingPools,
   pickArcadeWindow,
 } from '../../src/services/coingecko';
 import { createTestEnv } from '../helpers/testEnv';
@@ -24,42 +26,144 @@ describe('CoinGecko Service', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('normalizes trending pools up to 10 items and caches in KV for 30s', async () => {
+  it('fetches 1h trending pools across pages 1-2, dedupes tokens by highest liquidity, filters WSOL/stables/zero price, caps at 25, and caches in KV for 30s', async () => {
     const { env, kv } = createTestEnv();
+
+    const makePage = (startIdx: number, count: number) => ({
+      data: Array.from({ length: count }, (_, offset) => {
+        const idx = startIdx + offset;
+        return {
+          id: `solana_Pool${idx}`,
+          attributes: {
+            address: `PoolAddress${idx}`,
+            name: `TOK${idx} / SOL`,
+            base_token_price_usd: String(1.25 + idx),
+            price_change_percentage: { m5: String(5.5 + idx) },
+            reserve_in_usd: '125000',
+            transactions: { m5: { buys: 42, sells: 18 } },
+          },
+          relationships: {
+            base_token: { data: { id: `solana_Token${idx}` } },
+          },
+        };
+      }),
+      included: Array.from({ length: count }, (_, offset) => {
+        const idx = startIdx + offset;
+        return {
+          id: `solana_Token${idx}`,
+          attributes: {
+            address: `TokenAddress${idx}`,
+            symbol: `TOK${idx}`,
+            name: `Token ${idx}`,
+            image_url: `https://example.com/${idx}.png`,
+          },
+        };
+      }),
+    });
+
+    const tokenInfoCalls: string[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/trending_pools')) {
-        return new Response(
-          JSON.stringify({
-            data: Array.from({ length: 12 }, (_, idx) => ({
-              id: `solana_Pool${idx}`,
+        expect(url).toContain('duration=1h');
+        if (url.includes('page=1')) {
+          const page1 = makePage(0, 15);
+          // Inject a duplicate of TokenAddress0 with higher liquidity (should win over PoolAddress0 while keeping rank 0),
+          // plus excluded WSOL, USDC, and zero-price pools.
+          page1.data.push(
+            {
+              id: 'solana_Pool0Deep',
               attributes: {
-                address: `PoolAddress${idx}`,
-                name: `TOK${idx} / SOL`,
-                base_token_price_usd: String(1.25 + idx),
-                price_change_percentage: { m5: String(5.5 + idx) },
-                reserve_in_usd: '125000',
-                transactions: { m5: { buys: 42, sells: 18 } },
+                address: 'PoolAddress0Deep',
+                name: 'TOK0 / USDC',
+                base_token_price_usd: '1.25',
+                price_change_percentage: { m5: '5.5' },
+                reserve_in_usd: '480000',
+                transactions: { m5: { buys: 99, sells: 21 } },
               },
               relationships: {
-                base_token: { data: { id: `solana_Token${idx}` } },
+                base_token: { data: { id: 'solana_Token0' } },
               },
-            })),
-            included: Array.from({ length: 12 }, (_, idx) => ({
-              id: `solana_Token${idx}`,
+            },
+            {
+              id: 'solana_PoolWsol',
               attributes: {
-                address: `TokenAddress${idx}`,
-                symbol: `TOK${idx}`,
-                name: `Token ${idx}`,
-                image_url: `https://example.com/${idx}.png`,
+                address: 'PoolWsol',
+                name: 'SOL / USDC',
+                base_token_price_usd: '140',
+                price_change_percentage: { m5: '1.1' },
+                reserve_in_usd: '9000000',
+                transactions: { m5: { buys: 500, sells: 400 } },
               },
-            })),
-          }),
-          { status: 200 }
-        );
+              relationships: {
+                base_token: { data: { id: 'solana_So11111111111111111111111111111111111111112' } },
+              },
+            },
+            {
+              id: 'solana_PoolUsdc',
+              attributes: {
+                address: 'PoolUsdc',
+                name: 'USDC / USDT',
+                base_token_price_usd: '1.0',
+                price_change_percentage: { m5: '0.01' },
+                reserve_in_usd: '5000000',
+                transactions: { m5: { buys: 100, sells: 100 } },
+              },
+              relationships: {
+                base_token: { data: { id: 'solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' } },
+              },
+            },
+            {
+              id: 'solana_PoolZero',
+              attributes: {
+                address: 'PoolZero',
+                name: 'DEAD / SOL',
+                base_token_price_usd: '0',
+                price_change_percentage: { m5: '-99' },
+                reserve_in_usd: '100',
+                transactions: { m5: { buys: 0, sells: 5 } },
+              },
+              relationships: {
+                base_token: { data: { id: 'solana_DeadToken' } },
+              },
+            }
+          );
+          page1.included.push(
+            {
+              id: 'solana_So11111111111111111111111111111111111111112',
+              attributes: {
+                address: 'So11111111111111111111111111111111111111112',
+                symbol: 'SOL',
+                name: 'Wrapped SOL',
+                image_url: null,
+              },
+            },
+            {
+              id: 'solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+              attributes: {
+                address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+                symbol: 'USDC',
+                name: 'USD Coin',
+                image_url: null,
+              },
+            },
+            {
+              id: 'solana_DeadToken',
+              attributes: {
+                address: 'DeadTokenAddr',
+                symbol: 'DEAD',
+                name: 'Dead Coin',
+                image_url: null,
+              },
+            }
+          );
+          return new Response(JSON.stringify(page1), { status: 200 });
+        }
+        return new Response(JSON.stringify(makePage(15, 15)), { status: 200 });
       }
 
       if (url.includes('/tokens/')) {
+        tokenInfoCalls.push(url);
         return new Response(
           JSON.stringify({
             data: {
@@ -79,29 +183,139 @@ describe('CoinGecko Service', () => {
     globalThis.fetch = fetchMock as typeof fetch;
 
     const first = await getTrendingPools(env);
-    expect(first.tokens).toHaveLength(10);
+    expect(first.tokens).toHaveLength(TRENDING_MAX_TOKENS);
+    // Rank 0 preserved for TokenAddress0, upgraded to the deeper liquidity pool
     expect(first.tokens[0]).toEqual({
       token_address: 'TokenAddress0',
-      pool_address: 'PoolAddress0',
+      pool_address: 'PoolAddress0Deep',
       symbol: 'TOK0',
       name: 'Token 0',
       image_url: 'https://example.com/0.png',
       price_usd: 1.25,
       price_change_5m: 5.5,
-      liquidity_usd: 125000,
-      buys_5m: 42,
-      sells_5m: 18,
+      liquidity_usd: 480000,
+      buys_5m: 99,
+      sells_5m: 21,
       top_10_holders_pct: 21.5,
       mint_authority_revoked: true,
       freeze_authority_revoked: true,
     });
+    // Every returned token is unique and excludes WSOL/USDC/DEAD
+    const addresses = first.tokens.map((t) => t.token_address);
+    expect(new Set(addresses).size).toBe(TRENDING_MAX_TOKENS);
+    expect(addresses).not.toContain('So11111111111111111111111111111111111111112');
+    expect(addresses).not.toContain('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
+    expect(addresses).not.toContain('DeadTokenAddr');
+    // Token info is fetched once per deduped token (no duplicate upstream calls for TokenAddress0)
+    expect(tokenInfoCalls).toHaveLength(TRENDING_MAX_TOKENS);
 
     const callsAfterFirst = fetchMock.mock.calls.length;
     const second = await getTrendingPools(env);
-    expect(second.tokens).toHaveLength(10);
+    expect(second.tokens).toHaveLength(TRENDING_MAX_TOKENS);
     expect(fetchMock.mock.calls.length).toBe(callsAfterFirst);
     expect(await kv.get('cg:trending_pools:solana')).not.toBeNull();
     expect(await kv.get('cg:trending_pools:solana:stale')).not.toBeNull();
+  });
+
+  it('degrades gracefully to page 1 trending pools when page 2 fails', async () => {
+    const { env } = createTestEnv();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('page=1')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'solana_PoolA',
+                attributes: {
+                  address: 'PoolA',
+                  name: 'ALPHA / SOL',
+                  base_token_price_usd: '0.42',
+                  price_change_percentage: { m5: '8.2' },
+                  reserve_in_usd: '80000',
+                  transactions: { m5: { buys: 25, sells: 10 } },
+                },
+                relationships: { base_token: { data: { id: 'solana_TokA' } } },
+              },
+            ],
+            included: [
+              {
+                id: 'solana_TokA',
+                attributes: { address: 'TokA', symbol: 'ALPHA', name: 'Alpha' },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('page=2')) {
+        return new Response('rate limit', { status: 429 });
+      }
+      return new Response(
+        JSON.stringify({
+          data: { attributes: { mint_authority: 'no', freeze_authority: 'no' } },
+        }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+
+    const result = await getTrendingPools(env);
+    expect(result.tokens).toHaveLength(1);
+    expect(result.tokens[0].token_address).toBe('TokA');
+  });
+
+  it('preserves first-seen non-null image_url when deduplicating multiple pools of the same token', () => {
+    const result = normalizeAndDedupeTrendingPools([
+      {
+        data: [
+          {
+            id: 'solana_P1',
+            attributes: {
+              address: 'P1',
+              name: 'MEME / SOL',
+              base_token_price_usd: '0.1',
+              reserve_in_usd: '10000',
+            },
+            relationships: { base_token: { data: { id: 'solana_M1' } } },
+          },
+          {
+            id: 'solana_P2',
+            attributes: {
+              address: 'P2',
+              name: 'MEME / USDC',
+              base_token_price_usd: '0.1',
+              reserve_in_usd: '90000',
+            },
+            relationships: { base_token: { data: { id: 'solana_M1_noimg' } } },
+          },
+        ],
+        included: [
+          {
+            id: 'solana_M1',
+            attributes: {
+              address: 'MintMeme',
+              symbol: 'MEME',
+              name: 'Meme',
+              image_url: 'https://example.com/meme.png',
+            },
+          },
+          {
+            id: 'solana_M1_noimg',
+            attributes: {
+              address: 'MintMeme',
+              symbol: 'MEME',
+              name: 'Meme',
+              image_url: null,
+            },
+          },
+        ],
+      },
+    ]);
+
+    expect(result).toHaveLength(1);
+    expect(result[0].pool_address).toBe('P2');
+    expect(result[0].liquidity_usd).toBe(90000);
+    expect(result[0].image_url).toBe('https://example.com/meme.png');
   });
 
   it('serves stale trending pools (<120s) when fresh cache missed and CoinGecko errors', async () => {

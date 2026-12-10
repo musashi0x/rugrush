@@ -1,7 +1,11 @@
 import type { Connection } from '@solana/web3.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isRetryableBetError, registerWagerWithRetry } from '../src/hooks/useBlitzBet';
-import { ApiError, createApiClient } from '../src/services/apiClient';
+import {
+  describeRetryReason,
+  isRetryableBetError,
+  registerWagerWithRetry,
+} from '../src/hooks/useBlitzBet';
+import { ApiError, RequestAbortedError, createApiClient } from '../src/services/apiClient';
 import {
   clearPendingWager,
   loadPendingWager,
@@ -202,7 +206,50 @@ describe('wager registration retry', () => {
     );
     expect(isRetryableBetError(new ApiError(400, 'Wager amount mismatch'))).toBe(false);
     expect(isRetryableBetError(new ApiError(409, 'Signature already used'))).toBe(false);
+    expect(isRetryableBetError(new ApiError(400, 'Any message', { code: 'tx_not_indexed' }))).toBe(
+      true,
+    );
+    expect(isRetryableBetError(new ApiError(502, 'Price down', { code: 'price_unavailable' }))).toBe(
+      true,
+    );
+    expect(isRetryableBetError(new RequestAbortedError())).toBe(false);
     expect(isRetryableBetError(new Error('socket hang up'))).toBe(true);
+  });
+
+  it('describes retry reasons clearly by structured server error code', () => {
+    expect(
+      describeRetryReason(new ApiError(400, 'Not found', { code: 'tx_not_indexed' })),
+    ).toMatch(/index/i);
+    expect(
+      describeRetryReason(new ApiError(503, 'RPC down', { code: 'rpc_unavailable' })),
+    ).toMatch(/rpc/i);
+    expect(
+      describeRetryReason(new ApiError(502, 'CG down', { code: 'price_unavailable' })),
+    ).toMatch(/price/i);
+  });
+
+  it('aborts wager registration cleanly without retrying when paused', async () => {
+    const controller = new AbortController();
+    const attempts: { attempt: number; reason: string | null }[] = [];
+    const post = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(400, 'Not found', { code: 'tx_not_indexed' }));
+    const wait = vi.fn(async (_ms: number, signal?: AbortSignal) => {
+      controller.abort();
+      expect(signal?.aborted).toBe(true);
+    });
+
+    await expect(
+      registerWagerWithRetry(wager(), {
+        backoffMs: [100, 200],
+        signal: controller.signal,
+        onAttempt: ({ attempt, reason }) => attempts.push({ attempt, reason }),
+        post: post as never,
+        wait,
+      }),
+    ).rejects.toBeInstanceOf(RequestAbortedError);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(attempts.some((a) => a.reason?.toLowerCase().includes('index'))).toBe(true);
   });
 
   it('re-sends the same signature until the server accepts it', async () => {
@@ -331,6 +378,20 @@ describe('waitForSignature', () => {
       waitForSignature('sig', 1000, { connection: conn, intervalMs: 1, timeoutMs: 30 }),
     ).resolves.toBe('timeout');
   });
+
+  it('stops polling immediately when aborted by the caller', async () => {
+    const controller = new AbortController();
+    const { conn, getSignatureStatuses } = connection([null], 10);
+    const pending = waitForSignature('sig', 1000, {
+      connection: conn,
+      intervalMs: 500,
+      timeoutMs: 10_000,
+      signal: controller.signal,
+    });
+    controller.abort();
+    await expect(pending).resolves.toBe('aborted');
+    expect(getSignatureStatuses.mock.calls.length).toBeLessThanOrEqual(1);
+  });
 });
 
 describe('apiClient request handling', () => {
@@ -399,5 +460,37 @@ describe('apiClient request handling', () => {
 
     await client.getLeaderboard();
     expect(getServerClockOffsetMs()).toBe(8_000);
+  });
+
+  it('surfaces structured error codes on ApiError and RequestAbortedError on external abort', async () => {
+    const fetchCode = vi.fn(async () =>
+      jsonResponse({ error: 'Not indexed', code: 'tx_not_indexed' }, 400),
+    );
+    const client = createApiClient({
+      baseUrl: 'http://api.test',
+      fetchImpl: fetchCode as unknown as typeof fetch,
+    });
+    await expect(
+      client.placeBlitzBet({
+        token_address: 'Mint111',
+        token_symbol: 'PINO',
+        direction: 'PUMP',
+        bet_tx_sig: 'sig-1',
+      }),
+    ).rejects.toMatchObject({ status: 400, code: 'tx_not_indexed' });
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      client.placeBlitzBet(
+        {
+          token_address: 'Mint111',
+          token_symbol: 'PINO',
+          direction: 'PUMP',
+          bet_tx_sig: 'sig-1',
+        },
+        { signal: controller.signal },
+      ),
+    ).rejects.toBeInstanceOf(RequestAbortedError);
   });
 });

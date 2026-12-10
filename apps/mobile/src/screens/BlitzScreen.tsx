@@ -41,12 +41,15 @@ import {
   NextArrowIcon,
   RefreshIcon,
   ShareIcon,
+  SoundOffIcon,
+  SoundOnIcon,
   WalletIcon,
 } from '../components/ui/PirateIcons';
 import {
   PendingWagerError,
   describeBetError,
   useBlitzBet,
+  type BlitzBetPhase,
   type PlacedBlitzBet,
 } from '../hooks/useBlitzBet';
 import {
@@ -63,8 +66,17 @@ import {
 } from '../config/blitzDurations';
 import { ApiError, apiClient } from '../services/apiClient';
 import {
+  isSfxMuted,
+  loadSfxMuted,
+  playArcadeSfx,
+  setSfxMuted,
+  warmupArcadeSfx,
+} from '../services/arcadeSfx';
+import {
   clearStoredRound,
   loadStoredRound,
+  markBlitzTokenSeen,
+  prepareBlitzDeck,
   saveStoredRound,
 } from '../services/blitzSession';
 import { describeError } from '../services/errors';
@@ -254,6 +266,22 @@ export function getLiveRoundStanding(
     : { state: 'LOSING', label: 'UNDERWATER ▼' };
 }
 
+export function playBlitzSettlementSfx(
+  settled: Pick<BlitzSettleResponse, 'status' | 'current_streak' | 'rug_hunter_bonus'>,
+): void {
+  if (settled.status === 'WON') {
+    const pitchRatio = Math.min(1.4, 1 + Math.max(0, settled.current_streak - 1) * 0.06);
+    playArcadeSfx('win', { pitchRatio });
+    if (settled.rug_hunter_bonus || settled.current_streak >= 3) {
+      setTimeout(() => playArcadeSfx('fever', { pitchRatio: 1.05 }), 120);
+    }
+  } else if (settled.status === 'TIE') {
+    playArcadeSfx('slam', { pitchRatio: 0.85 });
+  } else {
+    playArcadeSfx('rug');
+  }
+}
+
 export interface BlitzCountdownTickResult {
   remainingSeconds: number;
   shouldTriggerHeartbeat: boolean;
@@ -286,6 +314,26 @@ export function evaluateBlitzCountdownTick(params: {
   };
 }
 
+export function formatBetBusyLabel(params: {
+  isStartingPractice: boolean;
+  betPhase: BlitzBetPhase;
+  registerAttempt: number;
+  registerMaxAttempts: number;
+}): string | null {
+  if (params.isStartingPractice) return 'STARTING PRACTICE...';
+  if (params.betPhase === 'signing') return 'SIGN IN WALLET...';
+  if (params.betPhase === 'confirming') return 'CONFIRMING ON-CHAIN...';
+  if (params.betPhase === 'registering') {
+    if (params.registerAttempt > 1) {
+      return `RETRYING (${params.registerAttempt}/${params.registerMaxAttempts})...`;
+    }
+    return 'VERIFYING & LOCKING...';
+  }
+  return null;
+}
+
+const WAGER_ESCAPE_HATCH_SECONDS = 6;
+
 function BlitzScreenContent({
   auth,
   onNavigateToConnect,
@@ -312,16 +360,52 @@ function BlitzScreenContent({
   const {
     isPlacingBet,
     phase: betPhase,
+    registerAttempt,
+    registerMaxAttempts,
+    statusReason: betStatusReason,
+    phaseStartedAt: betPhaseStartedAt,
     pendingWager,
     placeBet,
     resumePendingWager,
+    pausePendingWager,
     discardPendingWager,
     clearError: clearBetError,
   } = useBlitzBet();
 
+  const [wagerWaitNow, setWagerWaitNow] = useState(0);
+  const [sfxMuted, setSfxMutedState] = useState(() => isSfxMuted());
+
+  useEffect(() => {
+    warmupArcadeSfx();
+    void loadSfxMuted().then((muted) => setSfxMutedState(muted));
+  }, []);
+
+  const handleToggleSfx = useCallback(() => {
+    setSfxMutedState((prev) => {
+      const next = !prev;
+      void setSfxMuted(next);
+      if (!next) {
+        playArcadeSfx('tick', { pitchRatio: 1.15 });
+      }
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    if (betPhaseStartedAt === null) return;
+    const timer = setInterval(() => {
+      setWagerWaitNow(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [betPhaseStartedAt]);
+  const wagerWaitSeconds =
+    betPhaseStartedAt === null || wagerWaitNow < betPhaseStartedAt
+      ? 0
+      : Math.floor((wagerWaitNow - betPhaseStartedAt) / 1000);
+
   const [tokens, setTokens] = useState<BlitzToken[]>([]);
   const [deckIndex, setDeckIndex] = useState(0);
   const [isLoadingFeed, setIsLoadingFeed] = useState(true);
+  const [isRefreshingFeed, setIsRefreshingFeed] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [actionBanner, setActionBanner] = useState<string | null>(null);
   const [showFaucetCta, setShowFaucetCta] = useState(false);
@@ -331,7 +415,12 @@ function BlitzScreenContent({
   // One Piece poster stack & FX state
   const swipeCardRef = useRef<SwipeCardHandle>(null);
   const deckProgress = useSharedValue(0);
+  const mountedRef = useRef(true);
+  const isRefreshingFeedRef = useRef(false);
+  const tokensRef = useRef<BlitzToken[]>([]);
+  const deckIndexRef = useRef(0);
   const skippingRef = useRef(false);
+  const pendingSkipAddressRef = useRef<string | null>(null);
   const skipRunIdRef = useRef(0);
   const skipSideRef = useRef<1 | -1>(-1);
   const [windFx, setWindFx] = useState<{ seq: number; side: 1 | -1 } | null>(null);
@@ -344,6 +433,7 @@ function BlitzScreenContent({
     DEFAULT_BLITZ_DURATION_SECONDS,
   );
   const [activeRound, setActiveRound] = useState<ActiveBlitzRound | null>(null);
+  const activeRoundRef = useRef<ActiveBlitzRound | null>(null);
   const [priceSamples, setPriceSamples] = useState<PriceSample[]>([]);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(DEFAULT_BLITZ_DURATION_SECONDS);
   const [isSettling, setIsSettling] = useState(false);
@@ -352,6 +442,7 @@ function BlitzScreenContent({
     useState<BlitzSettleResponse | null>(null);
   const [settlementIsPractice, setSettlementIsPractice] = useState(false);
   const [settledMeta, setSettledMeta] = useState<{
+    tokenAddress: string;
     symbol: string;
     direction: Direction;
   } | null>(null);
@@ -408,25 +499,74 @@ function BlitzScreenContent({
     };
   });
 
-  const fetchFeed = useCallback(async (isActive: () => boolean = () => true) => {
-    try {
-      const res = await apiClient.getBlitzFeed();
-      if (!isActive()) return;
-      setTokens(res.tokens ?? []);
-      setDeckIndex(0);
-      skippingRef.current = false;
-      skipRunIdRef.current += 1;
-      setInstantResetKey((prev) => prev + 1);
-      setFeedError(null);
-    } catch (err) {
-      if (!isActive()) return;
-      setFeedError(
-        describeError(err, 'Could not load the trending Solana pools.'),
-      );
-    } finally {
-      if (isActive()) setIsLoadingFeed(false);
-    }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
+
+  useEffect(() => {
+    tokensRef.current = tokens;
+  }, [tokens]);
+
+  useEffect(() => {
+    deckIndexRef.current = deckIndex;
+  }, [deckIndex]);
+
+  useEffect(() => {
+    activeRoundRef.current = activeRound;
+  }, [activeRound]);
+
+  const fetchFeed = useCallback(
+    async (options?: {
+      isActive?: () => boolean;
+      silent?: boolean;
+      quietOnError?: boolean;
+    }) => {
+      const isActive = options?.isActive ?? (() => mountedRef.current);
+      const silent = Boolean(options?.silent);
+      const quietOnError = Boolean(options?.quietOnError);
+      if (isRefreshingFeedRef.current) return;
+      isRefreshingFeedRef.current = true;
+      if (silent) {
+        setIsRefreshingFeed(true);
+      }
+      try {
+        const res = await apiClient.getBlitzFeed();
+        if (!isActive()) return;
+        const ordered = prepareBlitzDeck(res.tokens ?? []);
+        tokensRef.current = ordered;
+        setTokens(ordered);
+        if (!activeRoundRef.current) {
+          deckIndexRef.current = 0;
+          setDeckIndex(0);
+          skippingRef.current = false;
+          pendingSkipAddressRef.current = null;
+          skipRunIdRef.current += 1;
+          setInstantResetKey((prev) => prev + 1);
+        }
+        setFeedError(null);
+      } catch (err) {
+        if (!isActive()) return;
+        const message = describeError(err, 'Could not load the trending Solana pools.');
+        if (silent && tokensRef.current.length > 0) {
+          if (!quietOnError) {
+            setActionBanner(message);
+          }
+        } else {
+          setFeedError(message);
+        }
+      } finally {
+        isRefreshingFeedRef.current = false;
+        if (isActive()) {
+          setIsLoadingFeed(false);
+          setIsRefreshingFeed(false);
+        }
+      }
+    },
+    [],
+  );
 
   const reloadFeed = useCallback(() => {
     setIsLoadingFeed(true);
@@ -434,10 +574,17 @@ function BlitzScreenContent({
     void fetchFeed();
   }, [fetchFeed]);
 
+  const handleRefreshFeed = useCallback(() => {
+    if (isRefreshingFeedRef.current || activeRoundRef.current) return;
+    setActionBanner(null);
+    setXRayNotice(null);
+    void fetchFeed({ silent: true });
+  }, [fetchFeed]);
+
   useEffect(() => {
     let active = true;
     void (async () => {
-      await fetchFeed(() => active);
+      await fetchFeed({ isActive: () => active });
     })();
     return () => {
       active = false;
@@ -457,6 +604,7 @@ function BlitzScreenContent({
       direction: placed.direction,
       token: placed.token,
     };
+    markBlitzTokenSeen(round.token.token_address);
     setSettlementResult(null);
     setShareLabel(null);
     setSettleError(null);
@@ -518,16 +666,39 @@ function BlitzScreenContent({
     };
   }, [debugSgtEnabled, resumePendingWager, startRound, walletAddress]);
 
+  const advanceDeck = useCallback(
+    (seenAddress?: string | null) => {
+      if (seenAddress) {
+        markBlitzTokenSeen(seenAddress);
+      }
+      const len = tokensRef.current.length;
+      if (len === 0) return;
+      const nextIdx = deckIndexRef.current + 1;
+      if (nextIdx >= len) {
+        deckIndexRef.current = 0;
+        setDeckIndex(0);
+        void fetchFeed({ silent: true, quietOnError: true });
+      } else {
+        deckIndexRef.current = nextIdx;
+        setDeckIndex(nextIdx);
+      }
+    },
+    [fetchFeed],
+  );
+
   const finalizeSkip = useCallback(
     (runId: number) => {
       if (skipRunIdRef.current !== runId) return;
       skippingRef.current = false;
-      setDeckIndex((prev) => (tokens.length > 0 ? (prev + 1) % tokens.length : 0));
+      const skippedAddress = pendingSkipAddressRef.current;
+      pendingSkipAddressRef.current = null;
+      advanceDeck(skippedAddress);
       setInstantResetKey((prev) => prev + 1);
       setSlamSeq((n) => n + 1);
+      playArcadeSfx('tick', { pitchRatio: 0.9 });
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     },
-    [tokens.length],
+    [advanceDeck],
   );
 
   const skipToNextCard = useCallback(() => {
@@ -549,10 +720,19 @@ function BlitzScreenContent({
     if (skippingRef.current) {
       skipRunIdRef.current += 1;
       skippingRef.current = false;
+      const prevSkipped = pendingSkipAddressRef.current;
+      pendingSkipAddressRef.current = null;
       swipeCardRef.current?.snapToCenter();
-      setDeckIndex((prev) => (prev + 1) % tokens.length);
+      advanceDeck(prevSkipped);
       setInstantResetKey((prev) => prev + 1);
     }
+
+    const activeTokens = tokensRef.current;
+    const tokenBeingSkipped =
+      activeTokens.length > 0
+        ? activeTokens[deckIndexRef.current % activeTokens.length]
+        : null;
+    pendingSkipAddressRef.current = tokenBeingSkipped?.token_address ?? null;
 
     const side = skipSideRef.current;
     skipSideRef.current = side === -1 ? 1 : -1;
@@ -561,6 +741,7 @@ function BlitzScreenContent({
     skippingRef.current = true;
 
     setWindFx((prev) => ({ seq: (prev?.seq ?? 0) + 1, side }));
+    playArcadeSfx('jitter', { pitchRatio: 1.1 });
     void Haptics.selectionAsync().catch(() => {});
 
     if (swipeCardRef.current) {
@@ -568,7 +749,7 @@ function BlitzScreenContent({
     } else {
       finalizeSkip(runId);
     }
-  }, [activeRound, finalizeSkip, isPlacingBet, isSettling, pendingWager, tokens.length]);
+  }, [activeRound, advanceDeck, finalizeSkip, isPlacingBet, isSettling, pendingWager, tokens.length]);
 
   useShakeToSkip({
     enabled:
@@ -605,6 +786,7 @@ function BlitzScreenContent({
 
     setXRayUsedTokenAddress(currentToken.token_address);
     setXRayOpen(true);
+    playArcadeSfx('tick', { pitchRatio: 1.25 });
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
   }, [currentToken, hasSeekerSgt, xRayUsedTokenAddress]);
 
@@ -634,12 +816,17 @@ function BlitzScreenContent({
           rugHunterBonus: round.rugHunterBonus,
         });
         setSettlementIsPractice(true);
-        setSettledMeta({ symbol: round.token.symbol, direction: round.direction });
+        setSettledMeta({
+          tokenAddress: round.token.token_address,
+          symbol: round.token.symbol,
+          direction: round.direction,
+        });
         setSettlementResult(settled);
         setActiveRound(null);
         setIsSettling(false);
         settleStartedRef.current = false;
 
+        playBlitzSettlementSfx(settled);
         if (settled.status === 'WON') {
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         } else if (settled.status === 'TIE') {
@@ -658,11 +845,16 @@ function BlitzScreenContent({
           });
           await clearStoredRound();
           setSettlementIsPractice(false);
-          setSettledMeta({ symbol: round.token.symbol, direction: round.direction });
+          setSettledMeta({
+            tokenAddress: round.token.token_address,
+            symbol: round.token.symbol,
+            direction: round.direction,
+          });
           setSettlementResult(settled);
           setActiveRound(null);
           setIsSettling(false);
 
+          playBlitzSettlementSfx(settled);
           if (settled.status === 'WON') {
             void Haptics.notificationAsync(
               Haptics.NotificationFeedbackType.Success,
@@ -774,6 +966,13 @@ function BlitzScreenContent({
 
       if (tick.shouldTriggerHeartbeat) {
         lastHeartbeatSecondRef.current = tick.remainingSeconds;
+        const urgency = Math.max(1, 6 - tick.remainingSeconds);
+        playArcadeSfx('heartbeat', { pitchRatio: 0.95 + (urgency - 1) * 0.06 });
+        if (tick.remainingSeconds <= 3) {
+          playArcadeSfx('tick', {
+            pitchRatio: 0.95 + (4 - tick.remainingSeconds) * 0.14,
+          });
+        }
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(
           () => {},
         );
@@ -786,6 +985,7 @@ function BlitzScreenContent({
 
       if (tick.shouldAutoSettle) {
         autoSettleTriggered = true;
+        playArcadeSfx('boom');
         void executeSettleRef.current(activeRound);
       }
     };
@@ -888,6 +1088,7 @@ function BlitzScreenContent({
         debugSgt: debugSgtEnabled,
       });
       if (placed) {
+        playArcadeSfx('tick', { pitchRatio: 1.25 });
         void Haptics.notificationAsync(
           Haptics.NotificationFeedbackType.Success,
         ).catch(() => {});
@@ -964,6 +1165,7 @@ function BlitzScreenContent({
             token: currentToken,
             isPractice: true,
           };
+          markBlitzTokenSeen(practiceRound.token.token_address);
           setSettlementResult(null);
           setShareLabel(null);
           setSettlementIsPractice(false);
@@ -1019,6 +1221,7 @@ function BlitzScreenContent({
           onSessionUpdated: (session) => void rememberWalletSession(session),
         });
 
+        playArcadeSfx('tick', { pitchRatio: 1.25 });
         void Haptics.notificationAsync(
           Haptics.NotificationFeedbackType.Success,
         ).catch(() => {});
@@ -1060,6 +1263,7 @@ function BlitzScreenContent({
   );
 
   const handleCloseSettlement = useCallback(() => {
+    const seenAddress = settledMeta?.tokenAddress ?? null;
     setSettlementResult(null);
     setSettlementIsPractice(false);
     setSettledMeta(null);
@@ -1067,12 +1271,10 @@ function BlitzScreenContent({
     setSettleError(null);
     setPriceSamples([]);
     latestPriceRef.current = null;
-    if (tokens.length > 0) {
-      setDeckIndex((prev) => (prev + 1) % tokens.length);
-    }
+    advanceDeck(seenAddress);
     setInstantResetKey((prev) => prev + 1);
     setSlamSeq((n) => n + 1);
-  }, [tokens.length]);
+  }, [advanceDeck, settledMeta?.tokenAddress]);
 
   const handleShareSettlement = useCallback(async () => {
     if (!settlementResult || !settledMeta) return;
@@ -1110,6 +1312,7 @@ function BlitzScreenContent({
     const side: 1 | -1 = direction === 'PUMP' ? 1 : -1;
     setSpeedlinesSeq((n) => n + 1);
     setWindFx((prev) => ({ seq: (prev?.seq ?? 0) + 1, side }));
+    playArcadeSfx('slam', { pitchRatio: direction === 'PUMP' ? 1.08 : 0.92 });
   }, []);
 
   const handleButtonDecision = useCallback(
@@ -1133,15 +1336,21 @@ function BlitzScreenContent({
     [activeRound, currentToken, handleSwipeDecision, isPlacingBet, isStartingPractice, pendingWager],
   );
 
-  const betButtonSuffix = isStartingPractice
-    ? 'STARTING PRACTICE...'
-    : betPhase === 'signing'
-      ? 'SIGN IN WALLET...'
-      : betPhase === 'confirming'
-        ? 'CONFIRMING...'
-        : betPhase === 'registering'
-          ? 'LOCKING PRICE...'
-          : null;
+  const betButtonSuffix = formatBetBusyLabel({
+    isStartingPractice,
+    betPhase,
+    registerAttempt,
+    registerMaxAttempts,
+  });
+  const isWaitingForBet = betPhase === 'confirming' || betPhase === 'registering';
+  const showWagerProgressNotice =
+    isWaitingForBet &&
+    (Boolean(betStatusReason) ||
+      registerAttempt > 1 ||
+      wagerWaitSeconds >= WAGER_ESCAPE_HATCH_SECONDS);
+  const canPauseWagerWait =
+    isWaitingForBet &&
+    (wagerWaitSeconds >= WAGER_ESCAPE_HATCH_SECONDS || registerAttempt > 1);
   const deckLocked = isPlacingBet || isStartingPractice || Boolean(pendingWager);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const scrollWidth = Math.min(windowWidth - 24, 430);
@@ -1153,6 +1362,9 @@ function BlitzScreenContent({
       : Math.max(300, Math.min(windowWidth - 40, Math.round(availableDeckHeight * 0.72), 420));
   // Short phones tighten poster spacing while keeping the One Piece mugshot visible
   const roomy = windowHeight >= 740;
+  // Narrow phones tighten the SKIP / duration / X-RAY utility bar so both buttons stay balanced
+  const narrowUtility = windowWidth < 390;
+  const utilityIconSize = narrowUtility ? 22 : 26;
 
   const latestPrice =
     priceSamples.length > 0
@@ -1202,6 +1414,27 @@ function BlitzScreenContent({
   return (
     <View style={styles.root}>
       <ScreenHeader title="Blitz">
+        <GhostButton
+          onPress={handleToggleSfx}
+          accessibilityLabel={sfxMuted ? 'Unmute sound effects' : 'Mute sound effects'}
+          active={!sfxMuted}
+          style={styles.soundBtn}
+        >
+          {sfxMuted ? <SoundOffIcon size={18} /> : <SoundOnIcon size={18} />}
+        </GhostButton>
+        {!activeRound && tokens.length > 0 ? (
+          <GhostButton
+            onPress={handleRefreshFeed}
+            disabled={isRefreshingFeed || isLoadingFeed || deckLocked}
+            accessibilityLabel="Refresh trending Solana pools"
+          >
+            {isRefreshingFeed ? (
+              <Sprite name="helmSpin" width={18} />
+            ) : (
+              <RefreshIcon size={18} />
+            )}
+          </GhostButton>
+        ) : null}
         {practiceBlitzEnabled ? (
           <Pressable
             onPress={onNavigateToConnect}
@@ -1454,7 +1687,39 @@ function BlitzScreenContent({
             />
 
             {/* Messages sit over the foot of the deck so the controls below never move */}
-            {pendingWager && !isPlacingBet ? (
+            {showWagerProgressNotice ? (
+              <View style={[styles.notice, styles.noticeFloating]}>
+                <View style={styles.noticeHeaderRow}>
+                  <Text style={[styles.noticeTitle, styles.noticeGrow]}>
+                    {betPhase === 'confirming'
+                      ? 'Confirming on Solana Devnet'
+                      : registerAttempt > 1
+                        ? `Retrying registration (${registerAttempt}/${registerMaxAttempts})`
+                        : 'Verifying & locking price'}
+                  </Text>
+                  {wagerWaitSeconds > 0 ? (
+                    <Text style={styles.noticeElapsed}>{wagerWaitSeconds}s</Text>
+                  ) : null}
+                </View>
+                <Text style={styles.noticeText}>
+                  {betStatusReason ??
+                    (betPhase === 'confirming'
+                      ? 'Waiting for Devnet confirmation. Handing off to the server shortly…'
+                      : 'Checking your transfer on-chain and locking the live CoinGecko price…')}
+                </Text>
+                {canPauseWagerWait ? (
+                  <View style={styles.noticeActions}>
+                    <ChunkyButton
+                      label="Hide & retry later"
+                      tone="hull"
+                      compact
+                      onPress={pausePendingWager}
+                      style={styles.noticeGrow}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            ) : pendingWager && !isPlacingBet ? (
               <View style={[styles.notice, styles.noticeFloating, styles.noticeWarn]}>
                 <Text style={styles.noticeTitle}>Wager sent, round not started</Text>
                 <Text style={styles.noticeText}>
@@ -1530,16 +1795,19 @@ function BlitzScreenContent({
             ) : null}
           </View>
 
-          <View style={styles.utilityRow}>
+          <View style={[styles.utilityRow, narrowUtility && styles.utilityRowNarrow]}>
             <ChunkyButton
               tone="hull"
               compact
               onPress={skipToNextCard}
               disabled={deckLocked}
               label="SKIP"
+              style={styles.utilitySlot}
+              faceStyle={[styles.utilityBtnFace, narrowUtility && styles.utilityBtnFaceNarrow]}
+              labelStyle={[styles.utilityBtnLabel, narrowUtility && styles.utilityBtnLabelNarrow]}
               accessibilityLabel="Skip to the next token. You can also shake the phone."
               // The chevrons dart forward each time a card is skipped
-              icon={<Sprite name="iconSkip" width={36} playKey={skipPulse} />}
+              icon={<Sprite name="iconSkip" width={utilityIconSize} playKey={skipPulse} />}
             />
             <View style={styles.durationPicker} accessibilityRole="radiogroup">
               {BLITZ_DURATION_OPTIONS.map((secs) => {
@@ -1550,10 +1818,17 @@ function BlitzScreenContent({
                     disabled={deckLocked}
                     onPress={() => {
                       if (selected) return;
+                      playArcadeSfx('tick', {
+                        pitchRatio: secs === 5 ? 1.2 : secs === 15 ? 1.05 : 0.92,
+                      });
                       void Haptics.selectionAsync().catch(() => {});
                       setBlitzDuration(secs);
                     }}
-                    style={[styles.durationChip, selected && styles.durationChipActive]}
+                    style={[
+                      styles.durationChip,
+                      narrowUtility && styles.durationChipNarrow,
+                      selected && styles.durationChipActive,
+                    ]}
                     accessibilityRole="radio"
                     accessibilityState={{ selected }}
                     accessibilityLabel={`${secs} second Blitz round`}
@@ -1561,6 +1836,7 @@ function BlitzScreenContent({
                     <Text
                       style={[
                         styles.durationChipText,
+                        narrowUtility && styles.durationChipTextNarrow,
                         selected && styles.durationChipTextActive,
                       ]}
                     >
@@ -1570,7 +1846,7 @@ function BlitzScreenContent({
                 );
               })}
             </View>
-            <View>
+            <View style={styles.utilitySlot}>
               <ChunkyButton
                 // Gold while this token's scan is open; faded once the session's scan is spent
                 tone={xRayActive ? 'gold' : 'hull'}
@@ -1578,6 +1854,8 @@ function BlitzScreenContent({
                 onPress={handleOpenSpyglassXRay}
                 label="X-RAY"
                 style={xRayUsedElsewhere ? styles.utilityBtnSpent : undefined}
+                faceStyle={[styles.utilityBtnFace, narrowUtility && styles.utilityBtnFaceNarrow]}
+                labelStyle={[styles.utilityBtnLabel, narrowUtility && styles.utilityBtnLabelNarrow]}
                 accessibilityLabel={
                   !hasSeekerSgt
                     ? 'Spyglass X-ray security scan (Seeker perk)'
@@ -1591,7 +1869,7 @@ function BlitzScreenContent({
                 icon={
                   <Sprite
                     name="iconXray"
-                    width={34}
+                    width={utilityIconSize}
                     playing={Boolean(hasSeekerSgt) && !xRayUsedElsewhere}
                   />
                 }
@@ -2032,6 +2310,11 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
+  soundBtn: {
+    minWidth: 38,
+    minHeight: 36,
+    paddingHorizontal: 9,
+  },
   stage: {
     flex: 1,
   },
@@ -2143,10 +2426,40 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 460,
     alignSelf: 'center',
-    paddingHorizontal: 14,
-    marginBottom: 5,
+    paddingHorizontal: 16,
+    marginBottom: 6,
+  },
+  utilityRowNarrow: {
+    gap: 6,
+  },
+  utilitySlot: {
+    flex: 1,
+    minWidth: 0,
+  },
+  utilityBtnFace: {
+    minHeight: 40,
+    paddingHorizontal: 10,
+    gap: 6,
+    borderWidth: 2.5,
+    borderRadius: 13,
+  },
+  utilityBtnFaceNarrow: {
+    minHeight: 38,
+    paddingHorizontal: 7,
+    gap: 4,
+  },
+  utilityBtnLabel: {
+    fontSize: 15,
+    lineHeight: 18,
+    letterSpacing: 1,
+  },
+  utilityBtnLabelNarrow: {
+    fontSize: 13.5,
+    lineHeight: 16,
+    letterSpacing: 0.7,
   },
   durationPicker: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     padding: 2,
@@ -2158,11 +2471,15 @@ const styles = StyleSheet.create({
     ...pirateTheme.celShadow(0, 2, colors.ink),
   },
   durationChip: {
-    paddingHorizontal: 9,
-    paddingVertical: 3.5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     borderRadius: 999,
     borderWidth: 1.5,
     borderColor: 'transparent',
+  },
+  durationChipNarrow: {
+    paddingHorizontal: 6,
+    paddingVertical: 3.5,
   },
   durationChipActive: {
     backgroundColor: colors.treasureGold,
@@ -2173,8 +2490,13 @@ const styles = StyleSheet.create({
     fontFamily: fonts.hudBold,
     fontSize: 11.5,
     lineHeight: 13.5,
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
     color: colors.slate,
+  },
+  durationChipTextNarrow: {
+    fontSize: 11,
+    lineHeight: 13,
+    letterSpacing: 0.3,
   },
   durationChipTextActive: {
     color: colors.ink,
@@ -2245,6 +2567,11 @@ const styles = StyleSheet.create({
     ...type.label,
     fontFamily: fonts.hudBold,
     color: colors.treasureGold,
+  },
+  noticeElapsed: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    color: colors.slate,
   },
   noticeText: {
     ...type.body,

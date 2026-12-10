@@ -46,6 +46,7 @@ import {
   saveArcadeSession,
 } from '../services/arcadeSession';
 import {
+  isSfxMuted,
   loadSfxMuted,
   playArcadeSfx,
   setSfxMuted,
@@ -193,7 +194,7 @@ function ArcadeScreenContent({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Audio mute state
-  const [sfxMuted, setSfxMutedState] = useState(false);
+  const [sfxMuted, setSfxMutedState] = useState(() => isSfxMuted());
 
   // Session progress, run summary & guest uncredited reconciliation state
   const [sessionStreak, setSessionStreak] = useState(0);
@@ -1289,7 +1290,7 @@ function ArcadeScreenContent({
               disabled={!inPlay}
               busyLabel={
                 phase === 'SUBMITTING' || phase === 'REVEALING'
-                  ? 'Candle 31 live…'
+                  ? 'Next candle live…'
                   : null
               }
               note={duelNote}
@@ -1357,7 +1358,7 @@ function ArcadeScreenContent({
 
                   <View style={styles.modalLedger}>
                     <LedgerRow
-                      label="Candle 30 → 31"
+                      label="Entry → Close"
                       value={`${revealSummary.entryPriceText} → ${revealSummary.nextPriceText}`}
                     />
                     <LedgerRow
