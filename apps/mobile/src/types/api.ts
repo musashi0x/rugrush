@@ -121,6 +121,21 @@ export interface BlitzFeedResponse {
   tokens: BlitzToken[];
 }
 
+/** Why the server cannot pay wagers out right now (mirrors the API's VaultIssue). */
+export type BlitzVaultIssue =
+  | 'missing_public_key'
+  | 'missing_private_key'
+  | 'invalid_private_key'
+  | 'key_mismatch';
+
+export interface BlitzVaultResponse {
+  /** Where the server expects wagers, or null when it has no valid vault address. */
+  vault_public_key: string | null;
+  /** True when the server can sign payouts from that address. */
+  payouts_ready: boolean;
+  issue: BlitzVaultIssue | null;
+}
+
 export interface BlitzPriceResponse {
   token_address: string;
   price_usd: number;

@@ -16,6 +16,7 @@ import {
 } from '../services/blitzSession';
 import { TimeoutError, describeError, withTimeout } from '../services/errors';
 import { getConnection, waitForSignature } from '../services/solanaRpc';
+import { VaultUnavailableError, assertVaultReady } from '../services/vaultCheck';
 import { WalletAccountMismatchError } from '../services/wallet/mwaSession';
 import { getWalletTransport, type WalletSession } from '../services/wallet/transport';
 import type {
@@ -258,7 +259,8 @@ export function describeBetError(err: unknown): string {
   if (
     err instanceof PendingWagerError ||
     err instanceof TimeoutError ||
-    err instanceof WalletAccountMismatchError
+    err instanceof WalletAccountMismatchError ||
+    err instanceof VaultUnavailableError
   ) {
     return err.message;
   }
@@ -404,6 +406,7 @@ export function useBlitzBet(): UseBlitzBetReturn {
         setRegisterAttempt(0);
         setStatusReason(null);
         setPhaseStartedAt(null);
+        await assertVaultReady(() => apiClient.getBlitzVault(), ENV.vaultPublicKey);
         const payerPubkey = new PublicKey(params.walletAddress);
         const vaultPubkey = new PublicKey(ENV.vaultPublicKey);
         const connection = getConnection();

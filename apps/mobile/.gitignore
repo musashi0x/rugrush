@@ -45,3 +45,7 @@ app-example
 # generated native folders
 /ios
 /android
+
+# Firebase: the app's config and any service-account key stay out of git
+google-services.json
+*firebase-adminsdk*.json

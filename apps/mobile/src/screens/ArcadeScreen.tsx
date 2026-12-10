@@ -67,6 +67,7 @@ import type {
 } from '../types/api';
 import {
   ARCADE_SNAP_CALL_SECONDS,
+  arcadePrompt,
   computeExpectedPoints,
   formatMultiplier,
   getArcadeOverdrive,
@@ -1058,7 +1059,7 @@ function ArcadeScreenContent({
         <View style={styles.promptRow}>
           <View style={styles.promptText}>
             <Text style={styles.prompt} numberOfLines={1}>
-              Next candle: PUMP or DUMP?
+              {arcadePrompt(runStats.wins, phase === 'WIN_BANNER')}
             </Text>
           </View>
           <View style={styles.badgeRow}>

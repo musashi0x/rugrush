@@ -11,11 +11,13 @@ import {
 } from 'react';
 import bs58 from 'bs58';
 import * as Notifications from 'expo-notifications';
+import { AndroidImportance } from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import { apiClient } from '../services/apiClient';
 import { FAUCET_URL, describeError, withTimeout } from '../services/errors';
 import { getSolBalanceLamports } from '../services/solanaRpc';
+import { registerPushToken } from '../services/pushRegistration';
 import {
   getWalletTransport,
   pickWalletTransport,
@@ -102,25 +104,17 @@ export interface UseMwaAuthReturn {
 }
 
 async function registerPushTokenBestEffort(): Promise<void> {
-  try {
-    const existing = await Notifications.getPermissionsAsync();
-    let finalStatus = existing.status;
-    if (finalStatus !== 'granted') {
-      const requested = await Notifications.requestPermissionsAsync();
-      finalStatus = requested.status;
-    }
-    if (finalStatus !== 'granted') {
-      return;
-    }
-
-    const tokenResponse = await Notifications.getExpoPushTokenAsync();
-    if (tokenResponse?.data) {
-      await apiClient.registerPushToken(tokenResponse.data);
-    }
-  } catch (err) {
-    // Missing Firebase / google-services.json on emulator APKs must never block MWA login
-    console.warn('[RugRush] Push token registration skipped:', err);
-  }
+  await registerPushToken({
+    platform: Platform.OS,
+    androidHighImportance: AndroidImportance.HIGH,
+    setNotificationChannelAsync: (id, channel) =>
+      Notifications.setNotificationChannelAsync(id, channel),
+    getPermissionsAsync: () => Notifications.getPermissionsAsync(),
+    requestPermissionsAsync: () => Notifications.requestPermissionsAsync(),
+    getExpoPushTokenAsync: () => Notifications.getExpoPushTokenAsync(),
+    register: (token) => apiClient.registerPushToken(token),
+    warn: console.warn,
+  });
 }
 
 async function safeGetStore(key: string): Promise<string | null> {
@@ -234,6 +228,8 @@ export function useMwaAuth(): UseMwaAuthReturn {
           setMwaAuthToken(storedMwaToken);
           setMwaAddressB64(storedAddrB64);
           setWalletKind(storedWalletKind === 'seeker' ? 'seeker' : 'mwa');
+          // Players who signed in before push was set up (or on another build) still get a token
+          void registerPushTokenBestEffort();
         }
       } catch {
         // Ignore corrupted persisted state

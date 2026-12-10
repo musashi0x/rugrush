@@ -912,4 +912,20 @@ describe('Blitz Routes', () => {
     expect(priceErrRes.status).toBe(502);
     expect(await priceErrRes.json()).toMatchObject({ code: 'price_unavailable' });
   });
+
+  it('GET /api/blitz/vault says whether wagers can be paid out, without auth', async () => {
+    const { env } = createTestEnv();
+    const ok = await app.request('/api/blitz/vault', {}, env);
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({
+      vault_public_key: env.VAULT_PUBLIC_KEY,
+      payouts_ready: true,
+      issue: null,
+    });
+
+    const { env: broken } = createTestEnv({ VAULT_PRIVATE_KEY: createTestWallet().secretKeyBase58 });
+    const res = await app.request('/api/blitz/vault', {}, broken);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ payouts_ready: false, issue: 'key_mismatch' });
+  });
 });
