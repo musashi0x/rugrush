@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { FlatList, Image, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import pinArt from '../../assets/art/pin.png';
+import { ART_WANTED } from '../components/art/assets';
 import { Sprite } from '../components/art/Sprite';
 import { ChunkyButton, GhostButton } from '../components/ui/Buttons';
 import { ScreenHeader } from '../components/ui/Hud';
@@ -57,23 +57,48 @@ function Podium({
               entry.total_points
             } points${isMe ? ', you' : ''}`}
           >
-            <Image source={pinArt} fadeDuration={0} style={styles.podiumPin} />
-            <Text style={styles.podiumKicker}>{isMe ? 'YOU' : 'WANTED'}</Text>
-            <Text style={[styles.podiumRank, first && styles.podiumRankFirst]}>{entry.rank}</Text>
-            <Text style={styles.podiumWallet} numberOfLines={1} ellipsizeMode="middle">
-              {playerLabel(entry)}
-            </Text>
-            {/* A .skr name is a label, not proof of who this is: the address stays visible */}
-            {entry.skr_name ? (
-              <Text style={styles.podiumAddress} numberOfLines={1}>
-                {truncateLeaderboardWallet(entry.wallet_address)}
+            <Image
+              source={ART_WANTED.posterSheet}
+              fadeDuration={0}
+              resizeMode="stretch"
+              style={[StyleSheet.absoluteFill, styles.podiumSheet, !first && styles.podiumSheetDim]}
+            />
+            <View style={[styles.podiumInner, first && styles.podiumInnerFirst]}>
+              {isMe ? (
+                <Text style={[styles.podiumKicker, first && styles.podiumKickerFirst]}>YOU</Text>
+              ) : (
+                <Image
+                  source={ART_WANTED.wantedTitle}
+                  fadeDuration={0}
+                  resizeMode="contain"
+                  style={[styles.podiumWantedArt, first && styles.podiumWantedArtFirst]}
+                />
+              )}
+              <Text style={[styles.podiumRank, first && styles.podiumRankFirst]}>{entry.rank}</Text>
+              <Text style={styles.podiumWallet} numberOfLines={1} ellipsizeMode="middle">
+                {playerLabel(entry)}
               </Text>
-            ) : null}
-            <View style={styles.podiumRule} />
-            <Text style={styles.podiumPoints}>{entry.total_points}</Text>
-            <Text style={styles.podiumMeta}>
-              {entry.wins}W · {entry.losses}L
-            </Text>
+              {/* A .skr name is a label, not proof of who this is: the address stays visible */}
+              {entry.skr_name ? (
+                <Text style={styles.podiumAddress} numberOfLines={1}>
+                  {truncateLeaderboardWallet(entry.wallet_address)}
+                </Text>
+              ) : null}
+              <View style={styles.podiumRule} />
+              <View style={styles.podiumBountyRow}>
+                <Image
+                  source={ART_WANTED.bountyEmblem}
+                  fadeDuration={0}
+                  resizeMode="contain"
+                  style={styles.podiumEmblem}
+                />
+                <Text style={styles.podiumPoints}>{entry.total_points}</Text>
+              </View>
+              <Text style={styles.podiumMeta}>
+                {entry.wins}W · {entry.losses}L
+              </Text>
+            </View>
+            <Image source={ART_WANTED.pin} fadeDuration={0} style={styles.podiumPin} />
           </View>
         );
       })}
@@ -330,6 +355,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 10,
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
     paddingHorizontal: 18,
     paddingTop: 16,
     paddingBottom: 22,
@@ -338,42 +366,62 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   podiumPoster: {
-    alignItems: 'center',
-    paddingTop: 16,
-    paddingBottom: 10,
-    paddingHorizontal: 6,
-    borderRadius: 4,
-    borderWidth: 3,
-    borderColor: colors.ink,
-    backgroundColor: colors.parchmentEdge,
+    position: 'relative',
   },
   podiumPosterFirst: {
     flex: 1.18,
-    paddingBottom: 18,
-    backgroundColor: colors.parchment,
+  },
+  podiumInner: {
+    alignItems: 'center',
+    paddingTop: 18,
+    paddingBottom: 14,
+    paddingHorizontal: 10,
+  },
+  podiumInnerFirst: {
+    paddingBottom: 20,
+  },
+  podiumSheet: {
+    width: '100%',
+    height: '100%',
+  },
+  podiumSheetDim: {
+    opacity: 0.9,
   },
   podiumPin: {
     position: 'absolute',
-    top: -9,
+    top: -8,
+    alignSelf: 'center',
     width: 20,
     height: 20,
   },
   podiumKicker: {
-    ...type.label,
-    fontSize: 11,
+    fontFamily: fonts.display,
+    fontSize: 10,
     lineHeight: 13,
-    color: colors.ink,
-    opacity: 0.6,
+    letterSpacing: 1.8,
+    color: colors.sepiaInk,
+  },
+  podiumKickerFirst: {
+    fontSize: 11,
+    letterSpacing: 2.2,
+  },
+  podiumWantedArt: {
+    width: '86%',
+    height: 16,
+    marginBottom: 2,
+  },
+  podiumWantedArtFirst: {
+    height: 20,
   },
   podiumRank: {
     fontFamily: fonts.display,
-    fontSize: 34,
-    lineHeight: 40,
-    color: colors.ink,
+    fontSize: 32,
+    lineHeight: 38,
+    color: colors.sepiaInk,
   },
   podiumRankFirst: {
-    fontSize: 46,
-    lineHeight: 52,
+    fontSize: 44,
+    lineHeight: 50,
     color: colors.strawHatRed,
   },
   podiumWallet: {
@@ -382,9 +430,9 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     paddingHorizontal: 6,
     textAlign: 'center',
-    fontSize: 13,
-    lineHeight: 16,
-    color: colors.ink,
+    fontSize: 12,
+    lineHeight: 15,
+    color: colors.sepiaInk,
   },
   podiumAddress: {
     ...type.mono,
@@ -397,20 +445,28 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     height: 2,
     marginVertical: 6,
-    backgroundColor: colors.ink,
+    backgroundColor: colors.sepiaInk,
+  },
+  podiumBountyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  podiumEmblem: {
+    width: 14,
+    height: 14,
   },
   podiumPoints: {
     ...type.value,
-    fontSize: 22,
-    lineHeight: 24,
-    color: colors.ink,
+    fontSize: 20,
+    lineHeight: 23,
+    color: colors.sepiaInk,
   },
   podiumMeta: {
     ...type.label,
     fontSize: 11,
     lineHeight: 14,
-    color: colors.ink,
-    opacity: 0.6,
+    color: colors.sepiaMuted,
   },
 
   entry: {
