@@ -26,7 +26,7 @@ export interface AppEnv {
 
 export type Direction = 'PUMP' | 'DUMP';
 export type BlitzStatus = 'ACTIVE' | 'WON' | 'LOST' | 'TIE';
-export type BlitzDurationSeconds = 15 | 30 | 60;
+export type BlitzDurationSeconds = 3 | 5 | 15 | 30 | 60;
 export type PayoutState = 'SENT' | 'CONFIRMED';
 export type ArcadeTimeframe = '1m' | '15m';
 export type ArcadeOverdriveTier =

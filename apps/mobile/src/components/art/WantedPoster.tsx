@@ -17,7 +17,7 @@ import { Sprite } from './Sprite';
 export interface PosterMetrics {
   width: number;
   height: number;
-  /** Fluid scale factor derived from poster height (0.76 on compact phones .. 1.08 on tall screens). */
+  /** Fluid scale factor derived from poster height (0.74 on compact phones .. 1.08 on tall screens). */
   scale: number;
 }
 
@@ -35,6 +35,30 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
+type PosterRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH';
+
+function getPosterRisk(token: BlitzToken): { level: PosterRiskLevel; label: string } {
+  let flags = 0;
+  if (!token.mint_authority_revoked) flags += 2;
+  if (!token.freeze_authority_revoked) flags += 2;
+  if (token.top_10_holders_pct > 50) flags += 2;
+  else if (token.top_10_holders_pct > 35) flags += 1;
+  if (token.liquidity_usd < 25_000) flags += 1;
+
+  if (flags >= 3) return { level: 'HIGH', label: 'RUG RISK' };
+  if (flags >= 1) return { level: 'MEDIUM', label: 'CAUTION' };
+  return { level: 'LOW', label: 'CLEAN' };
+}
+
+function getPosterBuySellPct(buys: number, sells: number): { buyPct: number; sellPct: number } {
+  const safeBuys = Number.isFinite(buys) && buys > 0 ? buys : 0;
+  const safeSells = Number.isFinite(sells) && sells > 0 ? sells : 0;
+  const total = safeBuys + safeSells;
+  if (total === 0) return { buyPct: 50, sellPct: 50 };
+  const buyPct = Math.round((safeBuys / total) * 100);
+  return { buyPct, sellPct: 100 - buyPct };
+}
+
 /**
  * Weathered One Piece kraft-parchment bounty sheet backed by `poster-wanted.png`:
  * raw aged paper with torn edge nicks, stains, and fold creases (no outer box border,
@@ -47,7 +71,7 @@ export function WantedPosterFrame({
   style,
   contentStyle,
 }: WantedPosterFrameProps) {
-  const [frameSize, setFrameSize] = useState({ width: 340, height: 460 });
+  const [frameSize, setFrameSize] = useState({ width: 340, height: 420 });
 
   const onFrameLayout = useCallback((event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
@@ -60,17 +84,17 @@ export function WantedPosterFrame({
     }
   }, []);
 
-  // Raw kraft parchment margins: keep ink safely inside the torn outer edge & shadow rim
+  // Raw kraft parchment margins: keep ink safely inside the torn outer edges & bottom drop shadow
   const safeInsets: ViewStyle = {
     paddingHorizontal: Math.max(18, Math.round(frameSize.width * 0.072)),
-    paddingTop: Math.max(14, Math.round(frameSize.height * 0.044)),
-    paddingBottom: Math.max(12, Math.round(frameSize.height * 0.038)),
+    paddingTop: Math.max(12, Math.round(frameSize.height * 0.04)),
+    paddingBottom: Math.max(20, Math.round(frameSize.height * 0.056)),
   };
 
   const metrics: PosterMetrics = {
     width: frameSize.width,
     height: frameSize.height,
-    scale: clamp(frameSize.height / 470, 0.76, 1.08),
+    scale: clamp(frameSize.height / 450, 0.74, 1.08),
   };
 
   return (
@@ -100,19 +124,23 @@ export interface BlitzWantedPosterProps {
   dimmed?: boolean;
   /** Dev-only 0-SOL practice mode label for the bounty line. */
   practiceMode?: boolean;
+  /** Active Seeker SGT bounty multiplier (1x or 2x), reflected in practice bounty points. */
+  seekerMultiplier?: 1 | 2;
   /** Highlights that calling DUMP on this flagged token earns +50% Rug Hunter Bonus points. */
   rugHunterEligible?: boolean;
-  /** Selected round duration displayed in the classic Marine fine print. */
+  /** Selected round duration displayed in the footer. */
   durationSeconds?: number;
   /** Kept for compatibility; layout scales fluidly from actual rendered poster dimensions. */
   compact?: boolean;
 }
 
 /**
- * Authentic One Piece wanted-poster layout for a Blitz token:
- * Edge-to-edge woodblock Roman-serif WANTED -> generous framed Grand Line portrait photo ->
- * Roman-serif PUMP OR DUMP -> bold $SYMBOL -> dark-sepia Berry bounty (`฿ 0.095 SOL -`) ->
- * subtle vintage-ink token intel strip -> 2-line fine print + MARINE-style RUGRUSH stamp.
+ * Authentic One Piece wanted-poster layout for a Blitz token, structured into 3 balanced tiers:
+ * 1. Woodblock WANTED masthead + deck counter stamp
+ * 2. Hero framed portrait photograph with blurred token-color atmosphere, corner photo mounts,
+ *    large cel-shaded token portrait, and clean corner risk/bonus stamps
+ * 3. Compact PUMP OR DUMP cadence, split $SYMBOL + live price/5m row, meaningful Berry bounty,
+ *    5m Buy/Sell pressure bar + 3-col stat grid, and a 1-line Marine footer well above the tear.
  */
 export function BlitzWantedPoster({
   token,
@@ -124,28 +152,35 @@ export function BlitzWantedPoster({
   showPin = true,
   dimmed = false,
   practiceMode = false,
+  seekerMultiplier = 1,
   rugHunterEligible = false,
-  durationSeconds = 60,
+  durationSeconds = 30,
 }: BlitzWantedPosterProps) {
   const positive5m = token.price_change_5m >= 0;
   const highWhaleRisk = token.top_10_holders_pct > 50;
+  const medWhaleRisk = token.top_10_holders_pct > 35 && !highWhaleRisk;
+  const lowLiquidity = token.liquidity_usd < 25_000;
+  const risk = getPosterRisk(token);
+  const flow = getPosterBuySellPct(token.buys_5m, token.sells_5m);
   const cardNumber = `${String(index + 1).padStart(2, '0')}/${String(total).padStart(2, '0')}`;
+  const practicePoints = 100 * seekerMultiplier;
 
   return (
     <WantedPosterFrame showPin={showPin} dimmed={dimmed} contentStyle={styles.blitzContent}>
       {({ scale }) => {
         const s = (n: number) => Math.round(n * scale);
-        const titleH = clamp(s(48), 34, 58);
-        const subH = clamp(s(22), 16, 26);
-        const symbolSize = clamp(s(28), 22, 32);
-        const bountySize = clamp(s(24), 19, 28);
-        const emblemSize = clamp(s(22), 18, 26);
-        const marineH = clamp(s(17), 13, 20);
-        const gap = Math.max(2, Math.round(4 * scale));
+        const titleH = clamp(s(36), 26, 44);
+        const subH = clamp(s(16), 13, 19);
+        const symbolSize = clamp(s(24), 19, 27);
+        const priceSize = clamp(s(16), 14, 18);
+        const bountySize = clamp(s(20), 17, 23);
+        const emblemSize = clamp(s(18), 15, 22);
+        const marineH = clamp(s(14), 11, 16);
+        const gap = Math.max(2, Math.round(3.5 * scale));
 
         return (
           <>
-            {/* 1. Edge-to-edge classic One Piece woodblock WANTED masthead */}
+            {/* 1. Woodblock WANTED masthead + crisp deck counter */}
             <View style={[styles.masthead, { marginBottom: gap }]}>
               <Image
                 source={ART_WANTED.wantedTitle}
@@ -153,18 +188,21 @@ export function BlitzWantedPoster({
                 resizeMode="contain"
                 style={[styles.wantedTitleArt, { height: titleH }]}
               />
-              <Text style={styles.deckCounter}>{cardNumber}</Text>
+              <View style={styles.deckCounterPill}>
+                <Text style={styles.deckCounter}>{cardNumber}</Text>
+              </View>
             </View>
 
-            {/* 2. Generous framed One Piece portrait photograph (only rectangular box on the poster) */}
+            {/* 2. Unobstructed hero portrait photograph (full focal space for token artwork) */}
             <MugshotFrame
               token={token}
-              marginBottom={gap + 1}
+              risk={risk}
+              marginBottom={gap}
               rugHunterEligible={rugHunterEligible}
             />
 
-            {/* 3. Classic Roman-serif DEAD OR ALIVE cadence -> PUMP OR DUMP */}
-            <View style={[styles.subWrap, { marginBottom: Math.max(1, gap - 2) }]}>
+            {/* 3a. Compact PUMP OR DUMP serif cadence */}
+            <View style={[styles.subWrap, { marginBottom: Math.max(1, gap - 1) }]}>
               <Image
                 source={ART_WANTED.wantedSub}
                 fadeDuration={0}
@@ -173,24 +211,55 @@ export function BlitzWantedPoster({
               />
             </View>
 
-            {/* 4. Target name printed bold directly onto the kraft paper */}
-            <View style={[styles.identityWrap, { marginBottom: Math.max(1, gap - 1) }]}>
-              <Text
-                style={[
-                  styles.tokenSymbol,
-                  { fontSize: symbolSize, lineHeight: symbolSize + 2 },
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                ${token.symbol}
-              </Text>
-              <Text style={styles.tokenSub} numberOfLines={1}>
-                {token.name} · {truncateAddr(token.token_address)}
-              </Text>
+            {/* 3b. Split identity + live price/5m row (keeps mugshot unobstructed & scannable) */}
+            <View style={[styles.identityPriceRow, { marginBottom: gap }]}>
+              <View style={styles.identityLeft}>
+                <Text
+                  style={[
+                    styles.tokenSymbol,
+                    { fontSize: symbolSize, lineHeight: symbolSize + 2 },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  ${token.symbol}
+                </Text>
+                <Text style={styles.tokenSub} numberOfLines={1}>
+                  {token.name} · {truncateAddr(token.token_address)}
+                </Text>
+              </View>
+
+              <View style={styles.priceRight}>
+                <Text
+                  style={[
+                    styles.livePriceText,
+                    { fontSize: priceSize, lineHeight: priceSize + 2 },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {formatChartPrice(token.price_usd)}
+                </Text>
+                <View
+                  style={[
+                    styles.deltaPill,
+                    positive5m ? styles.deltaPillUp : styles.deltaPillDown,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.deltaPillText,
+                      { color: positive5m ? VINTAGE_EMERALD : VINTAGE_CRIMSON },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {positive5m ? '▲' : '▼'} {formatPct(token.price_change_5m)} (5M)
+                  </Text>
+                </View>
+              </View>
             </View>
 
-            {/* 5. Iconic One Piece Bounty row: dark sepia woodblock Berry symbol + reward + trailing dash */}
+            {/* 3c. Meaningful One Piece Berry bounty: live SOL win payout or demo points reward */}
             <View style={[styles.bountyRow, { marginBottom: gap }]}>
               <Image
                 source={ART_WANTED.bountyEmblem}
@@ -201,66 +270,96 @@ export function BlitzWantedPoster({
               <Text
                 style={[
                   styles.bountyAmount,
-                  { fontSize: bountySize, lineHeight: bountySize + 3 },
+                  { fontSize: bountySize, lineHeight: bountySize + 2 },
                 ]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                {practiceMode ? '0 SOL DEMO —' : '0.095 SOL —'}
+                {practiceMode ? `+${practicePoints} PTS —` : '0.095 SOL —'}
               </Text>
             </View>
 
-            {/* 6. Subtle vintage-ink bounty intel (replaces heavy fintech table lines) */}
-            <View style={[styles.intelStrip, { marginBottom: gap }]}>
-              <View style={styles.intelRow}>
-                <Text style={styles.intelPrice} numberOfLines={1}>
-                  {formatChartPrice(token.price_usd)}
-                </Text>
-                <Text
-                  style={[
-                    styles.intelDelta,
-                    { color: positive5m ? VINTAGE_EMERALD : VINTAGE_CRIMSON },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {formatPct(token.price_change_5m)} (5m)
-                </Text>
-                <Text style={styles.intelDot}>·</Text>
-                <Text style={styles.intelStat} numberOfLines={1}>
-                  LIQ {formatUsd(token.liquidity_usd)}
-                </Text>
+            {/* 3d. Compact vintage trading intel: 5m Buy/Sell pressure bar + 3-col stat grid */}
+            <View style={[styles.intelPanel, { marginBottom: gap }]}>
+              <View style={styles.flowSection}>
+                <View style={styles.flowLabelRow}>
+                  <Text
+                    style={styles.flowBuyText}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.85}
+                  >
+                    ▲ {token.buys_5m} BUY ({flow.buyPct}%)
+                  </Text>
+                  <Text style={styles.flowCenterText} numberOfLines={1}>
+                    5M FLOW
+                  </Text>
+                  <Text
+                    style={styles.flowSellText}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.85}
+                  >
+                    ({flow.sellPct}%) {token.sells_5m} SELL ▼
+                  </Text>
+                </View>
+                <View style={styles.flowBarTrack}>
+                  <View style={[styles.flowBarBuy, { flex: Math.max(2, flow.buyPct) }]} />
+                  <View style={[styles.flowBarSell, { flex: Math.max(2, flow.sellPct) }]} />
+                  <View pointerEvents="none" style={styles.flowBarMidTick} />
+                </View>
               </View>
 
-              <View style={styles.intelRow}>
-                <Text style={styles.intelStat} numberOfLines={1}>
-                  5M {token.buys_5m}B/{token.sells_5m}S
-                </Text>
-                <Text style={styles.intelDot}>·</Text>
-                <Text
-                  style={[
-                    styles.intelStat,
-                    highWhaleRisk && { color: VINTAGE_CRIMSON },
-                  ]}
-                  numberOfLines={1}
-                >
-                  T10 {token.top_10_holders_pct.toFixed(0)}%{highWhaleRisk ? ' !' : ''}
-                </Text>
-                <Text style={styles.intelDot}>·</Text>
-                <VintageAuthMark label="MINT" revoked={token.mint_authority_revoked} />
-                <VintageAuthMark label="FRZ" revoked={token.freeze_authority_revoked} />
+              <View style={styles.statGrid}>
+                <View style={styles.statCell}>
+                  <Text style={styles.statLabel}>LIQUIDITY</Text>
+                  <Text
+                    style={[styles.statValue, lowLiquidity && { color: VINTAGE_CRIMSON }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
+                    {formatUsd(token.liquidity_usd)}
+                  </Text>
+                </View>
+
+                <View style={styles.statDivider} />
+
+                <View style={styles.statCell}>
+                  <Text style={styles.statLabel}>TOP 10</Text>
+                  <Text
+                    style={[
+                      styles.statValue,
+                      highWhaleRisk
+                        ? { color: VINTAGE_CRIMSON }
+                        : medWhaleRisk
+                          ? { color: VINTAGE_AMBER }
+                          : undefined,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {token.top_10_holders_pct.toFixed(0)}%{highWhaleRisk ? ' !' : ''}
+                  </Text>
+                </View>
+
+                <View style={styles.statDivider} />
+
+                <View style={[styles.statCell, styles.statCellAuth]}>
+                  <Text style={styles.statLabel}>SAFETY</Text>
+                  <View style={styles.authInlineRow}>
+                    <VintageAuthMark label="MINT" revoked={token.mint_authority_revoked} />
+                    <VintageAuthMark label="FRZ" revoked={token.freeze_authority_revoked} />
+                  </View>
+                </View>
               </View>
             </View>
 
-            {/* 7. Classic One Piece bottom footer: 2-line fine print left + MARINE-style RUGRUSH stamp right */}
+            {/* 3e. Clean 1-line Marine footer safely inside the torn parchment bottom */}
             <View style={styles.marineFooter}>
-              <View style={styles.finePrintCol}>
-                <Text style={styles.marineFinePrint} numberOfLines={1}>
-                  KONO BOUNTY WA SOLANA DEVNET {durationSeconds}S CALL DESU.
-                </Text>
-                <Text style={styles.marineFinePrint} numberOfLines={1}>
-                  SETTLED ON-CHAIN · PLAY RESPONSIBLY ON GRAND LINE.
-                </Text>
-              </View>
+              <Text style={styles.marineFinePrint} numberOfLines={1}>
+                {practiceMode
+                  ? `PRACTICE · ${durationSeconds}S LIVE PRICE`
+                  : `SOLANA DEVNET · ${durationSeconds}S CALL`}
+              </Text>
               <Image
                 source={ART_WANTED.wantedMarine}
                 fadeDuration={0}
@@ -276,76 +375,153 @@ export function BlitzWantedPoster({
 }
 
 /**
- * Framed Grand Line portrait photograph — the focal centerpiece of a One Piece wanted poster.
+ * Framed Grand Line portrait photograph — showcases the token artwork at generous scale
+ * with a soft ambient color echo from the token image, vintage corner photo brackets,
+ * a cel-shaded double-matted portrait frame, and unobtrusive corner risk/bonus stamps.
  */
 function MugshotFrame({
   token,
+  risk,
   marginBottom,
   rugHunterEligible = false,
 }: {
   token: BlitzToken;
+  risk: { level: PosterRiskLevel; label: string };
   marginBottom: number;
   rugHunterEligible?: boolean;
 }) {
-  const [innerHeight, setInnerHeight] = useState(130);
+  const [innerSize, setInnerSize] = useState({ width: 260, height: 132 });
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const showImage = Boolean(token.image_url) && failedUrl !== token.image_url;
 
   const onInnerLayout = useCallback((event: LayoutChangeEvent) => {
-    const h = event.nativeEvent.layout.height;
-    if (h > 0) {
-      setInnerHeight((prev) => (Math.abs(prev - h) > 2 ? h : prev));
+    const { width, height } = event.nativeEvent.layout;
+    if (width > 0 && height > 0) {
+      setInnerSize((prev) =>
+        Math.abs(prev.width - width) > 2 || Math.abs(prev.height - height) > 2
+          ? { width, height }
+          : prev,
+      );
     }
   }, []);
 
-  const badgeSize = clamp(Math.round(innerHeight * 0.74), 48, 108);
-  const initialSize = Math.round(badgeSize * 0.54);
+  // Generous framed portrait sized to command the mugshot stage with crisp clarity
+  const portraitSize = clamp(
+    Math.round(Math.min(innerSize.height * 0.84, innerSize.width * 0.54)),
+    76,
+    138,
+  );
+  const portraitRadius = Math.round(portraitSize * 0.2);
+  const initialSize = Math.round(portraitSize * 0.48);
+
+  const riskColor =
+    risk.level === 'HIGH'
+      ? VINTAGE_CRIMSON
+      : risk.level === 'MEDIUM'
+        ? VINTAGE_AMBER
+        : VINTAGE_EMERALD;
 
   return (
     <View style={[styles.mugshotFrame, { marginBottom }]}>
       <View style={styles.mugshotInner} onLayout={onInnerLayout}>
+        {/* Vintage sepia clouds backdrop */}
         <Image
           source={ART_WANTED.mugshotBg}
           fadeDuration={0}
           resizeMode="cover"
           style={[StyleSheet.absoluteFill, styles.fullImage]}
         />
+
+        {/* Soft blurred token-artwork echo fills the wide frame with cohesive color */}
+        {showImage && token.image_url ? (
+          <Image
+            source={{ uri: token.image_url }}
+            blurRadius={16}
+            resizeMode="cover"
+            style={[StyleSheet.absoluteFill, styles.mugshotAmbient]}
+            accessibilityIgnoresInvertColors
+          />
+        ) : null}
+
+        {/* Warm sepia print wash keeps the ambient backdrop unified with the kraft poster */}
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.mugshotWash]} />
+
+        {/* Subtle vintage photo-mount corner brackets */}
+        <View pointerEvents="none" style={[styles.photoCorner, styles.photoCornerTL]} />
+        <View pointerEvents="none" style={[styles.photoCorner, styles.photoCornerTR]} />
+        <View pointerEvents="none" style={[styles.photoCorner, styles.photoCornerBL]} />
+        <View pointerEvents="none" style={[styles.photoCorner, styles.photoCornerBR]} />
+
+        {/* Top-left vintage rubber stamp: risk verdict */}
         <View
-          style={[
-            styles.mugshotBadge,
-            {
-              width: badgeSize,
-              height: badgeSize,
-              borderRadius: badgeSize / 2,
-              borderWidth: badgeSize >= 66 ? 3 : 2.5,
-            },
-          ]}
+          pointerEvents="none"
+          style={[styles.cornerStamp, styles.riskStampPos, { borderColor: riskColor }]}
         >
-          {showImage && token.image_url ? (
-            <Image
-              source={{ uri: token.image_url }}
-              style={styles.mugshotImage}
-              onError={() => setFailedUrl(token.image_url)}
-              accessibilityIgnoresInvertColors
-            />
-          ) : (
-            <Text
-              style={[
-                styles.mugshotInitial,
-                { fontSize: initialSize, lineHeight: initialSize + 4 },
-              ]}
-            >
-              {(token.symbol.trim()[0] ?? '?').toUpperCase()}
-            </Text>
-          )}
+          <View style={[styles.riskDot, { backgroundColor: riskColor }]} />
+          <Text style={[styles.cornerStampText, { color: riskColor }]} numberOfLines={1}>
+            {risk.label}
+          </Text>
         </View>
+
+        {/* Top-right stamp when DUMP pays +50% Rug Hunter bonus */}
         {rugHunterEligible ? (
-          <View pointerEvents="none" style={styles.rugHunterStamp}>
-            <Text style={styles.rugHunterStampText} numberOfLines={1}>
-              RUG HUNTER · DUMP +50% PTS
+          <View pointerEvents="none" style={[styles.cornerStamp, styles.rugHunterStampPos]}>
+            <Text style={[styles.cornerStampText, { color: VINTAGE_CRIMSON }]} numberOfLines={1}>
+              DUMP +50%
             </Text>
           </View>
         ) : null}
+
+        {/* Hero cel-shaded framed token portrait with hard ink offset shadow */}
+        <View style={styles.portraitWrap}>
+          <View
+            pointerEvents="none"
+            style={[
+              styles.portraitShadow,
+              {
+                width: portraitSize,
+                height: portraitSize,
+                borderRadius: portraitRadius,
+              },
+            ]}
+          />
+          <View
+            style={[
+              styles.portraitOuter,
+              {
+                width: portraitSize,
+                height: portraitSize,
+                borderRadius: portraitRadius,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.portraitInner,
+                { borderRadius: Math.max(8, portraitRadius - 4) },
+              ]}
+            >
+              {showImage && token.image_url ? (
+                <Image
+                  source={{ uri: token.image_url }}
+                  resizeMode="cover"
+                  style={styles.mugshotImage}
+                  onError={() => setFailedUrl(token.image_url)}
+                  accessibilityIgnoresInvertColors
+                />
+              ) : (
+                <Text
+                  style={[
+                    styles.mugshotInitial,
+                    { fontSize: initialSize, lineHeight: initialSize + 4 },
+                  ]}
+                >
+                  {(token.symbol.trim()[0] ?? '?').toUpperCase()}
+                </Text>
+              )}
+            </View>
+          </View>
+        </View>
       </View>
     </View>
   );
@@ -435,9 +611,12 @@ export function WantedDeckFx({ width, wind, slamSeq, speedlinesSeq }: WantedDeck
 
 const { fonts } = pirateTheme;
 const ONE_PIECE_INK = '#331F12';
-const ONE_PIECE_MUTED = '#66482B';
-const VINTAGE_EMERALD = '#146B4C';
-const VINTAGE_CRIMSON = '#A1231E';
+const ONE_PIECE_MUTED = '#52371E';
+const VINTAGE_EMERALD = '#116B4A';
+const VINTAGE_AMBER = '#9A5800';
+const VINTAGE_CRIMSON = '#A81F1A';
+const BAR_EMERALD = '#158C60';
+const BAR_CRIMSON = '#C92B38';
 
 const styles = StyleSheet.create({
   frameRoot: {
@@ -463,7 +642,7 @@ const styles = StyleSheet.create({
     height: 22,
   },
 
-  // ---- Blitz authentic One Piece anatomy
+  // ---- Tier 1: Masthead
   blitzContent: {
     justifyContent: 'space-between',
   },
@@ -473,31 +652,39 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   wantedTitleArt: {
-    width: '94%',
+    width: '84%',
   },
-  deckCounter: {
+  deckCounterPill: {
     position: 'absolute',
     right: 0,
-    top: -3,
+    top: 1,
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(102, 72, 43, 0.36)',
+    backgroundColor: 'rgba(244, 226, 184, 0.65)',
+  },
+  deckCounter: {
     fontFamily: fonts.hudBold,
-    fontSize: 9,
-    lineHeight: 11,
-    letterSpacing: 0.4,
-    color: ONE_PIECE_MUTED,
-    opacity: 0.78,
+    fontSize: 10,
+    lineHeight: 12,
+    letterSpacing: 0.5,
+    color: ONE_PIECE_INK,
+    opacity: 1,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
 
-  // ---- Classic One Piece dark-umber framed portrait photograph
+  // ---- Tier 2: Hero Grand Line Mugshot Photograph
   mugshotFrame: {
     flex: 1,
-    minHeight: 82,
-    maxHeight: 270,
-    borderWidth: 3.5,
+    minHeight: 118,
+    maxHeight: 250,
+    borderWidth: 3,
     borderColor: ONE_PIECE_INK,
     backgroundColor: '#D6B882',
-    padding: 2,
+    padding: 2.5,
   },
   mugshotInner: {
     flex: 1,
@@ -507,9 +694,104 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  mugshotBadge: {
+  mugshotAmbient: {
+    width: '100%',
+    height: '100%',
+    opacity: 0.28,
+    transform: [{ scale: 1.25 }],
+  },
+  mugshotWash: {
+    backgroundColor: 'rgba(224, 196, 142, 0.24)',
+  },
+  photoCorner: {
+    position: 'absolute',
+    width: 12,
+    height: 12,
+    borderColor: 'rgba(51, 31, 18, 0.42)',
+  },
+  photoCornerTL: {
+    top: 5,
+    left: 5,
+    borderTopWidth: 2,
+    borderLeftWidth: 2,
+  },
+  photoCornerTR: {
+    top: 5,
+    right: 5,
+    borderTopWidth: 2,
+    borderRightWidth: 2,
+  },
+  photoCornerBL: {
+    bottom: 5,
+    left: 5,
+    borderBottomWidth: 2,
+    borderLeftWidth: 2,
+  },
+  photoCornerBR: {
+    bottom: 5,
+    right: 5,
+    borderBottomWidth: 2,
+    borderRightWidth: 2,
+  },
+  cornerStamp: {
+    position: 'absolute',
+    top: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    backgroundColor: 'rgba(244, 226, 184, 0.94)',
+    zIndex: 2,
+  },
+  riskStampPos: {
+    left: 7,
+    transform: [{ rotate: '-1.5deg' }],
+  },
+  rugHunterStampPos: {
+    right: 7,
+    borderColor: VINTAGE_CRIMSON,
+    transform: [{ rotate: '1.5deg' }],
+  },
+  riskDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  cornerStampText: {
+    fontFamily: fonts.hudBold,
+    fontSize: 10.5,
+    lineHeight: 13,
+    letterSpacing: 0.6,
+    includeFontPadding: false,
+  },
+  portraitWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  portraitShadow: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    backgroundColor: 'rgba(51, 31, 18, 0.34)',
+  },
+  portraitOuter: {
+    borderWidth: 2.5,
     borderColor: ONE_PIECE_INK,
-    backgroundColor: '#EBD6A8',
+    backgroundColor: '#F6E7C1',
+    padding: 2.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  portraitInner: {
+    width: '100%',
+    height: '100%',
+    borderWidth: 1,
+    borderColor: 'rgba(51, 31, 18, 0.35)',
+    backgroundColor: '#EFE0B8',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -523,143 +805,221 @@ const styles = StyleSheet.create({
     color: ONE_PIECE_INK,
     includeFontPadding: false,
   },
-  rugHunterStamp: {
-    position: 'absolute',
-    bottom: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 4,
-    borderWidth: 1.5,
-    borderColor: VINTAGE_CRIMSON,
-    backgroundColor: 'rgba(244, 226, 184, 0.92)',
-    transform: [{ rotate: '-2deg' }],
-  },
-  rugHunterStampText: {
-    fontFamily: fonts.hudBold,
-    fontSize: 10,
-    lineHeight: 13,
-    letterSpacing: 0.7,
-    color: VINTAGE_CRIMSON,
-    includeFontPadding: false,
-  },
 
-  // ---- PUMP OR DUMP Roman serif banner
+  // ---- Tier 3: Sub-banner, Identity + Live Price, Bounty & Trading Intel
   subWrap: {
     alignItems: 'center',
   },
   wantedSubArt: {
-    width: '80%',
+    width: '68%',
   },
-
-  // ---- Target name
-  identityWrap: {
+  identityPriceRow: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  identityLeft: {
+    flex: 1,
+    alignItems: 'flex-start',
   },
   tokenSymbol: {
     fontFamily: fonts.display,
-    letterSpacing: 1.6,
+    letterSpacing: 1,
     color: ONE_PIECE_INK,
-    textAlign: 'center',
     includeFontPadding: false,
   },
   tokenSub: {
-    fontFamily: fonts.body,
-    fontSize: 10.5,
-    lineHeight: 13,
+    fontFamily: fonts.bodyBold,
+    fontSize: 11,
+    lineHeight: 13.5,
     color: ONE_PIECE_MUTED,
-    textAlign: 'center',
     includeFontPadding: false,
   },
-
-  // ---- Iconic dark-sepia One Piece Bounty line
+  priceRight: {
+    alignItems: 'flex-end',
+    gap: 2,
+    flexShrink: 0,
+  },
+  livePriceText: {
+    fontFamily: fonts.hudBold,
+    letterSpacing: 0.2,
+    color: ONE_PIECE_INK,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  deltaPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 4,
+    borderWidth: 1.2,
+  },
+  deltaPillUp: {
+    borderColor: 'rgba(17, 107, 74, 0.45)',
+    backgroundColor: 'rgba(17, 107, 74, 0.12)',
+  },
+  deltaPillDown: {
+    borderColor: 'rgba(168, 31, 26, 0.45)',
+    backgroundColor: 'rgba(168, 31, 26, 0.12)',
+  },
+  deltaPillText: {
+    fontFamily: fonts.hudBold,
+    fontSize: 10.5,
+    lineHeight: 13,
+    letterSpacing: 0.3,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
   bountyRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
   },
   bountyAmount: {
     fontFamily: fonts.display,
-    letterSpacing: 1.4,
+    letterSpacing: 1,
     color: ONE_PIECE_INK,
     includeFontPadding: false,
   },
 
-  // ---- Subtle vintage printed intel (no heavy fintech table boxes)
-  intelStrip: {
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(51, 31, 18, 0.28)',
-    paddingTop: 4,
-    gap: 2,
+  // ---- Compact vintage printed ledger panel (Buy/Sell flow bar + 3-col stat grid)
+  intelPanel: {
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: 'rgba(51, 31, 18, 0.34)',
+    backgroundColor: 'rgba(51, 31, 18, 0.065)',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    gap: 4,
   },
-  intelRow: {
+  flowSection: {
+    gap: 2.5,
+  },
+  flowLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    flexWrap: 'nowrap',
-    gap: 5,
+    justifyContent: 'space-between',
+    gap: 4,
   },
-  intelPrice: {
+  flowBuyText: {
+    flexShrink: 1,
     fontFamily: fonts.hudBold,
-    fontSize: 13,
-    lineHeight: 15,
-    color: ONE_PIECE_INK,
+    fontSize: 10.5,
+    lineHeight: 13,
+    color: VINTAGE_EMERALD,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
-  intelDelta: {
+  flowCenterText: {
+    fontFamily: fonts.hudBold,
+    fontSize: 9.5,
+    lineHeight: 11.5,
+    letterSpacing: 0.7,
+    color: ONE_PIECE_MUTED,
+    includeFontPadding: false,
+  },
+  flowSellText: {
+    flexShrink: 1,
+    fontFamily: fonts.hudBold,
+    fontSize: 10.5,
+    lineHeight: 13,
+    color: VINTAGE_CRIMSON,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  flowBarTrack: {
+    position: 'relative',
+    height: 6,
+    flexDirection: 'row',
+    borderRadius: 3,
+    borderWidth: 1.5,
+    borderColor: ONE_PIECE_INK,
+    backgroundColor: '#D6B882',
+    overflow: 'hidden',
+  },
+  flowBarBuy: {
+    backgroundColor: BAR_EMERALD,
+  },
+  flowBarSell: {
+    backgroundColor: BAR_CRIMSON,
+  },
+  flowBarMidTick: {
+    position: 'absolute',
+    left: '50%',
+    top: 0,
+    bottom: 0,
+    width: 1.5,
+    marginLeft: -0.75,
+    backgroundColor: 'rgba(244, 226, 184, 0.8)',
+  },
+  statGrid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(51, 31, 18, 0.18)',
+    paddingTop: 4,
+  },
+  statCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 0.5,
+  },
+  statCellAuth: {
+    flex: 1.35,
+  },
+  statDivider: {
+    width: 1,
+    height: 20,
+    backgroundColor: 'rgba(51, 31, 18, 0.22)',
+  },
+  statLabel: {
+    fontFamily: fonts.hudBold,
+    fontSize: 9.5,
+    lineHeight: 11,
+    letterSpacing: 0.6,
+    color: ONE_PIECE_MUTED,
+    includeFontPadding: false,
+  },
+  statValue: {
     fontFamily: fonts.hudBold,
     fontSize: 12.5,
     lineHeight: 15,
+    color: ONE_PIECE_INK,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
-  intelStat: {
-    fontFamily: fonts.hudBold,
-    fontSize: 11.5,
-    lineHeight: 14,
-    letterSpacing: 0.3,
-    color: ONE_PIECE_MUTED,
-    fontVariant: ['tabular-nums'],
-    includeFontPadding: false,
-  },
-  intelDot: {
-    fontFamily: fonts.hudBold,
-    fontSize: 11,
-    lineHeight: 13,
-    color: 'rgba(51, 31, 18, 0.45)',
-    includeFontPadding: false,
+  authInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   vintageAuth: {
     fontFamily: fonts.hudBold,
-    fontSize: 11,
+    fontSize: 11.5,
     lineHeight: 14,
-    letterSpacing: 0.4,
+    letterSpacing: 0.2,
     includeFontPadding: false,
   },
 
-  // ---- Classic One Piece MARINE-style footer
+  // ---- Clean 1-line Marine footer
   marineFooter: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 6,
-  },
-  finePrintCol: {
-    flex: 1,
-    gap: 1,
+    gap: 8,
   },
   marineFinePrint: {
-    fontFamily: fonts.hud,
-    fontSize: 7.5,
-    lineHeight: 9,
-    letterSpacing: 0.3,
+    flex: 1,
+    fontFamily: fonts.hudBold,
+    fontSize: 9.5,
+    lineHeight: 11.5,
+    letterSpacing: 0.5,
     color: ONE_PIECE_MUTED,
-    opacity: 0.78,
     includeFontPadding: false,
   },
   marineStampArt: {
-    width: 82,
+    width: 70,
   },
 
   // ---- Deck FX overlay

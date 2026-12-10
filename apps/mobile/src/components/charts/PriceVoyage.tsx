@@ -9,11 +9,16 @@ import {
 } from 'react-native';
 import Animated, {
   Easing,
+  cancelAnimation,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  withRepeat,
+  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
+import { msUntilServerTime } from '../../services/serverClock';
 import { pirateTheme } from '../../theme/pirateTheme';
 import type { Direction } from '../../types/api';
 import { Sprite } from '../art/Sprite';
@@ -45,12 +50,14 @@ export interface PriceVoyageProps {
   startAt?: number;
   /** Length of the round; the line crosses the full width over this time. */
   windowMs?: number;
+  /** Server expiry timestamp (ms); when set, the ship sails continuously across the sea in real time. */
+  deadlineAt?: number;
   style?: StyleProp<ViewStyle>;
 }
 
 /**
  * The live round drawn as a voyage: the price line is the surface of the sea, a little ship
- * rides its leading edge from the left side of the screen to the right over the 60 seconds,
+ * rides its leading edge from the left side of the screen to the right over the round duration,
  * and the entry price is a rope stretched across the water.
  */
 export function PriceVoyage({
@@ -58,7 +65,8 @@ export function PriceVoyage({
   entryPrice,
   direction,
   startAt,
-  windowMs = 60_000,
+  windowMs = 5_000,
+  deadlineAt,
   style,
 }: PriceVoyageProps) {
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -116,29 +124,75 @@ export function PriceVoyage({
   const anchorY =
     ((shipSheet.meta?.anchorY ?? shipSheet.frameHeight * 0.72) / shipSheet.frameHeight) * SHIP;
 
+  const reducedMotion = useReducedMotion();
   const shipX = useSharedValue(0);
   const shipY = useSharedValue(0);
+  const bobY = useSharedValue(0);
   // The first position is a placement, not a voyage: the ship appears there without sailing
   const shipPlaced = useSharedValue(false);
   const lastX = geometry?.last.x;
   const lastY = geometry?.last.y;
+  const plotWidth = size.width > 0 ? Math.max(0, size.width - PAD_LEFT - PAD_RIGHT) : 0;
+
+  // Continuous real-time horizontal sprint across the sea synced to the round deadline
+  useEffect(() => {
+    if (deadlineAt === undefined || plotWidth <= 0) return;
+    const safeWindow = Math.max(1, windowMs);
+    const remaining = Math.max(0, msUntilServerTime(deadlineAt));
+    const progress = Math.max(0, Math.min(1, 1 - remaining / safeWindow));
+    const startX = PAD_LEFT + progress * plotWidth;
+    const endX = PAD_LEFT + plotWidth;
+
+    cancelAnimation(shipX);
+    shipX.set(startX);
+    if (remaining > 0) {
+      shipX.set(withTiming(endX, { duration: remaining, easing: Easing.linear }));
+    }
+    return () => cancelAnimation(shipX);
+  }, [deadlineAt, plotWidth, shipX, windowMs]);
+
+  // Lively sea bobbing while the ship surges across the chart
+  useEffect(() => {
+    if (reducedMotion || plotWidth <= 0) {
+      bobY.set(0);
+      return;
+    }
+    const halfWaveMs = windowMs <= 5_000 ? 220 : 360;
+    bobY.set(
+      withRepeat(
+        withSequence(
+          withTiming(-3, { duration: halfWaveMs, easing: Easing.inOut(Easing.quad) }),
+          withTiming(2.5, { duration: halfWaveMs, easing: Easing.inOut(Easing.quad) }),
+        ),
+        -1,
+        true,
+      ),
+    );
+    return () => cancelAnimation(bobY);
+  }, [bobY, plotWidth, reducedMotion, windowMs]);
+
   useEffect(() => {
     if (lastX === undefined || lastY === undefined) return;
     if (!shipPlaced.get()) {
-      shipX.set(lastX);
+      if (deadlineAt === undefined) shipX.set(lastX);
       shipY.set(lastY);
       shipPlaced.set(true);
       return;
     }
-    // The ship sails to each new tick; this is travel, not decoration
-    const glide = { duration: 900, easing: Easing.inOut(Easing.quad) };
-    shipX.set(withTiming(lastX, glide));
+    const glideMs = windowMs <= 5_000 ? 240 : 480;
+    const glide = { duration: glideMs, easing: Easing.out(Easing.quad) };
+    if (deadlineAt === undefined) {
+      shipX.set(withTiming(lastX, glide));
+    }
     shipY.set(withTiming(lastY, glide));
-  }, [lastX, lastY, shipPlaced, shipX, shipY]);
+  }, [deadlineAt, lastX, lastY, shipPlaced, shipX, shipY, windowMs]);
 
   const shipStyle = useAnimatedStyle(() => ({
     opacity: shipPlaced.value ? 1 : 0,
-    transform: [{ translateX: shipX.value - anchorX }, { translateY: shipY.value - anchorY }],
+    transform: [
+      { translateX: shipX.value - anchorX },
+      { translateY: shipY.value - anchorY + bobY.value },
+    ],
   }));
 
   return (
@@ -218,7 +272,7 @@ export function PriceVoyage({
             </View>
           ) : null}
           <Animated.View pointerEvents="none" style={[styles.ship, shipStyle]}>
-            <Sprite name="shipRide" width={SHIP} />
+            <Sprite name="shipRide" width={SHIP} fps={windowMs <= 5_000 ? 15 : 10} />
           </Animated.View>
         </>
       ) : null}

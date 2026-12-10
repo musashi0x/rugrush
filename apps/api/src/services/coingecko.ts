@@ -14,7 +14,7 @@ const COINGECKO_BASE_URL = 'https://pro-api.coingecko.com/api/v3';
 export const TRENDING_TTL_MS = 30_000;
 export const TRENDING_STALE_TTL_MS = 120_000;
 export const TOKEN_INFO_TTL_SECONDS = 300;
-export const PRICE_TTL_MS = 3_000;
+export const PRICE_TTL_MS = 1_500;
 export const SETTLEMENT_TIMEOUT_MS = 2_000;
 export const OHLCV_TTL_SECONDS = 600;
 

@@ -1,6 +1,6 @@
 export type Direction = 'PUMP' | 'DUMP';
 export type BlitzStatus = 'ACTIVE' | 'WON' | 'LOST' | 'TIE';
-export type BlitzDurationSeconds = 15 | 30 | 60;
+export type BlitzDurationSeconds = 3 | 5 | 15 | 30 | 60;
 export type ArcadeOverdriveTier =
   | 'NORMAL'
   | 'WARM'
