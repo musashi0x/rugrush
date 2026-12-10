@@ -2,7 +2,7 @@
   "name": "sea-strip",
   "file": "sea-strip.png",
   "frameWidth": 512,
-  "frameHeight": 96,
+  "frameHeight": 104,
   "columns": 2,
   "rows": 4,
   "frames": 8,
@@ -10,6 +10,6 @@
   "loop": true,
   "loopFrom": 0,
   "meta": {
-    "solidFrom": 64
+    "solidFrom": 80
   }
 }

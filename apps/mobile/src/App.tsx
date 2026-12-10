@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useSharedValue } from 'react-native-reanimated';
 import {
   SafeAreaProvider,
   useSafeAreaInsets,
@@ -17,7 +18,7 @@ import barlowCondensedSemiBold from '../assets/fonts/BarlowCondensed-SemiBold.tt
 import { IntroScene } from './components/IntroScene';
 import { TabBar, type TabSpec } from './components/TabBar';
 import { Tiled } from './components/art/Tiled';
-import { WaveWipe } from './components/art/WaveWipe';
+import { TideTransition } from './components/art/TideTransition';
 import { MwaAuthProvider, useMwaAuthContext } from './hooks/useMwaAuth';
 import { ArcadeScreen } from './screens/ArcadeScreen';
 import { BlitzScreen } from './screens/BlitzScreen';
@@ -52,6 +53,8 @@ function AppShell() {
   const [selectedTab, setSelectedTab] = useState<AppTab>('arcade');
   const [activeTab, setActiveTab] = useState<AppTab>('arcade');
   const [wipeSeq, setWipeSeq] = useState(0);
+  // The tab change tide: 0 at rest, 1 while the tab bar covers the screen
+  const tide = useSharedValue(0);
   const insets = useSafeAreaInsets();
   const auth = useMwaAuthContext();
 
@@ -81,43 +84,51 @@ function AppShell() {
     <Tiled source={seaChart} tileWidth={256} tileHeight={256} style={styles.root}>
       <StatusBar style="light" />
 
-      <View style={[styles.screenStage, stage !== 'login' && { paddingTop: insets.top }]}>
-        {stage === 'login' ? (
-          <LoginScreen auth={auth} onClose={leaveLogin} />
-        ) : stage === 'arcade' ? (
-          <ArcadeScreen
-            auth={auth}
-            onNavigateToConnect={goToConnect}
-            onNavigateToLeaderboard={goToLeaderboard}
-          />
-        ) : stage === 'blitz' ? (
-          <BlitzScreen auth={auth} onNavigateToConnect={goToConnect} />
-        ) : stage === 'leaderboard' ? (
-          <LeaderboardScreen auth={auth} onNavigateToConnect={goToConnect} />
-        ) : (
-          <ConnectScreen auth={auth} />
-        )}
-        <WaveWipe trigger={wipeSeq} onCovered={showSelectedTab} />
+      <View style={styles.screenStage}>
+        <TideTransition
+          trigger={wipeSeq}
+          lift={tide}
+          onCovered={showSelectedTab}
+          contentStyle={stage !== 'login' && { paddingTop: insets.top }}
+        >
+          {stage === 'login' ? (
+            <LoginScreen auth={auth} onClose={leaveLogin} />
+          ) : stage === 'arcade' ? (
+            <ArcadeScreen
+              auth={auth}
+              onNavigateToConnect={goToConnect}
+              onNavigateToLeaderboard={goToLeaderboard}
+            />
+          ) : stage === 'blitz' ? (
+            <BlitzScreen auth={auth} onNavigateToConnect={goToConnect} />
+          ) : stage === 'leaderboard' ? (
+            <LeaderboardScreen auth={auth} onNavigateToConnect={goToConnect} />
+          ) : (
+            <ConnectScreen auth={auth} />
+          )}
+        </TideTransition>
       </View>
 
-      {stage === 'login' ? null : (
-        <TabBar
-          tabs={TABS}
-          selected={selectedTab}
-          onSelect={goToTab}
-          bottomInset={insets.bottom}
-          badge={
-            auth.isConnected
-              ? {
-                  tab: 'connect',
-                  color: auth.hasSeekerSgt
-                    ? pirateTheme.colors.seekerHakiViolet
-                    : pirateTheme.colors.seaDevilEmerald,
-                }
-              : null
-          }
-        />
-      )}
+      {/* Always mounted: on a tab change it rises over the screen, and it waits below the
+          screen while the sign-in screen is up so it can rise from there too */}
+      <TabBar
+        tabs={TABS}
+        selected={selectedTab}
+        onSelect={goToTab}
+        bottomInset={insets.bottom}
+        lift={tide}
+        hidden={stage === 'login'}
+        badge={
+          auth.isConnected
+            ? {
+                tab: 'connect',
+                color: auth.hasSeekerSgt
+                  ? pirateTheme.colors.seekerHakiViolet
+                  : pirateTheme.colors.seaDevilEmerald,
+              }
+            : null
+        }
+      />
     </Tiled>
   );
 }

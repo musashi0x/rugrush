@@ -35,6 +35,7 @@ import sceneTieSheet from '../../../assets/art/sprites/scene-tie.png';
 import sceneTimeoutSheet from '../../../assets/art/sprites/scene-timeout.png';
 import sceneWinSheet from '../../../assets/art/sprites/scene-win.png';
 import seaStripSheet from '../../../assets/art/sprites/sea-strip.png';
+import seaSwellSheet from '../../../assets/art/sprites/sea-swell.png';
 import shipRideSheet from '../../../assets/art/sprites/ship-ride.png';
 import spyglassScanSheet from '../../../assets/art/sprites/spyglass-scan.png';
 import stampDumpSheet from '../../../assets/art/sprites/stamp-dump.png';
@@ -97,7 +98,8 @@ export const SPRITES = {
   sceneTie: { source: sceneTieSheet, frameWidth: 600, frameHeight: 280, columns: 2, rows: 6, frames: 12, fps: 12, loop: true, loopFrom: 6 },
   sceneTimeout: { source: sceneTimeoutSheet, frameWidth: 600, frameHeight: 280, columns: 2, rows: 6, frames: 12, fps: 12, loop: true, loopFrom: 6 },
   sceneWin: { source: sceneWinSheet, frameWidth: 600, frameHeight: 280, columns: 3, rows: 6, frames: 18, fps: 12, loop: true, loopFrom: 12 },
-  seaStrip: { source: seaStripSheet, frameWidth: 512, frameHeight: 96, columns: 2, rows: 4, frames: 8, fps: 8, loop: true, loopFrom: 0, meta: { solidFrom: 64 } },
+  seaStrip: { source: seaStripSheet, frameWidth: 512, frameHeight: 104, columns: 2, rows: 4, frames: 8, fps: 8, loop: true, loopFrom: 0, meta: { solidFrom: 80 } },
+  seaSwell: { source: seaSwellSheet, frameWidth: 512, frameHeight: 104, columns: 2, rows: 4, frames: 8, fps: 8, loop: true, loopFrom: 0, meta: { solidFrom: 80 } },
   shipRide: { source: shipRideSheet, frameWidth: 144, frameHeight: 144, columns: 3, rows: 3, frames: 8, fps: 10, loop: true, loopFrom: 0, meta: { anchorX: 72, anchorY: 104 } },
   spyglassScan: { source: spyglassScanSheet, frameWidth: 96, frameHeight: 96, columns: 3, rows: 3, frames: 8, fps: 8, loop: true, loopFrom: 0 },
   stampDump: { source: stampDumpSheet, frameWidth: 480, frameHeight: 240, columns: 2, rows: 4, frames: 8, fps: 24, loop: false, loopFrom: 0 },

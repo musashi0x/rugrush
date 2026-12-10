@@ -14,7 +14,7 @@ Sprites (-> assets/art/sprites/<name>.png + .json)
     fx-pump, fx-dump                                  360 x 360 flare burst / water crown
     fog, fog-clear                                    240 x 360 sea fog column and its dispersal
     wave-crest                                        540 x 350 screen-wipe wave (bleed, solidFrom)
-    sea-strip                                         512 x 96 tileable water line (bleed, solidFrom)
+    sea-strip, sea-swell                              512 x 104 tab-bar sea, near crests / far swell (bleed, solidFrom)
 Statics (-> assets/art/)
     bg-seachart.png, rope.png, rope-burnt.png, pin.png, seal-verified.png
 
@@ -1150,97 +1150,175 @@ def seal_verified():
     save(im, 'seal-verified.png'); _small_check(im, 'seal-verified', 40)
 
 
-# =============================================================================================== sea-strip
-SEA_S = 64                                                                    # rows >= this are solid HULL in every frame
+# =============================================================================================== sea-strip / sea-swell
+# The tab bar's waterline, as two tileable layers the app drifts at different speeds: `sea-strip` is the near row
+# of curling crests (cyan faces, ivory lips, ink line), `sea-swell` the far, softer swell that shows between them.
+# Each frame is a whole tile drawn in place (lips curl and uncurl, foam climbs the backs, spray arcs); the app
+# moves the rows sideways itself, so the drawings never have to travel.
+SEA_TW, SEA_TH, SEA_UP = 512, 104, 2
+SEA_S = 80                                                                    # rows >= this are solid HULL in every frame
+SEA_DW, SEA_DH, SEA_SD = SEA_TW * SEA_UP, SEA_TH * SEA_UP, SEA_S * SEA_UP        # one tile in design units
+#            centre x, height, back width, face width, phase  (design units)
+SEA_FRONT = ((300, 112, 250, 104, 0.00), (566, 50, 118, 66, 0.45), (826, 94, 210, 96, 0.70))
+SEA_BACK = ((120, 50, 150, 120, 0.15), (420, 64, 190, 130, 0.55), (720, 44, 140, 110, 0.85), (930, 30, 100, 80, 0.30))
+SEA_BASE, SWELL_BASE = 146, 108
+SWELL, SWELL_HI, SWELL_FOAM = '#1A3A6B', '#2C5D9C', '#8FC3EE'
+
+
+def sea_envelope(xs, ph, crests, base, breathe=0.05, concave=1.9):
+    """the water's top edge: a row of crests, each with a rounded back and (concave > 0) a hollow face"""
+    y = np.full_like(xs, float(base))
+    for xc0, h, wb, wf, p in crests:
+        hh = h * (1 + breathe * np.sin(TAU * (ph + p)))
+        for k in (-2, -1, 0, 1, 2):
+            xc = xc0 + k * SEA_DW
+            back = np.cos(np.pi / 2 * np.clip((xc - xs) / wb, 0, 1)) ** 1.7
+            if concave:
+                face = (1 - np.clip((xs - xc) / wf, 0, 1)) ** concave
+            else:
+                face = np.cos(np.pi / 2 * np.clip((xs - xc) / wf, 0, 1)) ** 1.7
+            y = y - hh * np.where(xs < xc, back, face)
+    return y
+
+
+def sea_tile(img):
+    """middle tile of a three-tile canvas; its last columns fade into the columns that precede it, so the strip
+    joins itself exactly however the brush wobbled"""
+    A = np.asarray(img).astype(np.float32)
+    mid = A[:, SEA_TW:2 * SEA_TW].copy()
+    k = 14
+    ramp = np.linspace(0, 1, k)[None, :, None]
+    mid[:, SEA_TW - k:] = mid[:, SEA_TW - k:] * (1 - ramp) + A[:, SEA_TW - k:SEA_TW] * ramp
+    return np.rint(mid).astype(np.uint8)
+
+
+def sea_solid(img, name, f):
+    col = (hexc(HULL) * 255).round().astype(int)
+    bad = (img[SEA_S:, :, 3] != 255) | (np.abs(img[SEA_S:, :, :3].astype(int) - col).max(-1) > 1)
+    assert not bad.any(), f'{name} frame {f}: {int(bad.sum())} px below S are not solid HULL'
+    img[SEA_S:, :, :3] = col.astype(np.uint8); img[SEA_S:, :, 3] = 255
+    return Image.fromarray(img, 'RGBA')
 
 
 def sea_strip_frame(f, n=8):
-    W, H, ss, L = 512, 96, 4, 64.0
-    t = f / n
-    rng = np.random.default_rng(700 + f)
-    xs = np.arange(-80, W + 81, 1.0)
-    env = lambda x: 0.80 + 0.22 * np.sin(TAU * x / W + 0.8) + 0.14 * np.sin(TAU * 2 * x / W + 2.1)
+    from gen_fx import _edge_runs
+    ph = f / n
+    c = Fr(3 * SEA_TW, SEA_TH, up=SEA_UP, seed=7300 + f, line=7)
+    s, W3 = c.s, 3 * SEA_DW
+    xs = np.arange(-20, W3 + 21, 2.0)
+    env = sea_envelope(xs, ph, SEA_FRONT, SEA_BASE)
+    below = lambda y: c.M(np.vstack([np.stack([xs, y], 1), [(W3 + 40, SEA_DH + 40), (-40, SEA_DH + 40)]]))
+    body = below(env)
+    foam = np.zeros_like(body)
+    for ox in (0, SEA_DW, 2 * SEA_DW):
+        for ci, (xc0, h, wb, wf, p) in enumerate(SEA_FRONT):
+            xc = xc0 + ox
+            peak = float(np.interp(xc, xs, env))
+            big = h > 80
+            # the lip: wave-crest's claw, small, swinging on the crest's own phase
+            P = (claw_pts(ph + p, 0.0 if big else 0.22) - (452, 92)) * ((0.40 if ci == 0 else 0.34) if big else 0.19) + (xc - 4, peak + 2)
+            foam = np.maximum(foam, c.M(_closed_spline(P, 12)))
+            # foam heads climbing the back of the crest into the lip
+            m = 4 if big else 3
+            x0 = xc - wb * (0.42 if big else 0.5)
+            for j in range(m):
+                u = (j + ph) / m
+                r = (3.0 + (7.5 if big else 4.5) * u) * float(smoothstep(0.0, 1.3 / m, u)) * (1 + 0.1 * np.sin(j * 2.3 + ci))
+                x = x0 + (xc - x0) * u
+                if r > 1.6: foam = np.maximum(foam, c.M(c.disc(x, float(np.interp(x, xs, env)) + r * 0.2, r)))
+            if big:                                                            # a drip falling from the lip's tip
+                tip, u = P[6], (ph + p) % 1.0
+                foam = np.maximum(foam, c.M(c.disc(tip[0] - 2 - 4 * u, tip[1] + 3 + 10 * u + 16 * u * u, 5.5 * (1 - 0.5 * u))))
+    body = np.maximum(body, foam)
+    # white water capping the high ground
+    thick = 11 * np.clip((SEA_BASE - 42 - env) / 60, 0, 1) * (1 + 0.35 * np.abs(np.sin(np.pi * (xs - ph * 22) / 22)))
+    foam = np.maximum(foam, body * (1 - below(env + thick)))
+    # bright faces on the crests, darkening with depth; a trough goes straight to the dark water
+    hf = np.clip((SEA_BASE - env) / 64, 0, 1) ** 0.8
+    wob = lambda d: 3.0 * np.sin(TAU * (xs / 150.0 - ph) + d) * hf
+    y1 = env + 2 + 30 * hf + wob(1)
+    y2 = y1 + 20 * hf ** 1.5 + wob(2)
+    y3 = np.minimum(y2 + 7 + 11 * hf + wob(3), SEA_SD - 6)
+    c.flat(body, CYAN, pts=False)
+    for yb, col in ((y1, CYAN_D), (y2, HULL_HI), (y3, HULL)):
+        c.flat(body * below(yb), col, pts=False)
+    c.flat(foam, IVORY, IVORY_D, off=(3.5, 4.5), pts=False)
+    # brush highlights, born short, lengthening as they slide along their band
+    for bi, (yb, col, segs) in enumerate((((env + y1) / 2 + 2, IVORY, ((170, 250), (690, 740), (780, 840))),
+                                          ((y1 + y2) / 2, CYAN, ((60, 170), (420, 520), (700, 780), (900, 990))),
+                                          ((y2 + y3) / 2, HULL_HI, ((120, 260), (500, 640), (780, 940))))):
+        yb = np.minimum(yb, SEA_SD - 9)
+        for ox in (0, SEA_DW, 2 * SEA_DW):
+            for si, (a, b) in enumerate(segs):
+                u = (ph + 0.27 * si + 0.4 * bi) % 1.0
+                ln = (b - a) * (0.3 + 0.9 * np.sin(np.pi * u))
+                mid = ox + (a + b) / 2 + (u - 0.5) * 50
+                sel = (xs >= mid - ln / 2) & (xs <= mid + ln / 2)
+                if sel.sum() > 5: c.paint_line(np.stack([xs[sel], yb[sel]], 1), 3.4, col, taper=(12, 16), jitter=0.3)
+    for mask, w in ((foam, 3.4), (body, 6.0)):
+        for run in _edge_runs(mask, c.W, c.H):
+            c.line(run, w * s, taper=None, smooth=False, jitter=0.5, press=0.06, rough=False)
+    # spray thrown ahead of each big lip
+    for ox in (0, SEA_DW, 2 * SEA_DW):
+        for xc0, h, wb, wf, p in SEA_FRONT:
+            if h < 80: continue
+            peak = float(np.interp(xc0 + ox, xs, env))
+            for i, (dx, dy, r) in enumerate(((58, -2, 5.0), (74, 10, 3.6), (40, -14, 3.4))):
+                u = (ph + p + i * 0.37) % 1.0
+                rr = r * (0.4 + 0.7 * np.sin(np.pi * u) ** 0.7)
+                px = xc0 + ox + dx + (u - 0.5) * 18
+                py = max(peak + dy - 10 * np.sin(np.pi * u) + 9 * u, rr + 6)
+                if rr > 1.8: c.shape(c.disc(px, py, rr), IVORY, w=2.6)
+    return sea_solid(sea_tile(c.out(drop=None, margin=0)), 'sea-strip', f)
 
-    def yline(x):
-        th = TAU * (x - t * L) / L
-        thw = th + 0.50 * np.sin(th)                                           # crests lean the way they travel
-        g = np.clip(0.5 + 0.5 * np.cos(thw), 0, 1) ** 1.5
-        return 40 - 13.5 * env(x) * g - 2.4 * np.sin(TAU * 3 * x / W + TAU * t)
 
-    y = yline(xs)
-    lay = {k: Image.new('L', (W * ss, H * ss), 0) for k in ('body', 'band', 'cyan', 'hi', 'ink', 'foamd', 'foam')}
-    d = {k: ImageDraw.Draw(v) for k, v in lay.items()}
-    P = lambda pts: [(float(a) * ss, float(b) * ss) for a, b in pts]
-    line = lambda k, pts, w: d[k].line(P(pts), fill=255, width=max(1, int(round(w * ss))), joint='curve')
-    disc = lambda k, x, yy, r: d[k].ellipse([(x - r) * ss, (yy - r) * ss, (x + r) * ss, (yy + r) * ss], fill=255)
+def sea_swell_frame(f, n=8):
+    from gen_fx import _edge_runs
+    ph = f / n
+    c = Fr(3 * SEA_TW, SEA_TH, up=SEA_UP, seed=7400 + f, line=5)
+    s, W3 = c.s, 3 * SEA_DW
+    xs = np.arange(-20, W3 + 21, 2.0)
+    env = sea_envelope(xs, ph, SEA_BACK, SWELL_BASE, breathe=0.08, concave=0)
+    below = lambda y: c.M(np.vstack([np.stack([xs, y], 1), [(W3 + 40, SEA_DH + 40), (-40, SEA_DH + 40)]]))
+    body = below(env)
+    c.flat(body, SWELL_HI, pts=False)
+    c.flat(body * below(env + 16 + 3 * np.sin(TAU * (xs / 120.0 + ph))), SWELL, pts=False)
+    c.flat(body * below(np.minimum(env + 44, SEA_SD - 8)), HULL, pts=False)
+    # a thin line of foam along each swell's top, and a lit streak sliding down its back
+    for ox in (0, SEA_DW, 2 * SEA_DW):
+        for xc0, h, wb, wf, p in SEA_BACK:
+            sel = (xs >= xc0 + ox - wb * 0.55) & (xs <= xc0 + ox + wf * 0.25)
+            c.paint_line(np.stack([xs[sel], env[sel] + 4.5], 1), 3.0, SWELL_FOAM, taper=(14, 20), jitter=0.3)
+            u = (ph + p) % 1.0
+            mid, ln = xc0 + ox - wb * 0.2 + (u - 0.5) * 40, 40 * np.sin(np.pi * u) + 10
+            sel = (xs >= mid - ln / 2) & (xs <= mid + ln / 2)
+            if sel.sum() > 5: c.paint_line(np.stack([xs[sel], env[sel] + 13], 1), 2.6, SWELL_HI, taper=(10, 12), jitter=0.3)
+    for run in _edge_runs(body, c.W, c.H):
+        c.line(run, 4.2 * s, taper=None, smooth=False, jitter=0.5, press=0.06, rough=False)
+    return sea_solid(sea_tile(c.out(drop=None, margin=0)), 'sea-swell', f)
 
-    def cap(k, pts, w):
-        line(k, pts, w)
-        for q in (pts[0], pts[-1]): disc(k, q[0], q[1], w / 2)
 
-    d['body'].polygon(P(np.vstack([np.stack([xs, y], 1), [(W + 90, H + 10), (-90, H + 10)]])), fill=255)
-    band = 8.0 + 6.0 * np.clip((40 - y) / 13, 0, 1.2)                           # the lit top of the water, deeper under crests
-    d['band'].polygon(P(np.vstack([np.stack([xs, y], 1), np.stack([xs, y + band], 1)[::-1]])), fill=255)
-    for k in range(-2, 11):
-        xc = t * L + k * L                                                     # a crest
-        e = float(env(xc % W))
-        # cyan light sliding down the back of each wave, ivory glint on its face
-        a, b = xc - L * (0.50 + 0.10 * e), xc - L * 0.16
-        sel = (xs >= a) & (xs <= b)
-        if sel.sum() > 3: cap('cyan', np.stack([xs[sel], y[sel] + 4.6], 1), 2.2)
-        a, b = xc + L * 0.10, xc + L * (0.16 + 0.16 * e)
-        sel = (xs >= a) & (xs <= b)
-        if sel.sum() > 3 and e > 0.7: cap('hi', np.stack([xs[sel], y[sel] + 4.4], 1), 2.0)
-    for i, (x0, yy, ln) in enumerate(((38, 55, 30), (150, 58, 22), (236, 54, 34), (330, 58, 20), (408, 55, 30), (486, 58, 18))):
-        l2 = ln * (0.55 + 0.45 * np.sin(TAU * t + i * 2.3)); xm = x0 + 7 * np.sin(TAU * t + i * 1.4)
-        if l2 > 6:
-            for off in (-W, 0, W): cap('band', [(xm + off - l2 / 2, yy), (xm + off + l2 / 2, yy)], 1.8)
-    line('ink', np.stack([xs, y + 0.2 * np.sin(xs * 0.37 + f)], 1), 3.2)
-    # foam caps: only the waves passing through the tall part of the swell break
-    for k in range(8):
-        xc = (t * L + k * L) % W
-        e = float(env(xc))
-        st = np.clip((e - 0.86) / 0.24, 0, 1)                                  # how much it is breaking
-        if st <= 0.02: continue
-        blobs = [(-9.0, 2.6), (-4.0, 3.6), (1.5, 4.4), (6.5, 3.4), (10.5, 2.4)]
-        for j, (dx, r) in enumerate(blobs):
-            r2 = r * (0.35 + 0.65 * st) * (1 + 0.12 * np.sin(TAU * t * 2 + j))
-            x = xc + dx * (0.6 + 0.4 * st) + 2.0
-            yy = float(yline(np.array([x]))[0]) - r2 * 0.25
-            for off in (-W, 0, W):
-                disc('ink', x + off, yy, r2 + 1.5); disc('foamd', x + off, yy, r2); disc('foam', x + off - 0.8, yy - 0.9, r2 * 0.80)
-        if st > 0.45:                                                           # spray thrown ahead of the lip
-            for j, (dx, dy, r) in enumerate(((17, -6, 1.7), (22, -1, 1.2), (13, -11, 1.3))):
-                u = (t * 2 + j * 0.37) % 1.0
-                x, yy = xc + dx + 5 * u, float(yline(np.array([xc + dx]))[0]) + dy - 9 * np.sin(np.pi * u) * st
-                rr = r * st * (1 - 0.5 * u)
-                for off in (-W, 0, W):
-                    disc('ink', x + off, yy, rr + 1.1); disc('foam', x + off, yy, rr)
-    A = {k: np.asarray(v.resize((W, H), Image.BOX), np.float32) / 255 for k, v in lay.items()}
-    rgb = np.zeros((H, W, 3), np.float32); al = np.zeros((H, W), np.float32)
-    for m, col in ((A['body'], HULL), (A['band'] * A['body'], HULL_HI), (A['cyan'] * A['body'], CYAN), (A['hi'] * A['body'], IVORY),
-                   (A['ink'], INK), (A['foamd'], IVORY_D), (A['foam'], IVORY)):
-        rgb = rgb * (1 - m[..., None]) + hexc(col) * m[..., None]; al = al * (1 - m) + m
-    img = np.array(to_image(rgb, al, 1))
-    assert (img[SEA_S:, :, 3] == 255).all() and (np.abs(img[SEA_S:, :, :3].astype(int) - (hexc(HULL) * 255).round()) <= 1).all(), 'sea-strip not solid below S'
-    img[SEA_S:, :, :3] = (hexc(HULL) * 255).round().astype(np.uint8); img[SEA_S:, :, 3] = 255
-    return Image.fromarray(img, 'RGBA')
+def sea_preview(front, back, name):
+    """both rows over the chart colour with the dock below, two tiles wide, the swell offset as the app drifts it"""
+    W, H = SEA_TW * 2, SEA_TH + 40
+    im = Image.new('RGBA', (W + 2 * SEA_TW, H), SEA)
+    for t in range(3):
+        im.alpha_composite(back, (t * SEA_TW + 170, 0))
+    for t in range(4):
+        im.alpha_composite(front, (t * SEA_TW, 0))
+    im = im.crop((SEA_TW, 0, SEA_TW + W, H))
+    im.alpha_composite(Image.new('RGBA', (W, H - SEA_S), HULL), (0, SEA_S))
+    im.save(os.path.join(PREV, name))
 
 
 @sprite('sea-strip')
 def sea_strip():
     frames = [sea_strip_frame(f) for f in range(8)]
-    pack('sea-strip', frames, fps=8, bleed=True, cols=2, meta={'solidFrom': SEA_S}, colours=COLOURS.get('sea-strip'))
+    pack('sea-strip', frames, fps=8, bleed=True, cols=2, meta={'solidFrom': SEA_S})
+    swell = [sea_swell_frame(f) for f in range(8)]
+    pack('sea-swell', swell, fps=8, bleed=True, cols=2, meta={'solidFrom': SEA_S})
     if PREV:
-        W, H = frames[0].size
-        sh = Image.new('RGB', (W * 2, (H + 4) * 8), SEA)
-        for i, fr in enumerate(frames):
-            for k in (0, 1): sh.paste(over(fr, SEA if i % 2 else '#1D3763'), (k * W, i * (H + 4)))
-        sh.save(os.path.join(PREV, 'sea-strip-tiled.png'))
-        z = Image.new('RGB', (W, H * 2 + 4), PARCH)
-        z.paste(over(frames[0], PARCH).crop((W - 128, 0, W, H)), (0, 0)); z.paste(over(frames[0], PARCH).crop((0, 0, 128, H)), (128, 0))
-        z.paste(over(frames[4], PARCH).crop((W - 128, 0, W, H)), (0, H + 4)); z.paste(over(frames[4], PARCH).crop((0, 0, 128, H)), (128, H + 4))
-        z.crop((0, 0, 256, H * 2 + 4)).resize((256 * 4, (H * 2 + 4) * 4), Image.NEAREST).save(os.path.join(PREV, 'sea-strip-seam.png'))
+        sea_preview(frames[0], swell[0], 'sea-tiled.png')
 
 
 # =============================================================================================== wave-crest
