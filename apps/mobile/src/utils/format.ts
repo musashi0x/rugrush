@@ -31,3 +31,17 @@ export function truncateMiddle(value: string, head = 6, tail = 6): string {
   if (value.length <= head + tail + 3) return value;
   return `${value.slice(0, head)}...${value.slice(-tail)}`;
 }
+
+/** A Solana address shortened for display, such as `So1111...1112`. */
+export function truncateAddress(address: string, head = 6, tail = 4): string {
+  if (address.length <= head + tail + 2) return address;
+  return `${address.slice(0, head)}...${address.slice(-tail)}`;
+}
+
+/**
+ * What to call a player on the board: their .skr name when they have one, otherwise their
+ * short address. A name is not proof of identity, so screens show the address next to it.
+ */
+export function playerLabel(player: { wallet_address: string; skr_name?: string | null }): string {
+  return player.skr_name || truncateAddress(player.wallet_address, 5, 4);
+}

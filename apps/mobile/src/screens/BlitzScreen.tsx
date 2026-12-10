@@ -51,6 +51,7 @@ import {
   formatMovePct,
   formatSol,
   pctChange,
+  truncateAddress,
   truncateMiddle,
 } from '../utils/format';
 import type {
@@ -128,11 +129,6 @@ export function evaluateBlitzCountdownTick(params: {
     shouldStopTimer,
     shouldAutoSettle,
   };
-}
-
-function truncateAddress(address: string): string {
-  if (address.length <= 12) return address;
-  return `${address.slice(0, 6)}...${address.slice(-4)}`;
 }
 
 function BlitzScreenContent({

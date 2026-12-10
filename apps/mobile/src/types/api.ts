@@ -7,6 +7,8 @@ export interface UserProfile {
   current_streak: number;
   best_streak: number;
   total_points: number;
+  /** Primary .skr name of the wallet. Display only: it does not prove identity. */
+  skr_name?: string | null;
 }
 
 export interface BlitzToken {
@@ -34,6 +36,7 @@ export interface LeaderboardEntry {
   best_streak: number;
   wins: number;
   losses: number;
+  skr_name?: string | null;
 }
 
 export interface AuthNonceRequest {

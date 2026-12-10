@@ -13,7 +13,8 @@ import {
 } from '../hooks/useMwaAuth';
 import { FAUCET_URL } from '../services/errors';
 import { pirateTheme } from '../theme/pirateTheme';
-import { formatSol } from '../utils/format';
+import { isSeekerDevice } from '../utils/device';
+import { formatSol, truncateAddress } from '../utils/format';
 import { SOLANA_CONSTANTS } from '../config/env';
 
 const CONNECT_PHASE_LABEL = {
@@ -25,11 +26,6 @@ const CONNECT_PHASE_LABEL = {
 
 export interface ConnectScreenProps {
   auth?: UseMwaAuthReturn;
-}
-
-function truncateWallet(address: string): string {
-  if (address.length <= 12) return address;
-  return `${address.slice(0, 6)}...${address.slice(-6)}`;
 }
 
 function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
@@ -79,7 +75,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
               <Image source={sealArt} fadeDuration={0} style={styles.seal} />
               <Text style={styles.posterKicker}>Captain</Text>
               <Text style={styles.posterWallet} numberOfLines={1} adjustsFontSizeToFit>
-                {truncateWallet(walletAddress)}
+                {user.skr_name || truncateAddress(walletAddress, 6, 6)}
               </Text>
               {/* Selectable so it can be long-pressed and copied into the faucet */}
               <Text
@@ -147,32 +143,39 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
         <View style={styles.settings}>
           <SettingRow
             title="Seeker perks"
-            detail="Genesis Token holders earn double points and a free X-ray each session."
+            detail={
+              isSeekerDevice()
+                ? 'Seeker detected. Genesis Token holders earn double points and a free X-ray each session.'
+                : 'Genesis Token holders earn double points and a free X-ray each session.'
+            }
             trailing={
               <Text style={[styles.rowValue, hasSeekerSgt && styles.rowValueOn]}>
                 {hasSeekerSgt ? '2× on' : 'Off'}
               </Text>
             }
           />
-          <SettingRow
-            title="Devnet perk override"
-            detail="Switches the Seeker perks on for testing."
-            trailing={
-              <Switch
-                value={debugSgtEnabled}
-                onValueChange={(val) => void toggleDebugSgt(val)}
-                disabled={isTogglingSgt}
-                trackColor={{
-                  false: pirateTheme.colors.hullHighlight,
-                  true: pirateTheme.colors.seekerHakiViolet,
-                }}
-                thumbColor={
-                  debugSgtEnabled ? pirateTheme.colors.treasureGold : pirateTheme.colors.slate
-                }
-                accessibilityLabel="Devnet perk override"
-              />
-            }
-          />
+          {/* Development builds only: the deployed API refuses this override */}
+          {__DEV__ ? (
+            <SettingRow
+              title="Devnet perk override"
+              detail="Switches the Seeker perks on for testing."
+              trailing={
+                <Switch
+                  value={debugSgtEnabled}
+                  onValueChange={(val) => void toggleDebugSgt(val)}
+                  disabled={isTogglingSgt}
+                  trackColor={{
+                    false: pirateTheme.colors.hullHighlight,
+                    true: pirateTheme.colors.seekerHakiViolet,
+                  }}
+                  thumbColor={
+                    debugSgtEnabled ? pirateTheme.colors.treasureGold : pirateTheme.colors.slate
+                  }
+                  accessibilityLabel="Devnet perk override"
+                />
+              }
+            />
+          ) : null}
           <SettingRow
             title="Get Devnet SOL"
             detail={

@@ -13,6 +13,7 @@ import { apiClient } from '../services/apiClient';
 import { describeError } from '../services/errors';
 import { pirateTheme } from '../theme/pirateTheme';
 import type { LeaderboardEntry } from '../types/api';
+import { playerLabel } from '../utils/format';
 
 export interface LeaderboardScreenProps {
   auth?: UseMwaAuthReturn;
@@ -52,16 +53,22 @@ function Podium({
               { transform: [{ rotate: PODIUM_TILT[slot] }] },
             ]}
             accessible
-            accessibilityLabel={`Rank ${entry.rank}, ${truncateLeaderboardWallet(
-              entry.wallet_address,
-            )}, ${entry.total_points} points${isMe ? ', you' : ''}`}
+            accessibilityLabel={`Rank ${entry.rank}, ${playerLabel(entry)}, ${
+              entry.total_points
+            } points${isMe ? ', you' : ''}`}
           >
             <Image source={pinArt} fadeDuration={0} style={styles.podiumPin} />
             <Text style={styles.podiumKicker}>{isMe ? 'YOU' : 'WANTED'}</Text>
             <Text style={[styles.podiumRank, first && styles.podiumRankFirst]}>{entry.rank}</Text>
-            <Text style={styles.podiumWallet} numberOfLines={1}>
-              {truncateLeaderboardWallet(entry.wallet_address)}
+            <Text style={styles.podiumWallet} numberOfLines={1} ellipsizeMode="middle">
+              {playerLabel(entry)}
             </Text>
+            {/* A .skr name is a label, not proof of who this is: the address stays visible */}
+            {entry.skr_name ? (
+              <Text style={styles.podiumAddress} numberOfLines={1}>
+                {truncateLeaderboardWallet(entry.wallet_address)}
+              </Text>
+            ) : null}
             <View style={styles.podiumRule} />
             <Text style={styles.podiumPoints}>{entry.total_points}</Text>
             <Text style={styles.podiumMeta}>
@@ -80,20 +87,21 @@ function LedgerEntry({ entry, isCaller }: { entry: LeaderboardEntry; isCaller: b
     <View
       style={[styles.entry, isCaller && styles.entryCaller]}
       accessible
-      accessibilityLabel={`Rank ${entry.rank}, ${truncateLeaderboardWallet(
-        entry.wallet_address,
-      )}, ${entry.total_points} points${isCaller ? ', you' : ''}`}
+      accessibilityLabel={`Rank ${entry.rank}, ${playerLabel(entry)}, ${
+        entry.total_points
+      } points${isCaller ? ', you' : ''}`}
     >
       <Text style={styles.entryRank}>{entry.rank}</Text>
       <View style={styles.entryWho}>
         <View style={styles.entryNameRow}>
-          <Text style={styles.entryWallet}>
-            {truncateLeaderboardWallet(entry.wallet_address)}
+          <Text style={styles.entryWallet} numberOfLines={1} ellipsizeMode="middle">
+            {playerLabel(entry)}
           </Text>
           {entry.has_seeker_sgt === 1 ? <Text style={styles.entrySgt}>2×</Text> : null}
           {isCaller ? <Text style={styles.entryYou}>YOU</Text> : null}
         </View>
-        <Text style={styles.entryMeta}>
+        <Text style={styles.entryMeta} numberOfLines={1}>
+          {entry.skr_name ? `${truncateLeaderboardWallet(entry.wallet_address)} · ` : ''}
           {entry.wins}W · {entry.losses}L · best streak {entry.best_streak}
         </Text>
       </View>
@@ -370,9 +378,20 @@ const styles = StyleSheet.create({
   },
   podiumWallet: {
     ...type.mono,
+    // Full width of the poster, so a long .skr name is cut with an ellipsis inside its edges
+    alignSelf: 'stretch',
+    paddingHorizontal: 6,
+    textAlign: 'center',
     fontSize: 13,
     lineHeight: 16,
     color: colors.ink,
+  },
+  podiumAddress: {
+    ...type.mono,
+    fontSize: 10,
+    lineHeight: 13,
+    color: colors.ink,
+    opacity: 0.6,
   },
   podiumRule: {
     alignSelf: 'stretch',

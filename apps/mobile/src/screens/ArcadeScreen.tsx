@@ -24,7 +24,7 @@ import {
 import { describeError } from '../services/errors';
 import { serverNow } from '../services/serverClock';
 import { pirateTheme } from '../theme/pirateTheme';
-import { formatMovePct } from '../utils/format';
+import { formatMovePct, truncateAddress } from '../utils/format';
 import type {
   ArcadeGuessResponse,
   ArcadeRoundResponse,
@@ -87,11 +87,6 @@ export interface ArcadeScreenProps {
   auth?: UseMwaAuthReturn;
   onNavigateToConnect?: () => void;
   onNavigateToLeaderboard?: () => void;
-}
-
-function truncateAddress(address: string): string {
-  if (address.length <= 14) return address;
-  return `${address.slice(0, 6)}...${address.slice(-6)}`;
 }
 
 function ArcadeScreenContent({
@@ -508,7 +503,7 @@ function ArcadeScreenContent({
                 ${guessResult.revealed_token.symbol} · {guessResult.revealed_token.name}
               </Text>
               <Text style={styles.verdictAddress}>
-                {truncateAddress(guessResult.revealed_token.address)}
+                {truncateAddress(guessResult.revealed_token.address, 6, 6)}
               </Text>
             </View>
             {lastGuessDirection ? (
