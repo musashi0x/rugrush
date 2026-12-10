@@ -53,7 +53,7 @@ function AppShell() {
   const [selectedTab, setSelectedTab] = useState<AppTab>('arcade');
   const [activeTab, setActiveTab] = useState<AppTab>('arcade');
   const [wipeSeq, setWipeSeq] = useState(0);
-  // The tab change tide: 0 at rest, 1 while the tab bar covers the screen
+  // The tab change tide: 0 to 1 the sea runs up over the screen, 1 to 2 it drains back (both rest)
   const tide = useSharedValue(0);
   const insets = useSafeAreaInsets();
   const auth = useMwaAuthContext();

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  PixelRatio,
   Pressable,
   StyleSheet,
   Text,
@@ -11,69 +12,61 @@ import Animated, {
   Easing,
   cancelAnimation,
   useAnimatedStyle,
-  useDerivedValue,
   useReducedMotion,
   useSharedValue,
   withRepeat,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient, Polygon, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { pirateTheme } from '../theme/pirateTheme';
 import { Sprite, spriteHeight } from './art/Sprite';
-import { SPRITES, type SpriteName, type SpriteSheet } from './art/sprites';
-import {
-  anticipation,
-  barOffset,
-  driftX,
-  iconBob,
-  iconStretch,
-  riseReach,
-  surgeCrest,
-  surgeFrame,
-  surgeHeight,
-  tidePhases,
-} from './art/tideLift';
+import { type SpriteName } from './art/sprites';
+import { driftX, iconBob, iconStretch, lap, swash, washReach } from './art/tideLift';
 
 const { colors, type } = pirateTheme;
-const WAVE_TILE = 256;
-/** One tile of drift takes this long: the near crests move faster than the far swell. */
-const NEAR_DRIFT_MS = 14000;
-const FAR_DRIFT_MS = 23000;
-/** Sea below the dock that is pulled into view as the bar rises, beyond its full reach. */
-const DEEP_EXTRA = 160;
-/** Bubbles keep climbing through the deep water while it is in view. */
-const BUBBLE_LOOP_MS = 4200;
-const BUBBLE_CLIMB = 140;
+/**
+ * One tile of the foam along the water's edge, in dp: a whole number of pixels at every common
+ * density (840 px at 2.625), so the tiles meet without a seam.
+ */
+const FOAM_TILE = 320;
+/** How far the foam's top lies above the dock: the rest of it runs down into the dock's fade. */
+const LIP = 30;
+/** The foam slides slowly along the edge of the water. */
+const FOAM_DRIFT_MS = 9000;
+/** At rest the edge laps up this many dp and back, once every LAP_MS. */
+const LAP_DP = 6;
+const LAP_MS = 3400;
 const PARK_MS = 380;
+/** How far the dock's fill runs on below the bar, in dp. */
+const DOCK_SPILL = 48;
 const ACTIVE_RAISE = 6;
-/** The big wave that rises at the tapped tab: its width on screen, and how it follows a re-tap. */
-const SURGE_WIDTH = 400;
-const SURGE_SLIDE_MS = 260;
-/** The tapped icon rides this far up the big wave's crest (plus a little lift of its own). */
-const RIDE = 0.78;
-const RIDE_EXTRA = 20;
-
-/** Bubbles in the deep water: across (0-1 of the width), down (0-1 of the reach), size, rise. */
-const BUBBLES = [
-  { x: 0.12, y: 0.18, size: 9, rise: 90 },
-  { x: 0.3, y: 0.42, size: 6, rise: 140 },
-  { x: 0.52, y: 0.27, size: 12, rise: 70 },
-  { x: 0.7, y: 0.55, size: 7, rise: 160 },
-  { x: 0.86, y: 0.2, size: 10, rise: 110 },
-  { x: 0.4, y: 0.7, size: 8, rise: 120 },
-  { x: 0.78, y: 0.82, size: 6, rise: 150 },
+/** The foam's mark lies this far below the top of the foam at the water's highest. */
+const LACE_DROP = 4;
+/** The wet sheen the draining water leaves just above itself: how tall, in dp, and its colour. */
+const WET_HEIGHT = 90;
+const WET = '#8FC3EE';
+/**
+ * The body of the running water, from just behind the foam down to the dock: shallow and clear
+ * at the front, deeper behind. Its first stop is exactly the foam drawing's last rows.
+ */
+const WATER = [
+  { offset: 0, color: '#4FAEE3', opacity: 0.62 },
+  { offset: 0.3, color: '#2E86CC', opacity: 0.72 },
+  { offset: 1, color: '#163A6E', opacity: 0.88 },
 ] as const;
-
-/** Sunlight slanting down into the deep water: where it enters (0-1 of the width), how wide. */
-const RAYS = [
-  { x: 0.08, top: 46, bottom: 120 },
-  { x: 0.36, top: 30, bottom: 90 },
-  { x: 0.58, top: 60, bottom: 150 },
-  { x: 0.86, top: 26, bottom: 80 },
+/**
+ * Light on the water's surface, carried up and down with it: where it starts and how long it is
+ * (0-1 of the width), and how far behind the foam it lies, in dp.
+ */
+const STREAKS = [
+  { x: 0.08, length: 0.34, y: 40 },
+  { x: 0.55, length: 0.28, y: 66 },
+  { x: 0.22, length: 0.4, y: 126 },
+  { x: 0.68, length: 0.22, y: 188 },
+  { x: 0.04, length: 0.25, y: 262 },
+  { x: 0.45, length: 0.36, y: 336 },
 ] as const;
-const RAY_LENGTH = 520;
-const RAY_SLANT = 140;
 
 export interface TabSpec<T extends string> {
   id: T;
@@ -87,8 +80,8 @@ export interface TabBarProps<T extends string> {
   onSelect: (tab: T) => void;
   bottomInset: number;
   /**
-   * The tab change tide, 0 at rest to 1 when the bar has risen over the screen: a big wave rears
-   * up at the tapped tab and the whole bar rises under it (see `tidePhases`).
+   * The tab change tide (see `swash`): from 0 to 1 the sea runs up the screen out of the dock,
+   * from 1 to 2 it drains back. 0 and 2 are both rest.
    */
   tide: SharedValue<number>;
   /** Parked out of sight below the screen (the sign-in screen has no tab bar). */
@@ -98,13 +91,12 @@ export interface TabBarProps<T extends string> {
 }
 
 /**
- * The dock is the waterline: two rows of hand-drawn sea drift along its top edge, the near
- * crests faster than the far swell, and the hull colour fills everything beneath. On a tab
- * change a big wave rears up out of the sea right at the tapped tab, carrying its icon up on
- * its crest, and the whole bar, sea and icons, rises with it as one body of water, dragging the
- * deep water up behind it, until the wave towers at the top of the screen; then it all drains
- * back into the dock, the wave sinking as the bar lands. Each icon is a short animation that
- * plays when its tab is chosen.
+ * The dock is the sea and the screen is its beach: a line of hand-drawn foam laps at the dock's
+ * top edge, the shallow water behind it deepening into the hull colour under the icons. On a tab
+ * change that same edge draws back, then washes straight up the screen like a wave running up a
+ * beach, the icons floating up on it; it slows near the top and drains back to the dock, leaving
+ * a mark of foam and a wet sheen on the new screen. Each icon is a short animation that plays
+ * when its tab is chosen.
  */
 export function TabBar<T extends string>({
   tabs,
@@ -119,7 +111,7 @@ export function TabBar<T extends string>({
   const reducedMotion = useReducedMotion();
   // Bumped on every selection so re-selecting after a round trip replays the icon
   const [playSeq, setPlaySeq] = useState(0);
-  // Where the bar sits on the screen: rising `top` dp brings its top edge to the screen's
+  // Where the bar sits on the screen, so the water knows how far it has to run
   const [frame, setFrame] = useState({ top: 0, height: 0 });
   const onLayout = useCallback((event: LayoutChangeEvent) => {
     const { y, height } = event.nativeEvent.layout;
@@ -130,41 +122,22 @@ export function TabBar<T extends string>({
     );
   }, []);
 
-  const strip: SpriteSheet = SPRITES.seaStrip;
-  const stripHeight = spriteHeight('seaStrip', WAVE_TILE);
-  // Rows below `solidFrom` are plain hull colour; tuck them behind the dock itself
-  const solidFrom = strip.meta?.solidFrom ?? strip.frameHeight;
-  const overlap = Math.floor(stripHeight * (1 - solidFrom / strip.frameHeight));
-  const tilesAcross = Math.ceil(width / WAVE_TILE) + 1;
-  // The dock's top edge, from the top of the wave rows
-  const waterline = stripHeight - overlap;
+  const tilesAcross = Math.ceil(width / FOAM_TILE) + 1;
 
-  const lift = useDerivedValue(() => tidePhases(tide.get()).lift);
-  const surge = useDerivedValue(() => tidePhases(tide.get()).surge);
-
-  // Drift clocks, in whole tiles
-  const nearClock = useSharedValue(0);
-  const farClock = useSharedValue(0);
+  // The foam's drift (whole tiles) and the edge's idle lapping (whole laps)
+  const foamClock = useSharedValue(0);
+  const lapClock = useSharedValue(0);
   useEffect(() => {
     if (reducedMotion) return;
-    const drift = (ms: number) =>
+    const loop = (ms: number) =>
       withRepeat(withTiming(1, { duration: ms, easing: Easing.linear }), -1, false);
-    nearClock.set(drift(NEAR_DRIFT_MS));
-    farClock.set(drift(FAR_DRIFT_MS));
+    foamClock.set(loop(FOAM_DRIFT_MS));
+    lapClock.set(loop(LAP_MS));
     return () => {
-      cancelAnimation(nearClock);
-      cancelAnimation(farClock);
+      cancelAnimation(foamClock);
+      cancelAnimation(lapClock);
     };
-  }, [farClock, nearClock, reducedMotion]);
-
-  const bubbleClock = useSharedValue(0);
-  useEffect(() => {
-    if (reducedMotion) return;
-    bubbleClock.set(
-      withRepeat(withTiming(1, { duration: BUBBLE_LOOP_MS, easing: Easing.linear }), -1, false),
-    );
-    return () => cancelAnimation(bubbleClock);
-  }, [bubbleClock, reducedMotion]);
+  }, [foamClock, lapClock, reducedMotion]);
 
   // Parked below the screen while hidden, a little further than the bar is tall
   const rest = useSharedValue(hidden ? 2000 : 0);
@@ -175,68 +148,35 @@ export function TabBar<T extends string>({
     );
   }, [frame.height, hidden, reducedMotion, rest]);
 
-  // The big wave: its waterline on the dock's top edge, its crest over the tapped tab
-  const surgeSheet: SpriteSheet = SPRITES.tideSurge;
-  const surgeScale = SURGE_WIDTH / surgeSheet.frameWidth;
-  const ride = {
-    count: surgeSheet.frames,
-    low: surgeSheet.meta?.crestLow ?? 0,
-    high: surgeSheet.meta?.crestHigh ?? 0,
-    scale: surgeScale,
-  };
-  // The bar rises until the wave, at its full height, towers at the top of the screen
-  const reach = riseReach(frame.top, ride.high * surgeScale - waterline);
-  const barStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateY: barOffset(lift.get(), reach, rest.get()) + anticipation(tide.get()) },
-    ],
+  const barStyle = useAnimatedStyle(() => ({ transform: [{ translateY: rest.get() }] }));
+
+  // The water: its edge is the bar's top edge at rest and runs up to just short of the top of
+  // the screen (from wherever the bar is parked); the body behind it always reaches back under
+  // the dock
+  const foamHeight = spriteHeight('swashFront', FOAM_TILE);
+  const travel = washReach(frame.top);
+  const bodyHeight = travel + frame.height + 48;
+  const sheetStyle = useAnimatedStyle(() => {
+    const { front, dip } = swash(tide.get());
+    const lapping = LAP_DP * lap(lapClock.get()) * (1 - front);
+    return { transform: [{ translateY: -front * (travel + rest.get()) + dip - lapping }] };
+  });
+  // Moved by whole pixels: at a fraction of one, each tile's edge is blended half away
+  const pixel = PixelRatio.get();
+  const foamStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: Math.round(driftX(foamClock.get(), FOAM_TILE) * pixel) / pixel }],
   }));
-  // The rows only drift: pushed along while the big wave stands still at its tab, they would
-  // slide past its foot and tear it away from the sea it rises out of
-  const nearStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: driftX(nearClock.get(), WAVE_TILE) }],
-  }));
-  const farStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: driftX(farClock.get(), WAVE_TILE) }],
+  const wetStyle = useAnimatedStyle(() => ({ opacity: swash(tide.get()).wet }));
+  // The mark the water leaves where it stopped: still, under the water until it drains off it
+  const laceStyle = useAnimatedStyle(() => ({
+    opacity: swash(tide.get()).lace,
+    transform: [{ translateY: LACE_DROP - (travel + rest.get()) }],
   }));
 
   const tappedIndex = Math.max(
     0,
     tabs.findIndex((tab) => tab.id === selected),
   );
-  const deepHeight = reach + DEEP_EXTRA;
-
-  const surgeTop =
-    waterline - (surgeSheet.meta?.solidFrom ?? surgeSheet.frameHeight) * surgeScale;
-  const surgeAnchor = (surgeSheet.meta?.anchorX ?? surgeSheet.frameWidth / 2) * surgeScale;
-  // Stretching the drawing pivots on its waterline: from the middle of the sprite, this far down
-  const surgeHeightDp = spriteHeight('tideSurge', SURGE_WIDTH);
-  const surgePivot = (surgeSheet.meta?.solidFrom ?? surgeSheet.frameHeight) * surgeScale - surgeHeightDp / 2;
-  const tabCentre = (width * (tappedIndex + 0.5)) / Math.max(1, tabs.length);
-  const surgeX = useSharedValue(tabCentre);
-  useEffect(() => {
-    // Re-tapped while the wave is up: it runs over to the new tab instead of jumping
-    surgeX.set(
-      surge.get() > 0.02 ? withTiming(tabCentre, { duration: SURGE_SLIDE_MS }) : tabCentre,
-    );
-  }, [surge, surgeX, tabCentre]);
-  const surgeStyle = useAnimatedStyle(() => {
-    const s = surge.get();
-    // Between two drawings, stretch the one shown to the crest the wave has really reached, so
-    // the wave climbs smoothly while the drawings change underneath
-    const drawn = surgeCrest(surgeFrame(s, ride.count), ride.count, ride.low, ride.high);
-    const reached = surgeHeight(s, ride.count, ride.low, ride.high);
-    const stretch = Math.min(1.6, Math.max(0.6, reached / Math.max(1, drawn)));
-    return {
-      opacity: s > 0.01 ? 1 : 0,
-      transform: [
-        { translateX: surgeX.get() - surgeAnchor },
-        { translateY: surgePivot },
-        { scaleY: stretch },
-        { translateY: -surgePivot },
-      ],
-    };
-  });
 
   return (
     <Animated.View
@@ -246,22 +186,95 @@ export function TabBar<T extends string>({
       importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={hidden}
     >
-      <View pointerEvents="none" style={{ height: stripHeight, marginBottom: -overlap }}>
-        <Animated.View style={[styles.row, farStyle]}>
-          <Sprite name="seaSwell" width={WAVE_TILE} repeatX={tilesAcross} />
-        </Animated.View>
-        {/* Behind the near crests, so its foot always disappears into the sea */}
-        <Animated.View style={[styles.row, { top: surgeTop }, surgeStyle]}>
-          <Sprite name="tideSurge" width={SURGE_WIDTH} scrub={surge} />
-        </Animated.View>
-        <Animated.View style={[styles.row, nearStyle]}>
-          <Sprite name="seaStrip" width={WAVE_TILE} repeatX={tilesAcross} />
-        </Animated.View>
-      </View>
+      {travel > 0 ? (
+        <>
+          {/* The foam left on the screen as the water drains */}
+          <Animated.View pointerEvents="none" style={[styles.row, laceStyle]}>
+            <Sprite name="swashLace" width={FOAM_TILE} repeatX={tilesAcross} />
+          </Animated.View>
+          {/* The water itself, behind the dock. It swallows touches, so nothing on the screen
+              under it can be pressed blind */}
+          <Animated.View
+            style={[styles.sheet, { top: 0, height: foamHeight + bodyHeight }, sheetStyle]}
+          >
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.wet, { top: -WET_HEIGHT, height: WET_HEIGHT }, wetStyle]}
+            >
+              <Svg width={width} height={WET_HEIGHT}>
+                <Defs>
+                  <LinearGradient id="tabWet" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0" stopColor={WET} stopOpacity={0} />
+                    <Stop offset="1" stopColor={WET} stopOpacity={0.24} />
+                  </LinearGradient>
+                </Defs>
+                <Rect x={0} y={0} width={width} height={WET_HEIGHT} fill="url(#tabWet)" />
+                <Rect
+                  x={0}
+                  y={WET_HEIGHT * 0.72}
+                  width={width}
+                  height={1.5}
+                  fill={colors.ivory}
+                  opacity={0.16}
+                />
+              </Svg>
+            </Animated.View>
+            <View pointerEvents="none" style={{ marginTop: foamHeight - 1 }}>
+              <Svg width={width} height={bodyHeight}>
+                <Defs>
+                  <LinearGradient id="tabWater" x1="0" y1="0" x2="0" y2="1">
+                    {WATER.map((stop) => (
+                      <Stop
+                        key={stop.offset}
+                        offset={stop.offset}
+                        stopColor={stop.color}
+                        stopOpacity={stop.opacity}
+                      />
+                    ))}
+                  </LinearGradient>
+                </Defs>
+                <Rect x={0} y={0} width={width} height={bodyHeight} fill="url(#tabWater)" />
+                {STREAKS.map((streak, index) => (
+                  <Rect
+                    key={index}
+                    x={streak.x * width}
+                    y={streak.y}
+                    width={streak.length * width}
+                    height={2}
+                    rx={1}
+                    fill={colors.ivory}
+                    opacity={0.14}
+                  />
+                ))}
+              </Svg>
+            </View>
+            <Animated.View pointerEvents="none" style={[styles.row, foamStyle]}>
+              <Sprite name="swashFront" width={FOAM_TILE} repeatX={tilesAcross} />
+            </Animated.View>
+          </Animated.View>
+        </>
+      ) : null}
+      {/* Where the foam lies at rest, above the dock */}
+      <View pointerEvents="none" style={{ height: LIP }} />
       <View
         style={[styles.dock, { paddingBottom: Math.max(bottomInset, 6) }]}
         accessibilityRole="tablist"
       >
+        {/* The shallow water behind the foam deepening into the hull colour under the icons */}
+        <View pointerEvents="none" style={styles.dockFill}>
+          <Svg width="100%" height="100%">
+            <Defs>
+              <LinearGradient id="tabDock" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor={colors.pirateHull} stopOpacity={0} />
+                <Stop offset="0.45" stopColor={colors.pirateHull} stopOpacity={0.94} />
+                <Stop offset="1" stopColor={colors.pirateHull} stopOpacity={1} />
+              </LinearGradient>
+            </Defs>
+            <Rect x={0} y={0} width="100%" height="100%" fill="url(#tabDock)" />
+          </Svg>
+        </View>
+        {/* ...and on past the bottom of the bar, so none of the water behind shows below it */}
+        <View pointerEvents="none" style={styles.dockSpill} />
         {tabs.map((tab, index) => {
           const active = tab.id === selected;
           return (
@@ -273,9 +286,6 @@ export function TabBar<T extends string>({
               active={active}
               playSeq={playSeq}
               tide={tide}
-              lift={lift}
-              surge={surge}
-              ride={ride}
               badgeColor={badge && badge.tab === tab.id ? badge.color : null}
               onPress={() => {
                 if (active) return;
@@ -286,47 +296,6 @@ export function TabBar<T extends string>({
           );
         })}
       </View>
-      {/* The deep water the bar drags up behind it; out of sight below the screen at rest. It
-          swallows touches so nothing on the hidden screen underneath can be pressed blind */}
-      {reach > 0 ? (
-        <View style={[styles.deep, { height: deepHeight }]}>
-          <Svg width={width} height={deepHeight}>
-            <Defs>
-              <LinearGradient id="tabDeep" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor={colors.pirateHull} />
-                <Stop offset="0.55" stopColor="#0F2142" />
-                <Stop offset="1" stopColor={colors.abyssalSea} />
-              </LinearGradient>
-              <LinearGradient id="tabRay" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor={colors.ivory} stopOpacity={0.09} />
-                <Stop offset="1" stopColor={colors.ivory} stopOpacity={0} />
-              </LinearGradient>
-            </Defs>
-            <Rect x={0} y={0} width={width} height={deepHeight} fill="url(#tabDeep)" />
-            {RAYS.map((ray, index) => {
-              const x = ray.x * width;
-              return (
-                <Polygon
-                  key={index}
-                  points={`${x},0 ${x + ray.top},0 ${x + RAY_SLANT + ray.bottom},${RAY_LENGTH} ${x + RAY_SLANT},${RAY_LENGTH}`}
-                  fill="url(#tabRay)"
-                />
-              );
-            })}
-          </Svg>
-          {BUBBLES.map((bubble, index) => (
-            <Bubble
-              key={index}
-              bubble={bubble}
-              phase={index / BUBBLES.length}
-              clock={bubbleClock}
-              lift={lift}
-              width={width}
-              reach={reach}
-            />
-          ))}
-        </View>
-      ) : null}
     </Animated.View>
   );
 }
@@ -338,9 +307,6 @@ function TabButton<T extends string>({
   active,
   playSeq,
   tide,
-  lift,
-  surge,
-  ride,
   badgeColor,
   onPress,
 }: {
@@ -350,30 +316,22 @@ function TabButton<T extends string>({
   active: boolean;
   playSeq: number;
   tide: Readonly<SharedValue<number>>;
-  lift: Readonly<SharedValue<number>>;
-  surge: Readonly<SharedValue<number>>;
-  /** The big wave's drawings: how many, their crest heights (sprite px) and the px-to-dp scale. */
-  ride: { count: number; low: number; high: number; scale: number };
   badgeColor: string | null;
   onPress: () => void;
 }) {
-  // The tapped icon rides up on the big wave's crest; the others are flung up by the surge and
-  // tipped away from it. The chosen icon rests a little higher, up into the waves
+  // The icons float up on the water rushing out of the dock, the tapped one highest, the others
+  // tipped away from it; the tapped one is squashed as the sea draws back and stretched as it
+  // shoots out. The chosen icon rests a little higher, up into the waves
   const raised = active ? ACTIVE_RAISE : 0;
-  const riding = index === tappedIndex;
+  const tapped = index === tappedIndex;
   const bobStyle = useAnimatedStyle(() => {
-    const { y, tilt } = iconBob(lift.get(), index, tappedIndex);
-    if (!riding) {
+    const t = tide.get();
+    const { y, tilt } = iconBob(swash(t).front, index, tappedIndex);
+    if (!tapped) {
       return { transform: [{ translateY: y - raised }, { rotate: `${tilt}deg` }] };
     }
-    // Riding the crest: squashed as the sea gathers itself, stretched as it is flung up
-    const s = surge.get();
-    const crest = surgeHeight(s, ride.count, ride.low, ride.high);
-    const up = (crest - ride.low) * ride.scale * RIDE + RIDE_EXTRA * Math.min(1, Math.max(0, s));
-    const { sx, sy } = iconStretch(tide.get());
-    return {
-      transform: [{ translateY: y - raised - up }, { scaleX: sx }, { scaleY: sy }],
-    };
+    const { sx, sy } = iconStretch(t);
+    return { transform: [{ translateY: y - raised }, { scaleX: sx }, { scaleY: sy }] };
   });
   return (
     <Pressable
@@ -397,50 +355,6 @@ function TabButton<T extends string>({
   );
 }
 
-function Bubble({
-  bubble,
-  phase,
-  clock,
-  lift,
-  width,
-  reach,
-}: {
-  bubble: (typeof BUBBLES)[number];
-  phase: number;
-  clock: Readonly<SharedValue<number>>;
-  lift: Readonly<SharedValue<number>>;
-  width: number;
-  reach: number;
-}) {
-  // Bubbles climb a little faster than the water carrying them, and keep climbing on their own,
-  // swelling in and popping out of sight at the top of each climb
-  const style = useAnimatedStyle(() => {
-    const u = (clock.get() + phase) % 1;
-    return {
-      opacity: Math.sin(Math.PI * u),
-      transform: [
-        { translateY: -Math.max(0, lift.get()) * bubble.rise - u * BUBBLE_CLIMB },
-        { translateX: Math.sin(u * 2 * Math.PI * 1.5 + phase * 6) * 4 },
-      ],
-    };
-  });
-  return (
-    <Animated.View
-      style={[
-        styles.bubble,
-        {
-          left: bubble.x * width - bubble.size / 2,
-          top: 24 + bubble.y * reach,
-          width: bubble.size,
-          height: bubble.size,
-          borderRadius: bubble.size / 2,
-        },
-        style,
-      ]}
-    />
-  );
-}
-
 const styles = StyleSheet.create({
   // Hidden: out of the layout, so the screen above takes the whole height
   parked: {
@@ -456,8 +370,22 @@ const styles = StyleSheet.create({
   },
   dock: {
     flexDirection: 'row',
-    backgroundColor: colors.pirateHull,
     paddingTop: 2,
+  },
+  dockFill: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  dockSpill: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: -DOCK_SPILL,
+    height: DOCK_SPILL,
+    backgroundColor: colors.pirateHull,
   },
   tab: {
     flex: 1,
@@ -493,18 +421,15 @@ const styles = StyleSheet.create({
   labelActive: {
     color: colors.treasureGold,
   },
-  // Tucked 2 dp under the dock so no sub-pixel seam opens between them
-  deep: {
+  // The running water and the foam it leaves: behind the sea rows, under the dock at rest
+  sheet: {
     position: 'absolute',
     left: 0,
     right: 0,
-    top: '100%',
-    marginTop: -2,
   },
-  bubble: {
+  wet: {
     position: 'absolute',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,249,236,0.55)',
-    backgroundColor: 'rgba(255,249,236,0.08)',
+    left: 0,
+    right: 0,
   },
 });

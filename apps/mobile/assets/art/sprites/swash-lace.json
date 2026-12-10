@@ -1,0 +1,12 @@
+{
+  "name": "swash-lace",
+  "file": "swash-lace.png",
+  "frameWidth": 512,
+  "frameHeight": 112,
+  "columns": 1,
+  "rows": 1,
+  "frames": 1,
+  "fps": 1,
+  "loop": true,
+  "loopFrom": 0
+}

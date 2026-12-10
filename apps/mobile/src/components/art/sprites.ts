@@ -40,11 +40,12 @@ import shipRideSheet from '../../../assets/art/sprites/ship-ride.png';
 import spyglassScanSheet from '../../../assets/art/sprites/spyglass-scan.png';
 import stampDumpSheet from '../../../assets/art/sprites/stamp-dump.png';
 import stampPumpSheet from '../../../assets/art/sprites/stamp-pump.png';
+import swashFrontSheet from '../../../assets/art/sprites/swash-front.png';
+import swashLaceSheet from '../../../assets/art/sprites/swash-lace.png';
 import tabArcadeSheet from '../../../assets/art/sprites/tab-arcade.png';
 import tabBlitzSheet from '../../../assets/art/sprites/tab-blitz.png';
 import tabBountiesSheet from '../../../assets/art/sprites/tab-bounties.png';
 import tabCrewSheet from '../../../assets/art/sprites/tab-crew.png';
-import tideSurgeSheet from '../../../assets/art/sprites/tide-surge.png';
 import waveCrestSheet from '../../../assets/art/sprites/wave-crest.png';
 
 export interface SpriteSheet {
@@ -105,11 +106,12 @@ export const SPRITES = {
   spyglassScan: { source: spyglassScanSheet, frameWidth: 96, frameHeight: 96, columns: 3, rows: 3, frames: 8, fps: 8, loop: true, loopFrom: 0 },
   stampDump: { source: stampDumpSheet, frameWidth: 480, frameHeight: 240, columns: 2, rows: 4, frames: 8, fps: 24, loop: false, loopFrom: 0 },
   stampPump: { source: stampPumpSheet, frameWidth: 480, frameHeight: 240, columns: 2, rows: 4, frames: 8, fps: 24, loop: false, loopFrom: 0 },
+  swashFront: { source: swashFrontSheet, frameWidth: 512, frameHeight: 128, columns: 2, rows: 3, frames: 6, fps: 10, loop: true, loopFrom: 0, meta: { waterFrom: 120 } },
+  swashLace: { source: swashLaceSheet, frameWidth: 512, frameHeight: 112, columns: 1, rows: 1, frames: 1, fps: 1, loop: true, loopFrom: 0 },
   tabArcade: { source: tabArcadeSheet, frameWidth: 120, frameHeight: 120, columns: 3, rows: 4, frames: 10, fps: 15, loop: false, loopFrom: 0 },
   tabBlitz: { source: tabBlitzSheet, frameWidth: 120, frameHeight: 120, columns: 3, rows: 4, frames: 10, fps: 15, loop: false, loopFrom: 0 },
   tabBounties: { source: tabBountiesSheet, frameWidth: 120, frameHeight: 120, columns: 3, rows: 4, frames: 10, fps: 15, loop: false, loopFrom: 0 },
   tabCrew: { source: tabCrewSheet, frameWidth: 120, frameHeight: 120, columns: 3, rows: 4, frames: 10, fps: 15, loop: false, loopFrom: 0 },
-  tideSurge: { source: tideSurgeSheet, frameWidth: 640, frameHeight: 460, columns: 3, rows: 4, frames: 10, fps: 0, loop: false, loopFrom: 0, meta: { solidFrom: 450, anchorX: 280, crestLow: 8, crestHigh: 349 } },
   waveCrest: { source: waveCrestSheet, frameWidth: 540, frameHeight: 350, columns: 2, rows: 3, frames: 6, fps: 12, loop: true, loopFrom: 0, meta: { solidFrom: 300 } },
 } as const satisfies Record<string, SpriteSheet>;
 

@@ -15,7 +15,7 @@ Sprites (-> assets/art/sprites/<name>.png + .json)
     fog, fog-clear                                    240 x 360 sea fog column and its dispersal
     wave-crest                                        540 x 350 screen-wipe wave (bleed, solidFrom)
     sea-strip, sea-swell                              512 x 104 tab-bar sea, near crests / far swell (bleed, solidFrom)
-    tide-surge                                        640 x 460 the big wave at the tapped tab, growth frames (scrubbed)
+    swash-front, swash-lace                           512 x 128 / 112 tab-change water: foam edge, the mark it leaves (bleed)
 Statics (-> assets/art/)
     bg-seachart.png, rope.png, rope-burnt.png, pin.png, seal-verified.png
 
@@ -1322,107 +1322,192 @@ def sea_strip():
         sea_preview(frames[0], swell[0], 'sea-tiled.png')
 
 
-# =============================================================================================== tide-surge
-# The big wave that rises at the tapped tab, as growth frames the app scrubs: a swell swells out of the
-# waterline, steepens, and pitches a curling lip (foam fingers, curl lines, spray). It stands behind the
-# tab bar's near crests, so its foot is always hidden by them. Frame k's crest is linear in k.
-SURGE_W, SURGE_H, SURGE_UP, SURGE_N = 640, 460, 2, 10
-SURGE_S = 450                                                                 # rows >= this are solid HULL; lines up with the dock's top
-SURGE_PEAK_X = 560                                                            # design units (the frame centre is 640)
-SURGE_H_MAX = 700                                                             # design units of water above S at the last frame
+# =============================================================================================== swash
+# A tab change washes the sea straight up the screen like a wave running up a beach, and drains it back.
+# `swash-front` is the leading edge of that water as a tileable row: a bubbly band of white foam, water showing
+# through its holes, breaking up behind into a lace over the first of the translucent shallow water. Its last
+# rows are exactly WASH at WASH_A, which the app continues below it as the body of the water. `swash-lace` is
+# the net of foam the water leaves on the screen as it drains. The front boils in place; the app drifts both.
+SW_TW, SW_TH, SW_UP = 512, 128, 2
+SW_DW, SW_DH = SW_TW * SW_UP, SW_TH * SW_UP
+LACE_TW, LACE_TH = 512, 112
+WASH, WASH_A = '#4FAEE3', 0.62                                                # the app's water starts with exactly this
+WASH_HI, FOAM_T = '#9EDCF8', '#D6EEFA'                                        # lit shallow water; foam thinning out
 
 
-def surge_frame(k, n=SURGE_N):
-    """-> (frame, crest height in px above S)"""
+def tile_mid(img, tw, k=14):
+    """middle tile of a three-tile canvas, its last columns faded into the columns before it (in premultiplied
+    colour, so transparent neighbours do not grey the seam)"""
+    A = np.asarray(img).astype(np.float32) / 255
+    P = np.dstack([A[..., :3] * A[..., 3:], A[..., 3:]])
+    mid = P[:, tw:2 * tw].copy()
+    ramp = np.linspace(0, 1, k)[None, :, None]
+    mid[:, tw - k:] = mid[:, tw - k:] * (1 - ramp) + P[:, tw - k:tw] * ramp
+    a = mid[..., 3:]
+    rgb = np.where(a > 1e-4, mid[..., :3] / np.maximum(a, 1e-4), 0)
+    out = np.rint(np.dstack([np.clip(rgb, 0, 1), a]) * 255).astype(np.uint8)
+    out[out[..., 3] == 0] = 0
+    return out
+
+
+def swash_edge(x):
+    return 54 + 12 * np.sin(TAU * x / SW_DW * 2 + 0.7) + 6 * np.sin(TAU * x / SW_DW * 5 + 2.1) + 3 * np.sin(TAU * x / SW_DW * 11 + 0.3)
+
+
+def swash_band(x):
+    return 58 + 14 * np.sin(TAU * x / SW_DW * 3 + 1.3) + 7 * np.sin(TAU * x / SW_DW * 7 + 0.4)
+
+
+def lace_field(W, H, s, ph, seed, kmax=9, n=34):
+    """a wavy field that repeats every tile; its zero lines are a net of foam lace"""
+    r = np.random.default_rng(seed)
+    xx = np.arange(W, dtype=np.float32)[None, :] / s
+    yy = np.arange(H, dtype=np.float32)[:, None] / s
+    out = np.zeros((H, W), np.float32)
+    for _ in range(n):
+        kx = int(r.integers(1, kmax + 1)) * int(r.choice([-1, 1]))
+        ky, a, p, sp = r.uniform(0.009, 0.062), r.uniform(0.4, 1.0), r.uniform(0, TAU), r.uniform(-3, 3)
+        out += a * np.cos(TAU * kx * xx / SW_DW + TAU * ky * yy + p + 0.35 * np.sin(TAU * ph + sp))
+    return out / np.sqrt(n / 2)
+
+
+def swash_layout(seed=76):
+    """one tile's foam, the same in every frame (the frames only breathe it)"""
+    r = np.random.default_rng(seed)
+    edge, x = [], 0.0
+    while x < SW_DW:
+        rad = r.uniform(12, 25)
+        edge.append((x, rad, r.uniform(-7, 7), r.uniform(0, 1), r.uniform(0, 1)))
+        x += rad * r.uniform(1.05, 1.5)
+    holes = [(r.uniform(0, SW_DW), r.uniform(0, 1), r.uniform(5, 14), r.uniform(3, 7), r.uniform(0, 1)) for _ in range(30)]
+    tails = [(r.uniform(0, SW_DW), r.uniform(14, 34), r.uniform(8, 20), r.uniform(0, 1)) for _ in range(22)]
+    return edge, holes, tails
+
+
+def swash_front_frame(f, n=6):
     from gen_fx import _edge_runs
-    g = k / (n - 1)
-    c = Fr(SURGE_W, SURGE_H, up=SURGE_UP, seed=7600 + k, line=5.5)
-    s, W, Hd, SD, PX = c.s, SURGE_W * SURGE_UP, SURGE_H * SURGE_UP, SURGE_S * SURGE_UP, SURGE_PEAK_X
-    xs = np.arange(-20, W + 21, 2.0)
-    h = 14 + (SURGE_H_MAX - 14) * g
-    wb, wf = 470 + 40 * g, 420 - 40 * g
-    back = np.cos(np.pi / 2 * np.clip((PX - xs) / wb, 0, 1)) ** (1.6 - 0.6 * g)      # the shoulder fills out
-    face = (1 - np.clip((xs - PX) / wf, 0, 1)) ** (1.3 + 0.7 * g)                   # hollow under the lip
-    env = SD - h * np.where(xs < PX, back, face) - 3
-    env = env + 6 * np.sin(TAU * xs / 260 + k * 0.7) * np.clip((SD - env) / 200, 0, 1)   # a ripple riding the back
-    below = lambda y: c.M(np.vstack([np.stack([xs, y], 1), [(W + 40, Hd + 40), (-40, Hd + 40)]]))
-    body = below(env)
-    foam = np.zeros_like(body)
-    peak_y = float(np.interp(PX, xs, env))
-    lip = float(smoothstep(0.3, 1.0, g))
-    P = tip = None
-    if lip > 0.02:
-        ks = 0.3 + 1.25 * lip
-        P = (claw_pts(0.15 + 0.5 * g, 0.0) - (452, 92)) * ks + (PX - 6, peak_y + 4)
-        foam = np.maximum(foam, c.M(_closed_spline(P, 12)))
-        tip = P[6]
-        # smaller claws curling off the lip's edge: the foam's fingers
-        for fi, (t0, fk) in enumerate(((4, 0.42), (5, 0.34), (3, 0.30))):
-            if lip < 0.45 + 0.1 * fi: continue
-            Q = (claw_pts(0.4 + 0.5 * g + 0.2 * fi, 0.2) - (452, 92)) * ks * fk + P[t0] - (14 * ks * fk, 10 * ks * fk)
-            foam = np.maximum(foam, c.M(_closed_spline(Q, 12)))
-    # foam heads climbing the back into the lip
-    m, x0 = 6, PX - wb * 0.55
-    for j in range(m):
-        u = (j + 0.6 * g) / m
-        r = (4 + 24 * u) * (0.3 + 0.7 * g) * float(smoothstep(0.0, 1.2 / m, u))
-        x = x0 + (PX - x0) * u
-        if r > 2: foam = np.maximum(foam, c.M(c.disc(x, float(np.interp(x, xs, env)) + r * 0.2, r)))
-    if tip is not None and lip > 0.4:                                          # drips from the tip
-        for o, rr in ((0.0, 16), (0.45, 11)):
-            u = (g * 1.7 + o) % 1.0
-            foam = np.maximum(foam, c.M(c.disc(tip[0] - 4 - 12 * u, tip[1] + 8 + 40 * u + 70 * u * u, rr * lip * (1 - 0.5 * u))))
-    body = np.maximum(body, foam)
-    lh = np.clip(SD - env, 0, None)
-    thick = np.clip(lh * 0.05, 0, 26) * (1 + 0.35 * np.abs(np.sin(np.pi * (xs - k * 9) / 26)))
-    foam = np.maximum(foam, body * (1 - below(env + thick)))
-    # bright face, darkening with depth in proportion to the water's height
-    wob = lambda d: 6 * np.sin(TAU * (xs / 300.0 - g * 0.6) + d) * np.clip(lh / 150, 0, 1)
-    y1 = env + 6 + 0.26 * lh + wob(1)
-    y2 = env + 10 + 0.50 * lh + wob(2)
-    y3 = np.minimum(env + 14 + 0.74 * lh + wob(3), SD - 8)
-    c.flat(body, CYAN, pts=False)
-    for yb, col in ((y1, CYAN_D), (y2, HULL_HI), (y3, HULL)):
-        c.flat(body * below(yb), col, pts=False)
-    c.flat(foam, IVORY, IVORY_D, off=(5, 6), pts=False)
-    for bi, (yb, col, segs) in enumerate((((env + y1) / 2 + 3, IVORY, ((300, 420), (600, 660))),
-                                          ((y1 + y2) / 2, CYAN, ((180, 330), (420, 560), (640, 720))),
-                                          ((y2 + y3) / 2, HULL_HI, ((240, 420), (520, 700))))):
-        yb = np.minimum(yb, SD - 12)
-        for si, (a, b) in enumerate(segs):
-            u = (g * 0.8 + 0.3 * si + 0.4 * bi) % 1.0
-            ln = (b - a) * (0.35 + 0.8 * np.sin(np.pi * u))
-            mid = (a + b) / 2 + (u - 0.5) * 60
-            sel = (xs >= mid - ln / 2) & (xs <= mid + ln / 2) & (lh > 30)
-            if sel.sum() > 5: c.paint_line(np.stack([xs[sel], yb[sel]], 1), 5, col, taper=(16, 22), jitter=0.3)
-    for mask, w in ((foam, 3.6), (body, 6.0)):
-        for run in _edge_runs(mask, c.W, c.H):
-            c.line(run, w * s, taper=None, smooth=False, jitter=0.5, press=0.06, rough=False)
-    if P is not None and lip > 0.35:                                           # curl lines inside the lip
-        L = _closed_spline(P, 12)
-        cen = L.mean(0)
-        for shrink, a0, a1 in ((0.72, 0.08, 0.42), (0.5, 0.12, 0.34)):
-            seg = (cen + (L - cen) * shrink)[int(a0 * len(L)):int(a1 * len(L))]
-            if len(seg) > 4: c.line(seg * s, 2.6 * s * min(1.0, lip * 1.4), taper=(10 * s, 14 * s), smooth=True, jitter=0.4, rough=False)
-    if lip > 0.2:                                                              # spray thrown up and ahead of the lip
-        for i, (dx, dy, r) in enumerate(((120, -40, 9), (170, 10, 7), (80, -80, 7), (210, -30, 5), (40, -110, 5), (240, 40, 4))):
-            u = (g * 1.3 + i * 0.29) % 1.0
-            rr = r * lip * (0.5 + 0.6 * np.sin(np.pi * u) ** 0.7)
-            px = PX + dx + (u - 0.5) * 40
-            py = max(peak_y + dy - 30 * np.sin(np.pi * u) + 20 * u, rr + 10)
-            if rr > 2.2: c.shape(c.disc(px, py, rr), IVORY, w=3.2)
-    img = np.array(c.out(drop=None, margin=0))
-    # below S the wave is behind the dock: plain hull colour
-    img[SURGE_S:, :, :3] = (hexc(HULL) * 255).round().astype(np.uint8); img[SURGE_S:, :, 3] = 255
-    return Image.fromarray(img, 'RGBA'), (SD - peak_y) / SURGE_UP
+    ph = f / n
+    edge, holes, tails = swash_layout()
+    c = Fr(3 * SW_TW, SW_TH, up=SW_UP, seed=7600 + f, line=4)
+    s, W3, H = c.s, 3 * SW_DW, SW_DH
+    xs = np.arange(-20, W3 + 21, 2.0)
+    below = lambda y: c.M(np.vstack([np.stack([xs, y], 1), [(W3 + 40, H + 40), (-40, H + 40)]]))
+    back_xs = swash_edge(xs) + swash_band(xs)
+    # the foam: a band whose leading edge is a row of bubbles and whose back breaks into hanging tongues
+    foam = below(swash_edge(xs) + 6) * (1 - below(back_xs))
+    for ox in (0, SW_DW, 2 * SW_DW):
+        for x0, rad, dy, p1, p2 in edge:
+            x, rr = x0 + ox, rad * (1 + 0.12 * np.sin(TAU * (ph + p1)))
+            foam = np.maximum(foam, c.M(c.disc(x, swash_edge(x) + dy + 2.5 * np.sin(TAU * (ph + p2)), rr, rr * 0.86)))
+        for x0, rx, ry, p in tails:
+            x = x0 + ox + 4 * np.sin(TAU * (ph + p))
+            y = swash_edge(x) + swash_band(x) - 2
+            foam = np.maximum(foam, c.M(c.disc(x, y + ry * 0.4, rx * (1 + 0.1 * np.sin(TAU * (ph + p))), ry)))
+    hole = np.zeros_like(foam)
+    for ox in (0, SW_DW, 2 * SW_DW):
+        for x0, at, rx, ry, p in holes:
+            u = np.sin(TAU * (ph + p))
+            if rx * (1 + 0.25 * u) < 4: continue
+            x = x0 + ox + 3 * u
+            y = swash_edge(x) + 20 + at * (swash_band(x) - 30) + 1.5 * np.cos(TAU * (ph + p))
+            hole = np.maximum(hole, c.M(c.disc(x, y, rx * (1 + 0.25 * u), ry * (1 + 0.2 * u))))
+    foam = foam * (1 - hole)
+    c.flat(foam, IVORY, IVORY_D, off=(2.5, 4.0), pts=False)
+    c.flat(foam * below(back_xs - 16 + 4 * np.sin(TAU * (xs / 90 + ph))), FOAM_T, pts=False)
+    for run in _edge_runs(foam, c.W, c.H):
+        c.line(run, 3.0 * s, taper=None, smooth=False, jitter=0.5, press=0.06, rough=False)
+    # the lace behind it, thinning with distance from the foam
+    yy = np.arange(c.H, dtype=np.float32)[:, None] / s
+    cols = np.arange(c.W) / s
+    back = (swash_edge(cols) + swash_band(cols))[None, :]
+    F = lace_field(c.W, c.H, s, ph, 77)
+    reach = smoothstep(back - 6, back + 6, yy) * (1 - smoothstep(back + 40, H - 26, yy))
+    width = 0.10 + 0.10 * (1 - smoothstep(back, back + 70, yy))
+    lace = smoothstep(0.35, 0.6, (1 - smoothstep(width * 0.6, width, np.abs(F))) * reach * (1 - foam))
+    c.flat(lace, FOAM_T, pts=False)
+    c.flat(lace * (1 - smoothstep(back + 10, back + 34, yy)), IVORY, pts=False)
+    # the water under it all: translucent, lit just behind the foam, settling to WASH at the bottom
+    top = (swash_edge(cols) + 8)[None, :]
+    wet = smoothstep(top - 2, top + 4, yy)
+    k = smoothstep(back, H - 30, yy)
+    col = hexc(WASH_HI) * (1 - k[..., None]) + hexc(WASH) * k[..., None]
+    alpha = (0.72 * (1 - k) + WASH_A * k) * wet
+    sheen = np.zeros_like(alpha)
+    for i, (y0, x0, ln) in enumerate(((214, 140, 220), (226, 620, 260), (206, 900, 160), (232, 330, 140))):
+        u = (ph + 0.3 * i) % 1.0
+        for ox in (0, SW_DW, 2 * SW_DW):
+            mid = x0 + ox + (u - 0.5) * 60
+            seg = np.clip(1 - np.abs(cols - mid) / (ln * (0.4 + 0.6 * np.sin(np.pi * u)) / 2), 0, 1) ** 0.6
+            sheen = np.maximum(sheen, seg[None, :] * np.exp(-((yy - y0) / 1.8) ** 2))
+    sheen *= yy < H - 16
+    col = col * (1 - 0.6 * sheen[..., None]) + hexc(WASH_HI) * 0.6 * sheen[..., None]
+    # a soft wet shadow just ahead of the foam, on the screen it is running over
+    sh = blur(shift(foam, 0, -6 * s), 5 * s) * (1 - foam) * (1 - wet) * 0.28
+    img = tile_mid(c.out(drop=None, margin=0, under=(col * alpha[..., None] + hexc(INK) * sh[..., None], alpha + sh)), SW_TW)
+    img[-8:, :, :3] = (hexc(WASH) * 255).round().astype(np.uint8)
+    img[-8:, :, 3] = int(round(WASH_A * 255))
+    return Image.fromarray(img, 'RGBA')
 
 
-@sprite('tide-surge')
-def tide_surge():
-    out = [surge_frame(k) for k in range(SURGE_N)]
-    frames, crest = [f for f, _ in out], [h for _, h in out]
-    pack('tide-surge', frames, fps=0, loop=False, bleed=True, cols=3,
-         meta={'solidFrom': SURGE_S, 'anchorX': SURGE_PEAK_X // SURGE_UP, 'crestLow': round(crest[0]), 'crestHigh': round(crest[-1])})
+def swash_lace_frame():
+    """the high-water mark: a thin wavy line of foam where the water stopped, a lace hanging below it that
+    thins out towards the water, and a few stray bubbles"""
+    c = Fr(3 * LACE_TW, LACE_TH, up=SW_UP, seed=7700, line=3)
+    s, W3, H = c.s, 3 * SW_DW, LACE_TH * SW_UP
+    xs = np.arange(-20, W3 + 21, 2.0)
+    mark = lambda x: 22 + 0.6 * (swash_edge(x) - 54)                         # follows the foam's own edge
+    cols = np.arange(c.W) / s
+    yy = np.arange(c.H, dtype=np.float32)[:, None] / s
+    top = mark(cols)[None, :]
+    F = lace_field(c.W, c.H, s, 0.0, 91, kmax=11, n=40)
+    depth = (yy - top) / (H - 24 - top)
+    dense = smoothstep(-0.02, 0.06, depth) * (1 - smoothstep(0.25, 0.95, depth))
+    width = 0.05 + 0.09 * (1 - smoothstep(0.0, 0.8, depth))
+    c.flat(smoothstep(0.4, 0.6, (1 - smoothstep(width * 0.55, width, np.abs(F))) * dense), IVORY, pts=False)
+    # the mark itself, broken here and there
+    r = np.random.default_rng(93)
+    x = -40.0
+    while x < W3:
+        ln = r.uniform(90, 260)
+        seg = xs[(xs >= x) & (xs <= x + ln)]
+        if len(seg) > 6:
+            c.paint_line(np.stack([seg, mark(seg) + 1.5 * np.sin(seg / 23)], 1), r.uniform(2.6, 3.8), IVORY, taper=(14, 22), jitter=0.4)
+        x += ln + r.uniform(16, 70)
+    for _ in range(22):
+        bx, rad = r.uniform(0, SW_DW), r.uniform(2.5, 5.5)
+        for ox in (0, SW_DW, 2 * SW_DW):
+            by = mark(bx + ox) + r.uniform(6, 60) if ox == 0 else by
+            c.flat(c.disc(bx + ox, by, rad, rad * 0.8), IVORY)
+    return Image.fromarray(tile_mid(c.out(drop=None, margin=0), LACE_TW), 'RGBA')
+
+
+def swash_preview(front, lace, name):
+    """two tiles wide over the dark screen and over parchment, the app's water continuing below the front"""
+    W = SW_TW * 2
+    rows = []
+    for bg in (SEA, PARCH):
+        im = Image.new('RGBA', (W, LACE_TH + SW_TH + 120), bg)
+        for t in range(2):
+            im.alpha_composite(lace, (t * SW_TW, 0))
+            im.alpha_composite(front, (t * SW_TW, LACE_TH))
+        water = Image.new('RGBA', (W, 120), tuple(int(v) for v in (hexc(WASH) * 255).round()) + (int(round(WASH_A * 255)),))
+        im.alpha_composite(water, (0, LACE_TH + SW_TH))
+        rows.append(im)
+    sheet = Image.new('RGBA', (W, sum(r.size[1] for r in rows)))
+    y = 0
+    for r in rows:
+        sheet.paste(r, (0, y)); y += r.size[1]
+    sheet.save(os.path.join(PREV, name))
+
+
+@sprite('swash')
+def swash():
+    frames = [swash_front_frame(f) for f in range(6)]
+    pack('swash-front', frames, fps=10, bleed=True, cols=2, meta={'waterFrom': SW_TH - 8})
+    lace = swash_lace_frame()
+    pack('swash-lace', [lace], fps=1, bleed=True)
+    if PREV:
+        swash_preview(frames[0], lace, 'swash.png')
 
 
 # =============================================================================================== wave-crest

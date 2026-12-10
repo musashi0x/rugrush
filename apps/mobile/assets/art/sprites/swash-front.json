@@ -1,0 +1,15 @@
+{
+  "name": "swash-front",
+  "file": "swash-front.png",
+  "frameWidth": 512,
+  "frameHeight": 128,
+  "columns": 2,
+  "rows": 3,
+  "frames": 6,
+  "fps": 10,
+  "loop": true,
+  "loopFrom": 0,
+  "meta": {
+    "waterFrom": 120
+  }
+}
