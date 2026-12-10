@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Image,
   StyleSheet,
   Text,
   View,
+  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -34,15 +35,37 @@ export function WantedPosterFrame({
   style,
   contentStyle,
 }: WantedPosterFrameProps) {
+  const [frameSize, setFrameSize] = useState({ width: 340, height: 500 });
+
+  const onFrameLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    if (width > 0 && height > 0) {
+      setFrameSize((prev) =>
+        Math.abs(prev.width - width) > 2 || Math.abs(prev.height - height) > 2
+          ? { width, height }
+          : prev,
+      );
+    }
+  }, []);
+
+  // poster-wanted.png (640x900) places its inner double sepia border at x=40 (6.25%) and corner
+  // brackets to x=54 (8.44%), y=40..54 (4.5..6%). Proportional insets guarantee content never
+  // crosses the drawn frame at any mobile, tablet, or desktop web aspect ratio.
+  const safeInsets: ViewStyle = {
+    paddingHorizontal: Math.max(20, Math.round(frameSize.width * 0.092)),
+    paddingTop: Math.max(18, Math.round(frameSize.height * 0.056)),
+    paddingBottom: Math.max(20, Math.round(frameSize.height * 0.068)),
+  };
+
   return (
-    <View style={[styles.frameRoot, style]}>
+    <View style={[styles.frameRoot, style]} onLayout={onFrameLayout}>
       <Image
         source={ART_WANTED.posterSheet}
         fadeDuration={0}
         resizeMode="stretch"
-        style={[StyleSheet.absoluteFill, styles.sheetImage, dimmed && styles.sheetDimmed]}
+        style={[StyleSheet.absoluteFill, styles.fullImage, dimmed && styles.sheetDimmed]}
       />
-      <View style={[styles.frameContent, contentStyle]}>{children}</View>
+      <View style={[styles.frameContent, safeInsets, contentStyle]}>{children}</View>
       {showPin ? <Image source={ART_WANTED.pin} fadeDuration={0} style={styles.pin} /> : null}
     </View>
   );
@@ -105,7 +128,7 @@ export function BlitzWantedPoster({
             source={ART_WANTED.mugshotBg}
             fadeDuration={0}
             resizeMode="cover"
-            style={StyleSheet.absoluteFill}
+            style={[StyleSheet.absoluteFill, styles.fullImage]}
           />
           <TokenMugshot token={token} compact={compact} />
         </View>
@@ -327,7 +350,7 @@ const styles = StyleSheet.create({
     flex: 1,
     position: 'relative',
   },
-  sheetImage: {
+  fullImage: {
     width: '100%',
     height: '100%',
   },
@@ -336,9 +359,6 @@ const styles = StyleSheet.create({
   },
   frameContent: {
     flex: 1,
-    paddingHorizontal: 24,
-    paddingTop: 22,
-    paddingBottom: 20,
   },
   pin: {
     position: 'absolute',
@@ -350,14 +370,10 @@ const styles = StyleSheet.create({
 
   // ---- Blitz One Piece poster layout
   blitzContent: {
-    paddingHorizontal: 30,
-    paddingTop: 26,
-    paddingBottom: 24,
+    justifyContent: 'space-between',
   },
   blitzContentCompact: {
-    paddingHorizontal: 26,
-    paddingTop: 22,
-    paddingBottom: 20,
+    justifyContent: 'space-between',
   },
   masthead: {
     alignItems: 'center',
@@ -392,17 +408,17 @@ const styles = StyleSheet.create({
   // ---- Mugshot portrait frame
   mugshotOuter: {
     flex: 1,
-    minHeight: 74,
-    maxHeight: 170,
+    minHeight: 78,
+    maxHeight: 250,
     borderWidth: 2.5,
     borderColor: colors.sepiaInk,
     backgroundColor: colors.parchmentEdge,
     padding: 3,
-    marginBottom: 5,
+    marginBottom: 6,
   },
   mugshotOuterCompact: {
     minHeight: 62,
-    maxHeight: 122,
+    maxHeight: 140,
     marginBottom: 4,
   },
   mugshotInner: {

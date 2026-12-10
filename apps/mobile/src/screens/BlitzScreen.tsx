@@ -820,7 +820,12 @@ function BlitzScreenContent({
   const deckLocked = isPlacingBet || Boolean(pendingWager);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const scrollWidth = Math.min(windowWidth - 24, 430);
-  const deckWidth = Math.max(260, windowWidth - 44);
+  // Keep authentic vertical One Piece bounty-poster proportions across phone, tablet, and desktop web
+  const availableDeckHeight = Math.max(360, windowHeight - 280);
+  const deckWidth = Math.max(
+    260,
+    Math.min(windowWidth - 40, Math.round(availableDeckHeight * 0.72), 420),
+  );
   // Short phones tighten poster spacing while keeping the One Piece mugshot visible
   const roomy = windowHeight >= 740;
 
@@ -940,7 +945,7 @@ function BlitzScreenContent({
         </View>
       ) : currentToken ? (
         <View style={styles.stage}>
-          <View style={styles.deck}>
+          <View style={[styles.deck, { width: deckWidth }]}>
             {/* Deep stack sheet peeking from the back */}
             <View style={[styles.posterGhost, styles.posterGhostBack]} />
 
@@ -1343,7 +1348,7 @@ const styles = StyleSheet.create({
   // ---- deck
   deck: {
     flex: 1,
-    marginHorizontal: 20,
+    alignSelf: 'center',
     marginTop: 8,
     marginBottom: 8,
   },
@@ -1372,6 +1377,9 @@ const styles = StyleSheet.create({
   utilityRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
     paddingHorizontal: 20,
     marginBottom: 8,
   },
@@ -1382,6 +1390,9 @@ const styles = StyleSheet.create({
     color: colors.ivory,
   },
   actionDock: {
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
     paddingHorizontal: 16,
   },
 

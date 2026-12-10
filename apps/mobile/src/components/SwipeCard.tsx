@@ -12,6 +12,7 @@ import {
   Dimensions,
   StyleSheet,
   View,
+  useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -36,9 +37,8 @@ import { SPRITES, type SpriteSheet } from './art/sprites';
 
 const STAMP_WIDTH = 190;
 
-const SCREEN_WIDTH = Dimensions.get('window').width;
-export const SWIPE_THRESHOLD = Math.min(125, Math.round(SCREEN_WIDTH * 0.28));
-const OFFSCREEN_DISTANCE = Math.round(SCREEN_WIDTH * 1.38);
+const INITIAL_SCREEN_WIDTH = Dimensions.get('window').width;
+export const SWIPE_THRESHOLD = Math.min(125, Math.round(INITIAL_SCREEN_WIDTH * 0.28));
 
 export function resolveSwipeDirection(
   translationX: number,
@@ -95,6 +95,9 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
   ref,
 ) {
   const reducedMotion = useReducedMotion();
+  const { width: windowWidth } = useWindowDimensions();
+  const offscreenDistance = Math.round(Math.max(windowWidth, 390) * 1.15);
+  const rotateSpan = Math.min(windowWidth, 460) * 0.65;
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
   const extraRotate = useSharedValue(0);
@@ -240,7 +243,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
           withSequence(
             withTiming(side * 16, { duration: 85 }),
             withTiming(
-              side * OFFSCREEN_DISTANCE,
+              side * offscreenDistance,
               { duration: 210, easing: Easing.in(Easing.cubic) },
               (finished) => {
                 if (finished) {
@@ -310,7 +313,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
           withSequence(
             withTiming(-side * 14, { duration: liftMs, easing: Easing.out(Easing.quad) }),
             withTiming(
-              side * OFFSCREEN_DISTANCE * 1.12,
+              side * offscreenDistance * 1.12,
               { duration: flyMs, easing: Easing.in(Easing.cubic) },
               (finished) => {
                 if (finished) {
@@ -334,6 +337,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
       handleCommit,
       isCommitted,
       notifyLaunch,
+      offscreenDistance,
       reducedMotion,
       snapToCenter,
       translateX,
@@ -392,7 +396,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
             isCommitted.set(true);
             runOnJS(notifyLaunch)(decision);
             const side = decision === 'PUMP' ? 1 : -1;
-            const targetX = side * OFFSCREEN_DISTANCE;
+            const targetX = side * offscreenDistance;
             if (dragProgress) {
               dragProgress.set(withTiming(1, { duration: 210, easing: Easing.out(Easing.cubic) }));
             }
@@ -423,6 +427,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
       isCommitted,
       lastCrossedDirection,
       notifyLaunch,
+      offscreenDistance,
       threshold,
       translateX,
       translateY,
@@ -434,7 +439,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
     const rotateDeg =
       interpolate(
         translateX.value,
-        [-SCREEN_WIDTH * 0.65, 0, SCREEN_WIDTH * 0.65],
+        [-rotateSpan, 0, rotateSpan],
         [-14, 0, 14],
         Extrapolation.CLAMP,
       ) + extraRotate.value;

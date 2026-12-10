@@ -389,11 +389,13 @@ const styles = StyleSheet.create({
 
   // ---- captain poster
   poster: {
-    marginHorizontal: 20,
+    width: '90%',
+    maxWidth: 440,
+    alignSelf: 'center',
     marginTop: 14,
-    paddingHorizontal: 24,
-    paddingTop: 22,
-    paddingBottom: 18,
+    paddingHorizontal: 34,
+    paddingTop: 26,
+    paddingBottom: 22,
     position: 'relative',
     transform: [{ rotate: '-0.8deg' }],
   },
@@ -553,8 +555,10 @@ const styles = StyleSheet.create({
 
   // ---- settings list
   settings: {
+    width: '90%',
+    maxWidth: 460,
+    alignSelf: 'center',
     marginTop: 22,
-    marginHorizontal: 20,
     borderRadius: 16,
     backgroundColor: 'rgba(19, 39, 74, 0.86)',
     borderWidth: 1.5,

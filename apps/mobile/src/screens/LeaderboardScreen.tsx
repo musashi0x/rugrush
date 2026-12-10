@@ -338,6 +338,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 10,
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
     paddingHorizontal: 18,
     paddingTop: 16,
     paddingBottom: 22,
@@ -347,9 +350,9 @@ const styles = StyleSheet.create({
   },
   podiumPoster: {
     alignItems: 'center',
-    paddingTop: 18,
-    paddingBottom: 14,
-    paddingHorizontal: 10,
+    paddingTop: 20,
+    paddingBottom: 16,
+    paddingHorizontal: '10%',
     position: 'relative',
   },
   podiumPosterFirst: {
