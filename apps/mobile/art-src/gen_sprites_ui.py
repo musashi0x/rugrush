@@ -1205,6 +1205,104 @@ def spyglass_scan():
     return emit('spyglass-scan', frames, fps=8)
 
 
+# ================================================================ 14. icon-reload (still when idle, turns while loading)
+def icon_reload():
+    """two fat arrows chasing each other round a ring; eight frames carry them through half a turn, which is one full cycle"""
+    W, N = 96, 8
+    cx, cy = 46.0, 45.5
+    RO, RI, HO, HI, RM = 31.0, 19.5, 39.0, 11.5, 25.2
+    SPAN, HEAD = 112.0, 38.0
+
+    def pol(r, a):
+        t = np.deg2rad(a)
+        return (cx + r * np.cos(t), cy + r * np.sin(t))
+
+    frames = []
+    for i in range(N):
+        c = Fr(W, seed=1900 + i)
+        a0 = -150.0 + 180.0 * i / N
+        for half in (0, 180):
+            b = a0 + half
+            pts = np.vstack([
+                arc(cx, cy, RO, RO, b, b + SPAN, 18),
+                A([pol(HO, b + SPAN - 2), pol(RM, b + SPAN + HEAD), pol(HI, b + SPAN - 2)]),
+                arc(cx, cy, RI, RI, b + SPAN, b, 18),
+                A([pol(RM, b - 7)]),                                                           # tail cut to a blunt point
+            ])
+            c.shape(pts, GOLD, GOLD_D, sharp=True, off=(2.0, 2.6))
+        for a_, b_ in ((200, 246), (20, 60)):                                                  # the lamp stays put while the arrows pass under it
+            c.hl(arc(cx, cy, RO - 3.6, RO - 3.6, a_, b_, 8), c.T * 0.7, taper=(2, 2))
+        frames.append(c.out())
+    return emit('icon-reload', frames, fps=12)
+
+
+# ================================================================ 15. icon-skip (plays once per press, rests on the last frame)
+def icon_skip():
+    """"next": two chevrons lean back, dart forward with a stretch, overshoot and settle"""
+    W, N = 96, 8
+    cx, cy = 45.0, 46.5
+    LEAD = [-3.0, -5.5, 7.0, 11.0, 4.0, -2.0, 1.0, 0.0]                                        # where the front chevron is
+    STR = [0.96, 0.88, 1.30, 1.12, 0.94, 1.03, 1.0, 1.0]                                       # stretch along the travel
+
+    def chevron(x, st):
+        half, thick, reach = 18.5 / st ** 0.5, 11.0, 13.0 * st
+        return A([(x - thick, -half), (x, -half), (x + reach, 0), (x, half), (x - thick, half), (x - thick + reach, 0)]) + (cx, cy)
+
+    frames = []
+    for i in range(N):
+        c = Fr(W, seed=2000 + i)
+        lag = LEAD[max(0, i - 1)] if i else LEAD[0]                                            # the back one follows a beat later
+        if i in (2, 3):                                                                        # speed ticks left behind
+            for yy, ln in ((-12, 7), (0, 10), (12, 7)):
+                x0 = cx - 30 + (0 if i == 2 else 4)
+                c.shape(ribbon([(x0 - ln, cy + yy), (x0 - ln * 0.4, cy + yy), (x0, cy + yy)], 1.4, 3.6), IVORY, w=c.T * 0.45)
+        c.shape(chevron(-9.0 + lag, STR[max(0, i - 1)]), IVORY, IVORY_D, sharp=True, off=(2.0, 2.6))
+        c.shape(chevron(9.5 + LEAD[i], STR[i]), GOLD, GOLD_D, sharp=True, off=(2.0, 2.6))
+        frames.append(c.out())
+    return emit('icon-skip', frames, fps=18, loop=False)
+
+
+# ================================================================ 16. icon-xray (the lens sweeps while the scan is on offer)
+def icon_xray():
+    """looking glass: a scan line drops through the lens, the glass flashes, a ping leaves the rim"""
+    W, N = 96, 8
+    lx, ly, RR, RG = 54.5, 42.0, 24.5, 15.0
+    d = A((-0.72, 0.694)); d = d / np.hypot(*d)                                                 # the handle runs down to the left
+    n = A((-d[1], d[0]))
+    o = A((lx, ly))
+    BAR = {1: -0.72, 2: -0.36, 3: 0.0, 4: 0.36, 5: 0.72}                                       # scan line, as a share of the glass radius
+    frames = []
+    for i in range(N):
+        c = Fr(W, seed=2100 + i)
+
+        def grip(t0, t1, h):
+            return [o + d * t0 + n * h, o + d * t1 + n * h, o + d * t1 - n * h, o + d * t0 - n * h]
+
+        if i == 6:                                                                             # ping: ticks spring off the rim
+            for a_ in (-100, -55, -10, 35):
+                q0 = o + A((np.cos(np.deg2rad(a_)), np.sin(np.deg2rad(a_)))) * (RR + 4.5)
+                q1 = o + A((np.cos(np.deg2rad(a_)), np.sin(np.deg2rad(a_)))) * (RR + 10.5)
+                c.shape(ribbon([q0, (q0 + q1) / 2, q1], 3.4, 1.4), IVORY, w=c.T * 0.45)
+        c.shape(grip(RR - 2, RR + 24, 6.0), RED, RED_D, sharp=True, off=(1.8, 2.8))
+        c.shape(grip(RR + 18, RR + 26, 7.4), GOLD, GOLD_D, sharp=True, off=(1.6, 2.4))
+        glass = c.M(c.disc(lx, ly, RG + 1.5, n=40))
+        c.flat(glass, IVORY if i == 6 else CYAN, None if i == 6 else CYAN_D, off=(2.2, 3.0), pts=False)
+        if i in BAR:
+            y = ly + BAR[i] * RG
+            bar = c.M(rrect(lx - RG - 4, y - 2.6, lx + RG + 4, y + 2.6, 1.0)) * glass
+            c.flat(bar, IVORY, pts=False)
+            trail = c.M(rrect(lx - RG - 4, y - 9.5, lx + RG + 4, y - 2.6, 1.0)) * glass          # what the line has just crossed glows
+            tint(c, trail, IVORY, 0.38)
+        ring = c.M(c.disc(lx, ly, RR, n=48)) * (1 - c.M(c.disc(lx, ly, RG, n=40)))
+        c.mshape(ring, GOLD, GOLD_D, off=(2.0, 2.8), smooth=2)
+        if i not in BAR and i != 6:                                                            # the glass at rest: one glint
+            c.hl(arc(lx, ly, RG - 5.5, RG - 5.5, 200, 258, 8), c.T * 0.85, taper=(2, 2))
+        if i == 5:
+            c.spark(lx + 8, ly + 7, 7.0, IVORY, w=c.T * 0.5, rot=12)
+        frames.append(c.out())
+    return emit('icon-xray', frames, fps=8)
+
+
 SPRITES = {
     'coin-spin': coin_spin,
     'flame': flame,
@@ -1222,6 +1320,9 @@ SPRITES = {
     'pump-flare': pump_flare,
     'dump-anchor': dump_anchor,
     'spyglass-scan': spyglass_scan,
+    'icon-reload': icon_reload,
+    'icon-skip': icon_skip,
+    'icon-xray': icon_xray,
 }
 
 if __name__ == '__main__':

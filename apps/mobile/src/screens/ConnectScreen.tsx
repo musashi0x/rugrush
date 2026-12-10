@@ -132,11 +132,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                     accessibilityRole="button"
                     accessibilityLabel="Refresh balance"
                   >
-                    {isRefreshingBalance ? (
-                      <Sprite name="helmSpin" width={24} />
-                    ) : (
-                      <Text style={styles.refreshGlyph}>↻</Text>
-                    )}
+                    <Sprite name="iconReload" width={30} playing={isRefreshingBalance} />
                   </Pressable>
                 </View>
 
@@ -448,12 +444,6 @@ const styles = StyleSheet.create({
     ...type.label,
     color: colors.sepiaMuted,
     marginTop: 8,
-  },
-  refreshGlyph: {
-    fontFamily: fonts.hudBold,
-    fontSize: 26,
-    lineHeight: 28,
-    color: colors.sepiaInk,
   },
   statsRow: {
     flexDirection: 'row',

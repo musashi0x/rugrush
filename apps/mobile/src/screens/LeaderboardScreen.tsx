@@ -202,11 +202,8 @@ function LeaderboardScreenContent({
           accessibilityLabel="Refresh the bounty board"
           disabled={isRefreshing}
         >
-          {isRefreshing ? (
-            <Sprite name="helmSpin" width={20} />
-          ) : (
-            <Text style={styles.refreshGlyph}>↻</Text>
-          )}
+          {/* Still when idle, turning while the board reloads */}
+          <Sprite name="iconReload" width={28} playing={isRefreshing} />
         </GhostButton>
       </ScreenHeader>
 
@@ -340,12 +337,6 @@ const { colors, type, fonts } = pirateTheme;
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-  },
-  refreshGlyph: {
-    fontFamily: fonts.hudBold,
-    fontSize: 20,
-    lineHeight: 22,
-    color: colors.ivory,
   },
   list: {
     paddingBottom: 16,

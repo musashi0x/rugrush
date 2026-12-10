@@ -30,7 +30,7 @@ import {
   type PriceSample,
 } from '../components/charts/chartData';
 import { SwipeCard, type SwipeCardHandle } from '../components/SwipeCard';
-import { ChunkyButton, DuelBar, GhostButton } from '../components/ui/Buttons';
+import { ChunkyButton, DuelBar } from '../components/ui/Buttons';
 import { HudStat, LedgerRow, ScreenHeader } from '../components/ui/Hud';
 import {
   PendingWagerError,
@@ -186,6 +186,7 @@ function BlitzScreenContent({
   const skipSideRef = useRef<1 | -1>(-1);
   const [windFx, setWindFx] = useState<{ seq: number; side: 1 | -1 } | null>(null);
   const [slamSeq, setSlamSeq] = useState(0);
+  const [skipPulse, setSkipPulse] = useState(0);
   const [speedlinesSeq, setSpeedlinesSeq] = useState(0);
 
   // Active 60s wager state
@@ -367,6 +368,7 @@ function BlitzScreenContent({
     ) {
       return;
     }
+    setSkipPulse((n) => n + 1);
     setActionBanner(null);
     setShowFaucetCta(false);
     setXRayNotice(null);
@@ -1070,21 +1072,25 @@ function BlitzScreenContent({
           </View>
 
           <View style={styles.utilityRow}>
-            <GhostButton
+            <ChunkyButton
+              tone="hull"
+              compact
               onPress={skipToNextCard}
               disabled={deckLocked}
               label="Skip"
               accessibilityLabel="Skip to the next token. You can also shake the phone."
-            >
-              <Text style={styles.utilityGlyph}>↻</Text>
-            </GhostButton>
-            <GhostButton
+              // The chevrons dart forward each time a card is skipped
+              icon={<Sprite name="iconSkip" width={36} playKey={skipPulse} />}
+            />
+            <ChunkyButton
+              tone="hull"
+              compact
               onPress={handleOpenSpyglassXRay}
               label={xRayActive ? 'X-ray open' : 'X-ray'}
               accessibilityLabel="Open the Spyglass X-ray security scan"
-            >
-              <Sprite name="spyglassScan" width={24} playing={Boolean(hasSeekerSgt)} />
-            </GhostButton>
+              // The lens keeps scanning while a free scan is on offer
+              icon={<Sprite name="iconXray" width={34} playing={Boolean(hasSeekerSgt)} />}
+            />
           </View>
 
           <View style={styles.actionDock}>
@@ -1395,12 +1401,6 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: 20,
     marginBottom: 8,
-  },
-  utilityGlyph: {
-    fontFamily: fonts.hudBold,
-    fontSize: 20,
-    lineHeight: 22,
-    color: colors.ivory,
   },
   actionDock: {
     width: '100%',

@@ -1,0 +1,12 @@
+{
+  "name": "icon-skip",
+  "file": "icon-skip.png",
+  "frameWidth": 96,
+  "frameHeight": 96,
+  "columns": 3,
+  "rows": 3,
+  "frames": 8,
+  "fps": 18,
+  "loop": false,
+  "loopFrom": 0
+}
