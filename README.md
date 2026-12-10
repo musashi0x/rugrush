@@ -4,14 +4,32 @@
 
 RugRush is a native Android crypto prediction arcade built for **Solana Mobile / Seeker** (`apps/mobile`) backed by an edge **Cloudflare Workers + Hono + D1 + KV** API (`apps/api`) and **CoinGecko Pro On-Chain** market telemetry.
 
+**Call PUMP or DUMP on a trending Solana token, stake 0.05 Devnet SOL from your wallet, and get paid on-chain 60 seconds later.**
+
+**Download the APK:** <https://github.com/musashi0x/rugrush/releases/latest> (published with the first release) · built for the *Long Tail: Seeker Mobile Apps with CoinGecko Data* hackathon
+
+| Blind Chart Arcade | Blitz: the wanted poster | Blitz: a live round | Settlement |
+|---|---|---|---|
+| ![Arcade: thirty candles and a fogged candle 31](docs/screenshots/arcade.png) | ![Blitz poster with CoinGecko on-chain data](docs/screenshots/blitz-poster.png) | ![A live 60-second Blitz round](docs/screenshots/blitz-round.png) | ![Settlement scroll with the payout confirmed on Devnet](docs/screenshots/settlement.png) |
+
+### Try it in two minutes (judges)
+
+1. Install the APK on an Android phone or emulator. On a Seeker, sign-in goes through Seeker Connect; anywhere else install any Mobile Wallet Adapter wallet set to **Devnet** (on an emulator, the Solana Mobile *Fake Wallet*).
+2. **Arcade needs nothing:** open the app and call candle 31. No wallet, no SOL.
+3. **Blitz needs 0.05 Devnet SOL per round:** tap *Crew*, connect, copy your address into <https://faucet.solana.com>, then swipe a poster. The result and the payout arrive after 60 seconds.
+
+### Built during Long Tail
+
+Every commit in this repository dates from 9 December 2026 onward (`git log --reverse --format='%ad %s' --date=short | head`). The mobile app was scaffolded with `npx solana-mobile@latest create` in commit `d08ce5d`.
+
 ---
 
 ## Table of Contents
 
 1. [Overview & Dual-Mode Gameplay](#overview--dual-mode-gameplay)
 2. [Architecture & Monorepo Structure](#architecture--monorepo-structure)
-3. [CoinGecko On-Chain Usage, Caching & Attribution](#coingecko-on-chain-usage-caching--attribution)
-4. [Solana Mobile & Seeker Features](#solana-mobile--seeker-features)
+3. [How CoinGecko API is used](#how-coingecko-api-is-used)
+4. [How Solana Mobile is used](#how-solana-mobile-is-used)
 5. [Security Boundary](#security-boundary)
 6. [Local Setup](#local-setup)
 7. [Verification & Release APK Commands](#verification--release-apk-commands)
@@ -138,7 +156,7 @@ RugRush uses an **anime pirate** cel-shaded UI (`#0B1020` Abyssal Sea, `#161E35`
 
 ---
 
-## CoinGecko On-Chain Usage, Caching & Attribution
+## How CoinGecko API is used
 
 All CoinGecko requests run **server-side** in `apps/api/src/services/coingecko.ts` against `https://pro-api.coingecko.com/api/v3` using the `x-cg-pro-api-key` header.
 
@@ -160,12 +178,18 @@ Mounted on **`BlitzScreen`**, **`ArcadeScreen`**, and inside the **Spyglass X-Ra
 
 ---
 
-## Solana Mobile & Seeker Features
+## How Solana Mobile is used
 
-- **MWA 2.0 SIWS Ed25519 Authentication (`useMwaAuth.ts`, `routes/auth.ts`)**:
-  - `POST /api/auth/nonce` issues a single-use `300s` nonce in KV. The app requests it **before** opening the wallet (body `{}`), so the wallet session only has to authorize and sign; the nonce is bound to the wallet at verify time. Passing `wallet_address` up front (`nonce:<wallet>:<nonce>`) still works.
-  - The wallet step has a 90s timeout and a cancel link, so an unanswered prompt can no longer hang the sign-in.
-  - Wallet signs `` `Sign in to RugRush Arcade: ${nonce}` `` via MWA `signMessages`; `POST /api/auth/verify` verifies the 64-byte Ed25519 signature with `tweetnacl`, consumes the nonce, and returns an `HS256` JWT persisted in `expo-secure-store`.
+- **Scaffold**: the app started from the official template (`npx solana-mobile@latest create`, commit `d08ce5d`): Expo, React Native and the Mobile Wallet Adapter libraries.
+- **Sign In With Solana, one prompt (`useMwaAuth.ts`, `services/wallet/`, `routes/auth.ts`, `services/siws.ts`)**:
+  - `POST /api/auth/nonce` returns a single-use `300s` nonce and a ready `sign_in_payload` (domain, statement *"Sign in to RugRush. This does not move any funds."*, nonce, issue and expiry time). The app requests it **before** opening the wallet, so the wallet visit is a single step.
+  - The wallet receives that payload in `authorize({ sign_in_payload })` and shows its native sign-in screen: connect and sign in are **one approval**, not two. A wallet without sign-in support signs the same text as a message instead (the MWA library's fallback), and the server accepts both.
+  - `POST /api/auth/verify` checks the signed message with `verifySignIn` from `@solana/wallet-standard-util`: the signature, that the message is the one this server issued (domain `SIWS_DOMAIN`, nonce, statement), and that it has not expired. The nonce is consumed and an `HS256` JWT is returned and kept in `expo-secure-store`.
+  - The wallet step has a 90s timeout and a cancel link, so an unanswered prompt cannot hang the sign-in.
+- **Seeker Connect on a Seeker, Mobile Wallet Adapter everywhere else (`services/wallet/transport.ts`)**:
+  - At start the app asks `SeekerConnect.walletAvailability()`. On a certified device (`'certified'`) sign-in, message signing and wager signing go through the **Seeker Connect** native SDK and the sign-in screen shows the official `SeekerConnectButton`; on any other device, or if the check fails, the same calls go through **MWA**. Both sit behind one `WalletTransport` interface, so the game code does not know which one it is talking to.
+  - **The authorization is remembered**: the wallet's `auth_token` is stored in `expo-secure-store` and reused, so a wager opens straight on *Sign → Send* with no second authorize prompt. If the wallet comes back with a different account than the one signed in, the wager is refused before anything is signed.
+- **`.skr` names (`services/skrName.ts`)**: at sign-in the server resolves the wallet's primary `.skr` name with `@solana-mobile/skr-domain` (cached `6h` in KV, 2s budget so a slow RPC never delays sign-in). It replaces the address on the Crew poster and the bounty board.
 - **On-Chain Devnet Wager & SPL Memo (`useBlitzBet.ts`, `services/solana.ts`)**:
   - Builds a Solana transaction containing `SystemProgram.transfer` (`50_000_000` lamports = `0.05 SOL` to `VAULT_PUBLIC_KEY`) + an SPL Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) instruction with UTF-8 payload `` `blitz:${token_address}:${direction}` ``.
   - Signs & broadcasts via MWA `signAndSendTransactions`, stores the signature in `expo-secure-store`, waits for confirmation by **HTTP polling** `getSignatureStatuses` (no WebSocket), then `POST /api/blitz/bet` verifies the confirmed transaction on Devnet RPC (`getParsedTransaction` with `maxSupportedTransactionVersion: 0`).
@@ -177,6 +201,7 @@ Mounted on **`BlitzScreen`**, **`ArcadeScreen`**, and inside the **Spyglass X-Ra
 - **Seeker Genesis Token (SGT / SKR) Perks**:
   - Backend inspects both `TOKEN_PROGRAM_ID` (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`) and `TOKEN_2022_PROGRAM_ID` (`TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`) including `tokenGroupMember` extensions.
   - Grants **2x bounty points** across Blitz & Arcade and unlocks 1 complimentary **Spyglass X-Ray** token security scan per session.
+  - **One token, one player (`services/seekerClaims.ts`, table `sgt_claims`)**: each Genesis Token mint is recorded against the first wallet that signs in holding it, so passing one token between wallets does not multiply the perk. The check reads mainnet through `SGT_RPC_URL`; without it no perk is granted on-chain.
   - Includes a **Devnet SGT Debug Override** switch on `ConnectScreen` backed by `POST /api/auth/debug-sgt` (strictly disabled with `403` when `ENVIRONMENT === 'production'`).
 - **Your data, deletable (`ConnectScreen` → *Delete my data*)**:
   - `DELETE /api/auth/account` removes the wallet's rows from `users`, `blitz_bets`, `arcade_rounds` and `sgt_claims` in one D1 transaction, clears the cached board, and signs the player out. It answers `409` while a round is `ACTIVE` or a payout is still `SENT`.
@@ -357,3 +382,6 @@ Typefaces are bundled from Google Fonts under the SIL Open Font License (`apps/m
 - **Arcade is not bot-proof.** Guessing is rate-limited (60 rounds per 10 minutes) and deadline-bound, but a script can still play it. A guest may also abandon a bad session and start a new one; only whole sessions can be credited, and submissions have a 10-minute cooldown per wallet.
 - **Streak is shared** between Blitz and Arcade by design.
 - **Push notifications** need Firebase credentials (`google-services.json`); without them registration is skipped and the rest of the app is unaffected.
+- **Seeker Connect has not run on a physical Seeker.** The path is covered by unit tests and the native module builds, but the only devices used so far were emulators, where the app correctly falls back to Mobile Wallet Adapter.
+- **A transferred Genesis Token keeps its perk with the first wallet that claimed it.** A new owner of the same token does not get the 2x multiplier.
+- **Devnet only.** Wagers and payouts use Devnet SOL, which has no monetary value.
