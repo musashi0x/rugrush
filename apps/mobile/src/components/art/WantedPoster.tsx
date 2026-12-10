@@ -17,7 +17,7 @@ import { Sprite } from './Sprite';
 export interface PosterMetrics {
   width: number;
   height: number;
-  /** Fluid scale factor derived from poster height (0.74 on compact phones .. 1.06 on tall screens). */
+  /** Fluid scale factor derived from poster height (0.76 on compact phones .. 1.08 on tall screens). */
   scale: number;
 }
 
@@ -36,10 +36,9 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 /**
- * Weathered One Piece parchment bounty sheet backed by `poster-wanted.png`
- * (torn edges, tea stains, diagonal fold creases, and double sepia woodblock border).
- * Computes proportional safe insets from the actual rendered frame so content never
- * collides with the drawn border or corner brackets on any phone, tablet, or web viewport.
+ * Weathered One Piece kraft-parchment bounty sheet backed by `poster-wanted.png`:
+ * raw aged paper with torn edge nicks, stains, and fold creases (no outer box border,
+ * matching Eiichiro Oda's bounty posters).
  */
 export function WantedPosterFrame({
   children,
@@ -61,18 +60,17 @@ export function WantedPosterFrame({
     }
   }, []);
 
-  // poster-wanted.png (640x900) draws its inner double sepia border at x=40 (6.25%) and corner
-  // brackets to x=54 (8.44%), y=54 (6.0%) top & bottom. Keep all content strictly inside.
+  // Raw kraft parchment margins: keep ink safely inside the torn outer edge & shadow rim
   const safeInsets: ViewStyle = {
-    paddingHorizontal: Math.max(22, Math.round(frameSize.width * 0.092)),
-    paddingTop: Math.max(18, Math.round(frameSize.height * 0.062)),
-    paddingBottom: Math.max(20, Math.round(frameSize.height * 0.066)),
+    paddingHorizontal: Math.max(18, Math.round(frameSize.width * 0.072)),
+    paddingTop: Math.max(14, Math.round(frameSize.height * 0.044)),
+    paddingBottom: Math.max(12, Math.round(frameSize.height * 0.038)),
   };
 
   const metrics: PosterMetrics = {
     width: frameSize.width,
     height: frameSize.height,
-    scale: clamp(frameSize.height / 470, 0.74, 1.06),
+    scale: clamp(frameSize.height / 470, 0.76, 1.08),
   };
 
   return (
@@ -100,14 +98,15 @@ export interface BlitzWantedPosterProps {
   truncateAddr: (address: string) => string;
   showPin?: boolean;
   dimmed?: boolean;
-  /** Kept for compatibility; layout now scales fluidly from actual rendered poster dimensions. */
+  /** Kept for compatibility; layout scales fluidly from actual rendered poster dimensions. */
   compact?: boolean;
 }
 
 /**
  * Authentic One Piece wanted-poster layout for a Blitz token:
- * WANTED header -> framed vintage mugshot -> PUMP OR DUMP -> $SYMBOL ->
- * compact 2-column token dossier -> Berry-emblem bounty reward -> RUGRUSH micro-footer.
+ * Edge-to-edge woodblock Roman-serif WANTED -> generous framed Grand Line portrait photo ->
+ * Roman-serif PUMP OR DUMP -> bold $SYMBOL -> dark-sepia Berry bounty (`฿ 0.095 SOL -`) ->
+ * subtle vintage-ink token intel strip -> 2-line fine print + MARINE-style RUGRUSH stamp.
  */
 export function BlitzWantedPoster({
   token,
@@ -126,61 +125,46 @@ export function BlitzWantedPoster({
     <WantedPosterFrame showPin={showPin} dimmed={dimmed} contentStyle={styles.blitzContent}>
       {({ scale }) => {
         const s = (n: number) => Math.round(n * scale);
-        const wantedSize = s(28);
-        const symbolSize = s(26);
-        const priceSize = s(24);
-        const bountySize = s(23);
-        const emblemSize = s(21);
-        const gapSm = Math.max(2, Math.round(4 * scale));
+        const titleH = clamp(s(48), 34, 58);
+        const subH = clamp(s(22), 16, 26);
+        const symbolSize = clamp(s(28), 22, 32);
+        const bountySize = clamp(s(24), 19, 28);
+        const emblemSize = clamp(s(22), 18, 26);
+        const marineH = clamp(s(17), 13, 20);
+        const gap = Math.max(2, Math.round(4 * scale));
 
         return (
           <>
-            {/* Classic bold WANTED masthead, inset away from top corner brackets */}
-            <View style={[styles.masthead, { marginBottom: gapSm }]}>
-              <Text
-                style={[
-                  styles.wantedTitle,
-                  {
-                    fontSize: wantedSize,
-                    lineHeight: wantedSize + 3,
-                    letterSpacing: Number((4.4 * scale).toFixed(1)),
-                  },
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                WANTED
-              </Text>
+            {/* 1. Edge-to-edge classic One Piece woodblock WANTED masthead */}
+            <View style={[styles.masthead, { marginBottom: gap }]}>
+              <Image
+                source={ART_WANTED.wantedTitle}
+                fadeDuration={0}
+                resizeMode="contain"
+                style={[styles.wantedTitleArt, { height: titleH }]}
+              />
               <Text style={styles.deckCounter}>{cardNumber}</Text>
             </View>
 
-            {/* Framed Grand Line vintage mugshot */}
-            <MugshotFrame token={token} marginBottom={gapSm} />
+            {/* 2. Generous framed One Piece portrait photograph (only rectangular box on the poster) */}
+            <MugshotFrame token={token} marginBottom={gap + 1} />
 
-            {/* Classic DEAD OR ALIVE cadence -> PUMP OR DUMP */}
-            <View style={[styles.verdictBanner, { marginBottom: Math.max(1, gapSm - 2) }]}>
-              <View style={styles.bannerFlourish} />
-              <Text
-                style={[
-                  styles.verdictBannerText,
-                  {
-                    fontSize: Math.max(11, s(14)),
-                    lineHeight: Math.max(13, s(17)),
-                    letterSpacing: Number((3.0 * scale).toFixed(1)),
-                  },
-                ]}
-              >
-                PUMP OR DUMP
-              </Text>
-              <View style={styles.bannerFlourish} />
+            {/* 3. Classic Roman-serif DEAD OR ALIVE cadence -> PUMP OR DUMP */}
+            <View style={[styles.subWrap, { marginBottom: Math.max(1, gap - 2) }]}>
+              <Image
+                source={ART_WANTED.wantedSub}
+                fadeDuration={0}
+                resizeMode="contain"
+                style={[styles.wantedSubArt, { height: subH }]}
+              />
             </View>
 
-            {/* Target identity */}
-            <View style={{ marginBottom: gapSm }}>
+            {/* 4. Target name printed bold directly onto the kraft paper */}
+            <View style={[styles.identityWrap, { marginBottom: Math.max(1, gap - 1) }]}>
               <Text
                 style={[
                   styles.tokenSymbol,
-                  { fontSize: symbolSize, lineHeight: symbolSize + 3 },
+                  { fontSize: symbolSize, lineHeight: symbolSize + 2 },
                 ]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
@@ -192,69 +176,8 @@ export function BlitzWantedPoster({
               </Text>
             </View>
 
-            {/* Price & 5m change band */}
-            <View
-              style={[
-                styles.priceBand,
-                { paddingVertical: Math.max(2, s(4)), marginBottom: gapSm },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.priceValue,
-                  { fontSize: priceSize, lineHeight: priceSize + 3 },
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                {formatChartPrice(token.price_usd)}
-              </Text>
-              <Text
-                style={[
-                  styles.priceDelta,
-                  {
-                    fontSize: Math.max(13, s(16)),
-                    lineHeight: Math.max(16, s(19)),
-                    color: positive5m ? colors.emeraldInk : colors.strawHatRed,
-                  },
-                ]}
-              >
-                {formatPct(token.price_change_5m)} · 5m
-              </Text>
-            </View>
-
-            {/* Compact 2-column token dossier */}
-            <View style={[styles.dossier, { gap: Math.max(2, s(4)), marginBottom: gapSm }]}>
-              <View style={styles.dossierRow}>
-                <DossierCell label="LIQ" value={formatUsd(token.liquidity_usd)} scale={scale} />
-                <View style={styles.dossierDivider} />
-                <DossierCell
-                  label="5M B/S"
-                  value={`${token.buys_5m} / ${token.sells_5m}`}
-                  scale={scale}
-                />
-              </View>
-              <View style={styles.dossierRow}>
-                <DossierCell
-                  label="TOP 10"
-                  value={`${token.top_10_holders_pct.toFixed(1)}%`}
-                  scale={scale}
-                />
-                <View style={styles.dossierDivider} />
-                <View style={styles.authorityCell}>
-                  <AuthorityPill label="MINT" revoked={token.mint_authority_revoked} />
-                  <AuthorityPill label="FRZ" revoked={token.freeze_authority_revoked} />
-                </View>
-              </View>
-            </View>
-
-            {/* One Piece Bounty row with hand-inked Berry-style currency emblem */}
-            <View
-              style={[
-                styles.bountyRow,
-                { paddingVertical: Math.max(2, s(4)), marginBottom: Math.max(2, gapSm - 1) },
-              ]}
-            >
+            {/* 5. Iconic One Piece Bounty row: dark sepia woodblock Berry symbol + reward + trailing dash */}
+            <View style={[styles.bountyRow, { marginBottom: gap }]}>
               <Image
                 source={ART_WANTED.bountyEmblem}
                 fadeDuration={0}
@@ -269,16 +192,61 @@ export function BlitzWantedPoster({
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                0.095 SOL
+                0.095 SOL —
               </Text>
             </View>
 
-            {/* Classic MARINE-style micro-footer, inset cleanly inside lower corner brackets */}
+            {/* 6. Subtle vintage-ink bounty intel (replaces heavy fintech table lines) */}
+            <View style={[styles.intelStrip, { marginBottom: gap }]}>
+              <View style={styles.intelRow}>
+                <Text style={styles.intelPrice} numberOfLines={1}>
+                  {formatChartPrice(token.price_usd)}
+                </Text>
+                <Text
+                  style={[
+                    styles.intelDelta,
+                    { color: positive5m ? VINTAGE_EMERALD : VINTAGE_CRIMSON },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {formatPct(token.price_change_5m)} (5m)
+                </Text>
+                <Text style={styles.intelDot}>·</Text>
+                <Text style={styles.intelStat} numberOfLines={1}>
+                  LIQ {formatUsd(token.liquidity_usd)}
+                </Text>
+              </View>
+
+              <View style={styles.intelRow}>
+                <Text style={styles.intelStat} numberOfLines={1}>
+                  5M {token.buys_5m}B/{token.sells_5m}S
+                </Text>
+                <Text style={styles.intelDot}>·</Text>
+                <Text style={styles.intelStat} numberOfLines={1}>
+                  T10 {token.top_10_holders_pct.toFixed(0)}%
+                </Text>
+                <Text style={styles.intelDot}>·</Text>
+                <VintageAuthMark label="MINT" revoked={token.mint_authority_revoked} />
+                <VintageAuthMark label="FRZ" revoked={token.freeze_authority_revoked} />
+              </View>
+            </View>
+
+            {/* 7. Classic One Piece bottom footer: 2-line fine print left + MARINE-style RUGRUSH stamp right */}
             <View style={styles.marineFooter}>
-              <Text style={styles.marineFinePrint} numberOfLines={1}>
-                DEVNET BOUNTY · 60S CALL
-              </Text>
-              <Text style={styles.marineStamp}>RUGRUSH</Text>
+              <View style={styles.finePrintCol}>
+                <Text style={styles.marineFinePrint} numberOfLines={1}>
+                  KONO BOUNTY WA SOLANA DEVNET 60S CALL DESU.
+                </Text>
+                <Text style={styles.marineFinePrint} numberOfLines={1}>
+                  SETTLED ON-CHAIN · PLAY RESPONSIBLY ON GRAND LINE.
+                </Text>
+              </View>
+              <Image
+                source={ART_WANTED.wantedMarine}
+                fadeDuration={0}
+                resizeMode="contain"
+                style={[styles.marineStampArt, { height: marineH }]}
+              />
             </View>
           </>
         );
@@ -288,11 +256,10 @@ export function BlitzWantedPoster({
 }
 
 /**
- * Framed Grand Line mugshot whose circular token portrait scales dynamically from the real
- * rendered height of the frame, so the circle always has clean sky & cloud breathing room.
+ * Framed Grand Line portrait photograph — the focal centerpiece of a One Piece wanted poster.
  */
 function MugshotFrame({ token, marginBottom }: { token: BlitzToken; marginBottom: number }) {
-  const [innerHeight, setInnerHeight] = useState(96);
+  const [innerHeight, setInnerHeight] = useState(130);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const showImage = Boolean(token.image_url) && failedUrl !== token.image_url;
 
@@ -303,11 +270,11 @@ function MugshotFrame({ token, marginBottom }: { token: BlitzToken; marginBottom
     }
   }, []);
 
-  const badgeSize = clamp(Math.round(innerHeight * 0.72), 38, 86);
-  const initialSize = Math.round(badgeSize * 0.52);
+  const badgeSize = clamp(Math.round(innerHeight * 0.74), 48, 108);
+  const initialSize = Math.round(badgeSize * 0.54);
 
   return (
-    <View style={[styles.mugshotOuter, { marginBottom }]}>
+    <View style={[styles.mugshotFrame, { marginBottom }]}>
       <View style={styles.mugshotInner} onLayout={onInnerLayout}>
         <Image
           source={ART_WANTED.mugshotBg}
@@ -322,7 +289,7 @@ function MugshotFrame({ token, marginBottom }: { token: BlitzToken; marginBottom
               width: badgeSize,
               height: badgeSize,
               borderRadius: badgeSize / 2,
-              borderWidth: badgeSize >= 60 ? 3 : 2,
+              borderWidth: badgeSize >= 66 ? 3 : 2.5,
             },
           ]}
         >
@@ -349,47 +316,18 @@ function MugshotFrame({ token, marginBottom }: { token: BlitzToken; marginBottom
   );
 }
 
-function DossierCell({
-  label,
-  value,
-  scale,
-}: {
-  label: string;
-  value: string;
-  scale: number;
-}) {
-  const valueSize = Math.max(12, Math.round(14.5 * scale));
+function VintageAuthMark({ label, revoked }: { label: string; revoked: boolean }) {
   return (
-    <View style={styles.dossierCell}>
-      <Text style={styles.dossierLabel}>{label}</Text>
-      <Text
-        style={[styles.dossierValue, { fontSize: valueSize, lineHeight: valueSize + 3 }]}
-        numberOfLines={1}
-        adjustsFontSizeToFit
-      >
-        {value}
-      </Text>
-    </View>
-  );
-}
-
-function AuthorityPill({ label, revoked }: { label: string; revoked: boolean }) {
-  return (
-    <View
-      style={styles.authPill}
+    <Text
+      style={[
+        styles.vintageAuth,
+        { color: revoked ? VINTAGE_EMERALD : VINTAGE_CRIMSON },
+      ]}
       accessible
       accessibilityLabel={`${label} authority ${revoked ? 'revoked' : 'active'}`}
     >
-      <View
-        style={[
-          styles.authDot,
-          { backgroundColor: revoked ? colors.emeraldInk : colors.strawHatRed },
-        ]}
-      >
-        <Text style={styles.authGlyph}>{revoked ? '✓' : '!'}</Text>
-      </View>
-      <Text style={styles.authLabel}>{label}</Text>
-    </View>
+      {label} {revoked ? '✓' : '!'}
+    </Text>
   );
 }
 
@@ -460,7 +398,11 @@ export function WantedDeckFx({ width, wind, slamSeq, speedlinesSeq }: WantedDeck
   );
 }
 
-const { colors, type, fonts } = pirateTheme;
+const { fonts } = pirateTheme;
+const ONE_PIECE_INK = '#331F12';
+const ONE_PIECE_MUTED = '#66482B';
+const VINTAGE_EMERALD = '#146B4C';
+const VINTAGE_CRIMSON = '#A1231E';
 
 const styles = StyleSheet.create({
   frameRoot: {
@@ -480,61 +422,59 @@ const styles = StyleSheet.create({
   },
   pin: {
     position: 'absolute',
-    top: -5,
+    top: -6,
     alignSelf: 'center',
-    width: 24,
-    height: 24,
+    width: 22,
+    height: 22,
   },
 
-  // ---- Blitz One Piece poster layout
+  // ---- Blitz authentic One Piece anatomy
   blitzContent: {
     justifyContent: 'space-between',
   },
   masthead: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 10,
+    position: 'relative',
   },
-  wantedTitle: {
-    fontFamily: fonts.display,
-    color: colors.sepiaInk,
-    textAlign: 'center',
-    includeFontPadding: false,
+  wantedTitleArt: {
+    width: '94%',
   },
   deckCounter: {
     position: 'absolute',
-    right: 8,
-    top: 3,
+    right: 0,
+    top: -3,
     fontFamily: fonts.hudBold,
-    fontSize: 10,
-    lineHeight: 12,
-    letterSpacing: 0.5,
-    color: colors.sepiaMuted,
+    fontSize: 9,
+    lineHeight: 11,
+    letterSpacing: 0.4,
+    color: ONE_PIECE_MUTED,
+    opacity: 0.78,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
 
-  // ---- Mugshot portrait frame
-  mugshotOuter: {
+  // ---- Classic One Piece dark-umber framed portrait photograph
+  mugshotFrame: {
     flex: 1,
-    minHeight: 54,
-    maxHeight: 250,
-    borderWidth: 2.5,
-    borderColor: colors.sepiaInk,
-    backgroundColor: colors.parchmentEdge,
-    padding: 2.5,
+    minHeight: 82,
+    maxHeight: 270,
+    borderWidth: 3.5,
+    borderColor: ONE_PIECE_INK,
+    backgroundColor: '#D6B882',
+    padding: 2,
   },
   mugshotInner: {
     flex: 1,
-    borderWidth: 1.5,
-    borderColor: colors.sepiaInk,
+    borderWidth: 1,
+    borderColor: 'rgba(51, 31, 18, 0.55)',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
   mugshotBadge: {
-    borderColor: colors.sepiaInk,
-    backgroundColor: colors.parchment,
+    borderColor: ONE_PIECE_INK,
+    backgroundColor: '#EBD6A8',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -545,174 +485,127 @@ const styles = StyleSheet.create({
   },
   mugshotInitial: {
     fontFamily: fonts.display,
-    color: colors.sepiaInk,
+    color: ONE_PIECE_INK,
     includeFontPadding: false,
   },
 
-  // ---- PUMP OR DUMP banner
-  verdictBanner: {
-    flexDirection: 'row',
+  // ---- PUMP OR DUMP Roman serif banner
+  subWrap: {
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
   },
-  bannerFlourish: {
-    flex: 1,
-    height: 2,
-    backgroundColor: colors.sepiaInk,
-    opacity: 0.72,
-  },
-  verdictBannerText: {
-    fontFamily: fonts.hudBold,
-    color: colors.sepiaInk,
-    includeFontPadding: false,
+  wantedSubArt: {
+    width: '80%',
   },
 
-  // ---- Token title
+  // ---- Target name
+  identityWrap: {
+    alignItems: 'center',
+  },
   tokenSymbol: {
     fontFamily: fonts.display,
-    letterSpacing: 0.8,
-    color: colors.sepiaInk,
+    letterSpacing: 1.6,
+    color: ONE_PIECE_INK,
     textAlign: 'center',
     includeFontPadding: false,
   },
   tokenSub: {
-    ...type.caption,
-    fontSize: 11,
-    lineHeight: 14,
-    color: colors.sepiaMuted,
+    fontFamily: fonts.body,
+    fontSize: 10.5,
+    lineHeight: 13,
+    color: ONE_PIECE_MUTED,
     textAlign: 'center',
     includeFontPadding: false,
   },
 
-  // ---- Price & 5m delta
-  priceBand: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    borderTopWidth: 2,
-    borderBottomWidth: 1.5,
-    borderColor: colors.sepiaInk,
-  },
-  priceValue: {
-    ...type.figure,
-    color: colors.sepiaInk,
-    includeFontPadding: false,
-  },
-  priceDelta: {
-    ...type.value,
-    includeFontPadding: false,
-  },
-
-  // ---- 2-column compact dossier
-  dossier: {},
-  dossierRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  dossierCell: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: 4,
-  },
-  dossierDivider: {
-    width: 1.5,
-    height: 13,
-    backgroundColor: colors.sepiaInk,
-    opacity: 0.32,
-    marginHorizontal: 8,
-  },
-  dossierLabel: {
-    fontFamily: fonts.hud,
-    fontSize: 10,
-    lineHeight: 12,
-    letterSpacing: 0.8,
-    color: colors.sepiaMuted,
-    includeFontPadding: false,
-  },
-  dossierValue: {
-    fontFamily: fonts.hudBold,
-    color: colors.sepiaInk,
-    fontVariant: ['tabular-nums'],
-    includeFontPadding: false,
-  },
-  authorityCell: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 7,
-  },
-  authPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  authDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  authGlyph: {
-    fontFamily: fonts.hudBold,
-    fontSize: 9,
-    lineHeight: 11,
-    color: colors.parchment,
-    includeFontPadding: false,
-  },
-  authLabel: {
-    fontFamily: fonts.hudBold,
-    fontSize: 10,
-    lineHeight: 12,
-    letterSpacing: 0.5,
-    color: colors.sepiaInk,
-    includeFontPadding: false,
-  },
-
-  // ---- One Piece Berry-style Bounty row
+  // ---- Iconic dark-sepia One Piece Bounty line
   bountyRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    borderTopWidth: 2,
-    borderBottomWidth: 1.5,
-    borderColor: colors.sepiaInk,
   },
   bountyAmount: {
     fontFamily: fonts.display,
-    letterSpacing: 0.8,
-    color: colors.strawHatRed,
+    letterSpacing: 1.4,
+    color: ONE_PIECE_INK,
     includeFontPadding: false,
   },
 
-  // ---- MARINE-style micro-footer, safely inset from lower corner ornaments
-  marineFooter: {
+  // ---- Subtle vintage printed intel (no heavy fintech table boxes)
+  intelStrip: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(51, 31, 18, 0.28)',
+    paddingTop: 4,
+    gap: 2,
+  },
+  intelRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'nowrap',
+    gap: 5,
+  },
+  intelPrice: {
+    fontFamily: fonts.hudBold,
+    fontSize: 13,
+    lineHeight: 15,
+    color: ONE_PIECE_INK,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  intelDelta: {
+    fontFamily: fonts.hudBold,
+    fontSize: 12.5,
+    lineHeight: 15,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  intelStat: {
+    fontFamily: fonts.hudBold,
+    fontSize: 11.5,
+    lineHeight: 14,
+    letterSpacing: 0.3,
+    color: ONE_PIECE_MUTED,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  intelDot: {
+    fontFamily: fonts.hudBold,
+    fontSize: 11,
+    lineHeight: 13,
+    color: 'rgba(51, 31, 18, 0.45)',
+    includeFontPadding: false,
+  },
+  vintageAuth: {
+    fontFamily: fonts.hudBold,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.4,
+    includeFontPadding: false,
+  },
+
+  // ---- Classic One Piece MARINE-style footer
+  marineFooter: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
     justifyContent: 'space-between',
-    paddingHorizontal: 10,
+    gap: 6,
+  },
+  finePrintCol: {
+    flex: 1,
+    gap: 1,
   },
   marineFinePrint: {
     fontFamily: fonts.hud,
-    fontSize: 9,
-    lineHeight: 11,
-    letterSpacing: 0.7,
-    color: colors.sepiaMuted,
-    opacity: 0.82,
+    fontSize: 7.5,
+    lineHeight: 9,
+    letterSpacing: 0.3,
+    color: ONE_PIECE_MUTED,
+    opacity: 0.78,
     includeFontPadding: false,
   },
-  marineStamp: {
-    fontFamily: fonts.hudBold,
-    fontSize: 10,
-    lineHeight: 12,
-    letterSpacing: 2,
-    color: colors.sepiaInk,
-    includeFontPadding: false,
+  marineStampArt: {
+    width: 82,
   },
 
   // ---- Deck FX overlay

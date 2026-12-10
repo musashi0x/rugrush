@@ -24,20 +24,21 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.normpath(os.path.join(HERE, '..', 'assets', 'art'))
 SPRITES = os.path.join(OUT, 'sprites')
 MAX_SIDE = 2048
 
-# Exact RugRush pirateTheme palette + One Piece aged sepia tones
+# Exact RugRush pirateTheme palette + authentic One Piece weathered kraft-sepia tones
 SEA = '#0B1A33'
-PARCH = '#F4E2B8'
-PARCH_EDGE = '#DFC58B'
-PARCH_DEEP = '#C6A364'
-PARCH_STAIN = '#B99253'
-SEPIA_INK = '#24170E'
+PARCH = '#E9D3A3'       # Warm aged One Piece kraft-parchment base
+PARCH_LIGHT = '#F2E0B6' # Sun-bleached center highlight
+PARCH_EDGE = '#D5B57B'  # Weathered tan border tone
+PARCH_DEEP = '#B99256'  # Aged toasted kraft edge burn
+PARCH_STAIN = '#9C733E' # Water/sea-spray sepia stain
+SEPIA_INK = '#331F12'   # Authentic One Piece dark umber-sepia print ink
 INK = '#14110F'
 GOLD = '#FFB800'
 GOLD_D = '#D98A00'
@@ -46,6 +47,12 @@ CYAN = '#38BDF8'
 CYAN_D = '#1C8ED0'
 IVORY = '#FFF9EC'
 IVORY_D = '#E4D3AE'
+
+SERIF_BOLD_CANDIDATES = (
+    '/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf',
+    '/System/Library/Fonts/Supplemental/Georgia Bold.ttf',
+    '/System/Library/Fonts/Supplemental/Baskerville.ttc',
+)
 
 TAU = 2.0 * math.pi
 
@@ -374,89 +381,176 @@ def worn_rect_pts(x0, y0, x1, y1, amp=2.8, tears=None, seed=7):
 
 
 def gen_poster_wanted():
+    """Authentic One Piece kraft-parchment bounty poster sheet:
+    raw weathered paper with NO outer rectangular border box (just like real One Piece posters!),
+    subtle horizontal parchment grain, toasted sepia vignette, corner creases, and natural torn nicks.
+    """
     W, H, s = 640, 900, 2
     c = CelCanvas(W, H, s=s, seed=101)
-    e0, e1x, e1y = 12, W - 18, H - 18
+    e0, e1x, e1y = 11, W - 17, H - 17
 
-    # Iconic weathered One Piece bounty tears along top/sides/bottom (never touching corners)
+    # Authentic weathered One Piece paper silhouette with organic tattered edge bites
     tears = [
-        (0.06, 4, 11.0),    # top-left bite
-        (0.18, 3, 7.5),     # top-right small tear
-        (0.31, 4, 10.0),    # right upper nick
-        (0.45, 5, 13.0),    # right lower tear
-        (0.57, 4, 9.5),     # bottom-right nick
-        (0.67, 6, 14.0),    # bottom center-left rip
-        (0.83, 4, 10.5),    # left lower nick
-        (0.93, 3, 8.0),     # left upper nick
+        (0.05, 5, 13.0),    # top-left ragged tear
+        (0.16, 3, 7.5),     # top-right small nick
+        (0.28, 4, 11.0),    # right upper bite
+        (0.44, 6, 15.0),    # right lower rip
+        (0.56, 4, 10.0),    # bottom-right nick
+        (0.68, 6, 14.5),    # bottom center-left rip
+        (0.82, 5, 12.0),    # left lower tear
+        (0.92, 4, 9.0),     # left upper nick
     ]
-    outer = worn_rect_pts(e0, e0, e1x, e1y, amp=3.0, tears=tears, seed=17)
+    outer = worn_rect_pts(e0, e0, e1x, e1y, amp=3.4, tears=tears, seed=17)
     sheet_m = c.poly_mask(outer)
 
-    # Base warm aged parchment
+    # Warm sun-bleached center graduating to richer kraft-tan parchment
+    yy, xx = np.mgrid[0:c.H, 0:c.W].astype(np.float32)
+    u = xx / c.W
+    v = yy / c.H
+    radial = np.hypot((u - 0.5) * 1.9, (v - 0.48) * 1.85)
     c._over(sheet_m, PARCH)
+    c._over(sheet_m * (1.0 - smoothstep(0.15, 0.95, radial)), PARCH_LIGHT, alpha=0.55)
 
-    # Organic paper grain + mottling (subtle so text stays razor sharp)
-    n_big = value_noise2d(c.H, c.W, 85 * s, seed=201)
-    n_med = value_noise2d(c.H, c.W, 24 * s, seed=202)
-    n_fine = value_noise2d(c.H, c.W, 6 * s, seed=203)
-    mottle = np.clip(0.55 * n_big + 0.30 * n_med + 0.15 * n_fine, 0.0, 1.0)
-    c._over(sheet_m * smoothstep(0.42, 0.85, mottle), PARCH_EDGE, alpha=0.45)
+    # Subtle horizontal kraft paper-fiber streaks + organic parchment mottling
+    n_big = value_noise2d(c.H, c.W, 92 * s, seed=201)
+    n_med = value_noise2d(c.H, c.W, 28 * s, seed=202)
+    # Horizontal fiber grain (wider x cells than y cells)
+    rng_f = np.random.default_rng(209)
+    fiber_grid = rng_f.random((max(4, c.H // (4 * s)), max(4, c.W // (48 * s))), dtype=np.float32)
+    fiber = np.asarray(
+        Image.fromarray((fiber_grid * 255).astype(np.uint8), 'L').resize((c.W, c.H), Image.BICUBIC),
+        np.float32,
+    ) / 255.0
+    mottle = np.clip(0.50 * n_big + 0.28 * n_med + 0.22 * fiber, 0.0, 1.0)
+    c._over(sheet_m * smoothstep(0.38, 0.84, mottle), PARCH_EDGE, alpha=0.52)
+    c._over(sheet_m * smoothstep(0.62, 0.94, n_big * 0.7 + fiber * 0.3), PARCH_DEEP, alpha=0.22)
 
-    # Aged burned/weathered border band (classic One Piece bounty sheet edge darkening)
-    inner_band = worn_rect_pts(e0 + 20, e0 + 20, e1x - 20, e1y - 20, amp=10.0, seed=29)
-    edge_ring = sheet_m * (1.0 - blur_f(c.poly_mask(inner_band), 6.0 * s))
-    c._over(edge_ring, PARCH_EDGE, alpha=0.72)
+    # Soft weathered toasted kraft rim around all four edges (classic One Piece aged edge burn)
+    inner_wide = worn_rect_pts(e0 + 42, e0 + 44, e1x - 42, e1y - 44, amp=16.0, seed=27)
+    wide_ring = sheet_m * (1.0 - blur_f(c.poly_mask(inner_wide), 18.0 * s))
+    c._over(wide_ring, PARCH_EDGE, alpha=0.68)
 
-    inner_tight = worn_rect_pts(e0 + 8, e0 + 8, e1x - 8, e1y - 8, amp=5.0, seed=31)
-    edge_burn = sheet_m * (1.0 - blur_f(c.poly_mask(inner_tight), 2.5 * s))
-    c._over(edge_burn, PARCH_DEEP, alpha=0.58)
+    inner_tight = worn_rect_pts(e0 + 14, e0 + 14, e1x - 14, e1y - 14, amp=6.5, seed=31)
+    edge_burn = sheet_m * (1.0 - blur_f(c.poly_mask(inner_tight), 5.0 * s))
+    c._over(edge_burn, PARCH_DEEP, alpha=0.65)
 
-    # Corner tea/sea-spray stains
+    # Organic sea-spray / coffee age stains near corners and edges
     stains = [
-        (54, 48, 42, 24, -18, 0.34),
-        (W - 58, 62, 34, 40, 22, 0.30),
-        (52, H - 64, 38, 48, 15, 0.36),
-        (W - 68, H - 56, 48, 28, -14, 0.38),
-        (W * 0.5, 28, 46, 16, 0, 0.25),
+        (58, 56, 56, 36, -16, 0.34),
+        (W - 62, 72, 46, 52, 20, 0.30),
+        (56, H - 70, 52, 58, 14, 0.36),
+        (W - 72, H - 60, 62, 38, -12, 0.38),
+        (W * 0.5, 24, 52, 20, 0, 0.24),
+        (W - 36, H * 0.45, 24, 54, 6, 0.26),
+        (34, H * 0.62, 22, 48, -8, 0.24),
     ]
     for idx, (sx, sy, rx, ry, rot, al) in enumerate(stains):
-        pts = disc_pts(sx, sy, rx, ry, rot=rot, n=44)
-        # Slightly irregular edge
+        pts = disc_pts(sx, sy, rx, ry, rot=rot, n=48)
         ctr = np.array([sx, sy], np.float32)
         d = pts - ctr
-        wob = 1.0 + 0.16 * fbm1d(len(pts), 8, 3, 50 + idx)
-        sm = blur_f(c.poly_mask(ctr + d * wob[:, None]), 3.5 * s) * sheet_m
+        wob = 1.0 + 0.18 * fbm1d(len(pts), 9, 3, 50 + idx)
+        sm = blur_f(c.poly_mask(ctr + d * wob[:, None]), 5.5 * s) * sheet_m
         c._over(sm, PARCH_STAIN, alpha=al)
 
-    # Subtle diagonal paper fold creases (authentic crumpled-poster feel)
-    c.stroke([(26, 210), (145, 92), (255, 24)], 2.2, colour=PARCH_DEEP, alpha=0.38, jitter=0.5)
-    c.stroke([(28, 213), (147, 95), (257, 27)], 1.4, colour=IVORY, alpha=0.35, jitter=0.3)
-    c.stroke([(W - 210, H - 24), (W - 110, H - 120), (W - 24, H - 220)], 2.2, colour=PARCH_DEEP, alpha=0.36, jitter=0.5)
-    c.stroke([(W - 208, H - 21), (W - 108, H - 117), (W - 22, H - 217)], 1.3, colour=IVORY, alpha=0.32, jitter=0.3)
+    # Subtle crumpled paper fold lines (upper-left corner fold + lower-right crease + faint mid fold)
+    c.stroke([(22, 188), (118, 92), (218, 20)], 2.4, colour=PARCH_STAIN, alpha=0.34, jitter=0.5)
+    c.stroke([(24, 191), (120, 95), (220, 23)], 1.5, colour=PARCH_LIGHT, alpha=0.42, jitter=0.3)
+    c.stroke([(W - 220, H - 20), (W - 115, H - 118), (W - 22, H - 216)], 2.4, colour=PARCH_STAIN, alpha=0.34, jitter=0.5)
+    c.stroke([(W - 218, H - 17), (W - 113, H - 115), (W - 20, H - 213)], 1.5, colour=PARCH_LIGHT, alpha=0.38, jitter=0.3)
+    # Very faint horizontal mid-poster fold line (posters were folded in News Coo delivery!)
+    c.stroke([(24, H * 0.52), (W * 0.5, H * 0.524), (W - 26, H * 0.518)], 1.8, colour=PARCH_STAIN, alpha=0.16, jitter=0.4)
 
-    # Subtle tear-shadow creases right inside the outer margin (staying outside the inner border)
-    c.stroke([(e1x - 10, 396), (e1x - 22, 401)], 1.6, colour=SEPIA_INK, alpha=0.45, jitter=0.2)
-    c.stroke([(194, e1y - 8), (200, e1y - 20)], 1.6, colour=SEPIA_INK, alpha=0.45, jitter=0.2)
+    # Tiny paper tear cracks starting cleanly from the biggest outer notches
+    c.stroke([(e1x - 10, 396), (e1x - 30, 404)], 2.0, colour=SEPIA_INK, alpha=0.55, jitter=0.25)
+    c.stroke([(196, e1y - 9), (206, e1y - 28)], 2.0, colour=SEPIA_INK, alpha=0.55, jitter=0.25)
+    c.stroke([(e0 + 8, 668), (e0 + 26, 674)], 1.8, colour=SEPIA_INK, alpha=0.48, jitter=0.25)
 
-    # Classic One Piece double woodblock border rule (clean sepia-ink, inset from edges)
-    b1x, b1y = 32, 32
-    b2x, b2y = W - 38, H - 38
-    c.stroke([(b1x, b1y), (b2x, b1y), (b2x, b2y), (b1x, b2y)], 4.2, colour=SEPIA_INK, closed=True, jitter=0.35)
-    g = 8
-    c.stroke([(b1x + g, b1y + g), (b2x - g, b1y + g), (b2x - g, b2y - g), (b1x + g, b2y - g)],
-             1.8, colour=SEPIA_INK, closed=True, jitter=0.25, alpha=0.82)
+    # Bold anime cel-shaded outer paper outline + hard cel drop shadow (NO inner box!)
+    c.stroke(outer, 6.2, colour=INK, closed=True, jitter=0.42)
 
-    # Small woodcut corner ticks (traditional printed poster ornament)
-    for cx, dx in ((b1x + g, 1), (b2x - g, -1)):
-        for cy, dy in ((b1y + g, 1), (b2y - g, -1)):
-            c.stroke([(cx + dx * 2, cy + dy * 14), (cx + dx * 14, cy + dy * 14), (cx + dx * 14, cy + dy * 2)],
-                     2.0, colour=SEPIA_INK, jitter=0.15, alpha=0.78)
+    return c.render(drop=(6, 7), drop_col=INK)
 
-    # Outer bold anime ink silhouette
-    c.stroke(outer, 6.2, colour=INK, closed=True, jitter=0.4)
 
-    img = c.render(drop=(6, 7), drop_col=INK)
-    return img
+# ==============================================================================
+# 1b. Authentic One Piece distressed woodblock Roman-serif lettering PNGs
+# ==============================================================================
+def _load_serif_font(px_size):
+    for path in SERIF_BOLD_CANDIDATES:
+        if os.path.exists(path):
+            return ImageFont.truetype(path, int(round(px_size)))
+    return ImageFont.load_default()
+
+
+def _render_woodblock_text(text, W, H, font_px, stretch_y=1.36, tracking=0.0, colour=SEPIA_INK, seed=701):
+    """Render classic One Piece vertically-stretched Roman serif lettering with subtle weathered
+    woodblock ink grain so it looks genuinely printed onto aged kraft parchment."""
+    s = 3
+    Ww, Hw = W * s, H * s
+    font = _load_serif_font(font_px * s)
+
+    # Measure individual glyphs with custom tracking
+    tmp = Image.new('L', (Ww * 2, Hw * 2), 0)
+    td = ImageDraw.Draw(tmp)
+    chars = list(text)
+    advs = [td.textlength(ch, font=font) for ch in chars]
+    track_px = tracking * font_px * s
+    total_w = sum(advs) + track_px * max(0, len(chars) - 1)
+
+    # Draw unstretched on tall scratch canvas
+    raw_h = int(round(Hw * 1.4))
+    raw_w = max(Ww, int(math.ceil(total_w)) + 60 * s)
+    canvas = Image.new('L', (raw_w, raw_h), 0)
+    cd = ImageDraw.Draw(canvas)
+    x = (raw_w - total_w) * 0.5
+    y = raw_h * 0.5
+    for ch, adv in zip(chars, advs):
+        cd.text((x, y), ch, font=font, fill=255, anchor='lm')
+        x += adv + track_px
+
+    # Crop tight around rendered ink
+    arr = np.asarray(canvas, np.float32) / 255.0
+    ys, xs = np.nonzero(arr > 0.05)
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+    crop = Image.fromarray((arr[y0:y1, x0:x1] * 255).astype(np.uint8), 'L')
+
+    # Apply iconic One Piece vertical stretch (Times Bold stretched tall!), then fit cleanly into (Ww, Hw)
+    cw, ch_ = crop.size
+    stretched_h = int(round(ch_ * stretch_y))
+    pad_x, pad_y = 10 * s, 8 * s
+    fit_scale = min((Ww - 2 * pad_x) / max(1, cw), (Hw - 2 * pad_y) / max(1, stretched_h))
+    tw = max(1, int(round(cw * fit_scale)))
+    th = max(1, int(round(stretched_h * fit_scale)))
+    fitted = crop.resize((tw, th), Image.BICUBIC)
+
+    placed = Image.new('L', (Ww, Hw), 0)
+    placed.paste(fitted, ((Ww - tw) // 2, (Hw - th) // 2))
+    m = np.asarray(placed, np.float32) / 255.0
+
+    # Subtle weathered woodblock print tooth (micro ink breaks & uneven press, still super sharp!)
+    tooth = value_noise2d(Hw, Ww, 3.2 * s, seed=seed)
+    press = value_noise2d(Hw, Ww, 26.0 * s, seed=seed + 1)
+    # Keep solid core (~86–98% ink coverage) with authentic dry-ink texture on edges/specks
+    ink_cov = np.clip(0.84 + 0.24 * press + 0.14 * (tooth - 0.5), 0.72, 1.0)
+    pits = smoothstep(0.10, 0.19, tooth)
+    a = np.clip(m * ink_cov * (0.86 + 0.14 * pits), 0.0, 1.0)
+    rgb = hexc(colour)[None, None, :] * a[..., None]
+    return clear_margin(to_image(rgb, a, s), 3)
+
+
+def gen_wanted_title():
+    """Massive iconic One Piece W A N T E D woodblock serif masthead."""
+    return _render_woodblock_text('WANTED', 600, 136, font_px=96, stretch_y=1.42, tracking=0.055, seed=711)
+
+
+def gen_wanted_sub():
+    """Classic One Piece DEAD OR ALIVE cadence -> PUMP OR DUMP in Roman serif capitals."""
+    return _render_woodblock_text('PUMP OR DUMP', 560, 62, font_px=42, stretch_y=1.18, tracking=0.14, seed=721)
+
+
+def gen_wanted_marine():
+    """Classic One Piece MARINE-style bottom-right serif stamp -> RUGRUSH."""
+    return _render_woodblock_text('RUGRUSH', 260, 44, font_px=28, stretch_y=1.12, tracking=0.18, seed=731)
 
 
 # ==============================================================================
@@ -862,6 +956,12 @@ def main():
 
     if all_targets or 'poster-wanted' in targets:
         save_static(gen_poster_wanted(), 'poster-wanted.png')
+    if all_targets or 'wanted-title' in targets:
+        save_static(gen_wanted_title(), 'wanted-title.png')
+    if all_targets or 'wanted-sub' in targets:
+        save_static(gen_wanted_sub(), 'wanted-sub.png')
+    if all_targets or 'wanted-marine' in targets:
+        save_static(gen_wanted_marine(), 'wanted-marine.png')
     if all_targets or 'mugshot-bg' in targets:
         save_static(gen_mugshot_bg(), 'mugshot-bg.png')
     if all_targets or 'bounty-emblem' in targets:

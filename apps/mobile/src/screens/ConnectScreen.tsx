@@ -81,7 +81,12 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
               />
               <Image source={ART_WANTED.pin} fadeDuration={0} style={styles.pin} />
               <Image source={sealArt} fadeDuration={0} style={styles.seal} />
-              <Text style={styles.posterMasthead}>WANTED</Text>
+              <Image
+                source={ART_WANTED.wantedTitle}
+                fadeDuration={0}
+                resizeMode="contain"
+                style={styles.posterMastheadArt}
+              />
               <Text style={styles.posterKicker}>CAPTAIN · DEAD OR ALIVE</Text>
               <Text style={styles.posterWallet} numberOfLines={1} adjustsFontSizeToFit>
                 {truncateWallet(walletAddress)}
@@ -130,7 +135,12 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
 
               <View style={styles.posterFooter}>
                 <Text style={styles.posterFinePrint}>SOLANA DEVNET</Text>
-                <Text style={styles.posterMarine}>RUGRUSH</Text>
+                <Image
+                  source={ART_WANTED.wantedMarine}
+                  fadeDuration={0}
+                  resizeMode="contain"
+                  style={styles.posterMarineArt}
+                />
               </View>
             </View>
           </>
@@ -418,12 +428,10 @@ const styles = StyleSheet.create({
     height: 54,
     transform: [{ rotate: '10deg' }],
   },
-  posterMasthead: {
-    fontFamily: fonts.display,
-    fontSize: 22,
-    lineHeight: 26,
-    letterSpacing: 3.6,
-    color: colors.sepiaInk,
+  posterMastheadArt: {
+    width: '66%',
+    height: 32,
+    marginBottom: 2,
   },
   posterKicker: {
     ...type.label,
@@ -526,11 +534,9 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     color: colors.sepiaMuted,
   },
-  posterMarine: {
-    fontFamily: fonts.hudBold,
-    fontSize: 11,
-    letterSpacing: 2.2,
-    color: colors.sepiaInk,
+  posterMarineArt: {
+    width: 78,
+    height: 15,
   },
 
   // ---- messages

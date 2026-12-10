@@ -63,9 +63,16 @@ function Podium({
               style={[StyleSheet.absoluteFill, styles.podiumSheet, !first && styles.podiumSheetDim]}
             />
             <Image source={ART_WANTED.pin} fadeDuration={0} style={styles.podiumPin} />
-            <Text style={[styles.podiumKicker, first && styles.podiumKickerFirst]}>
-              {isMe ? 'YOU' : 'WANTED'}
-            </Text>
+            {isMe ? (
+              <Text style={[styles.podiumKicker, first && styles.podiumKickerFirst]}>YOU</Text>
+            ) : (
+              <Image
+                source={ART_WANTED.wantedTitle}
+                fadeDuration={0}
+                resizeMode="contain"
+                style={[styles.podiumWantedArt, first && styles.podiumWantedArtFirst]}
+              />
+            )}
             <Text style={[styles.podiumRank, first && styles.podiumRankFirst]}>{entry.rank}</Text>
             <Text style={styles.podiumWallet} numberOfLines={1}>
               {truncateLeaderboardWallet(entry.wallet_address)}
@@ -382,6 +389,14 @@ const styles = StyleSheet.create({
   podiumKickerFirst: {
     fontSize: 11,
     letterSpacing: 2.2,
+  },
+  podiumWantedArt: {
+    width: '86%',
+    height: 16,
+    marginBottom: 2,
+  },
+  podiumWantedArtFirst: {
+    height: 20,
   },
   podiumRank: {
     fontFamily: fonts.display,

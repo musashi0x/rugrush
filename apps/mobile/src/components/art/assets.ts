@@ -8,6 +8,9 @@ import modalScrollTop from '../../../assets/art/modal-scroll-top.png';
 import mugshotBg from '../../../assets/art/mugshot-bg.png';
 import pinArt from '../../../assets/art/pin.png';
 import posterWanted from '../../../assets/art/poster-wanted.png';
+import wantedMarine from '../../../assets/art/wanted-marine.png';
+import wantedSub from '../../../assets/art/wanted-sub.png';
+import wantedTitle from '../../../assets/art/wanted-title.png';
 
 export const ART_SCROLL = {
   top: modalScrollTop,
@@ -26,4 +29,7 @@ export const ART_WANTED = {
   mugshotBg,
   bountyEmblem,
   pin: pinArt,
+  wantedTitle,
+  wantedSub,
+  wantedMarine,
 } as const;
