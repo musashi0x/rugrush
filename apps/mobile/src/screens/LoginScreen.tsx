@@ -131,16 +131,6 @@ export function LoginScreen({ auth, onClose }: LoginScreenProps) {
         <View style={[styles.layer, styles.deepWater, { height: frontLift + 1 }]} />
       </View>
 
-      <Pressable
-        onPress={onClose}
-        hitSlop={14}
-        accessibilityRole="button"
-        accessibilityLabel="Close sign in"
-        style={[styles.close, { top: insets.top + 10 }]}
-      >
-        <Text style={styles.closeGlyph}>✕</Text>
-      </Pressable>
-
       <Sprite
         name="loginLogo"
         width={logoWidth}
@@ -227,22 +217,6 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     backgroundColor: colors.pirateHull,
-  },
-  close: {
-    position: 'absolute',
-    right: 16,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(19, 39, 74, 0.7)',
-  },
-  closeGlyph: {
-    fontFamily: fonts.hudBold,
-    fontSize: 20,
-    lineHeight: 24,
-    color: colors.slate,
   },
   wordmark: {
     position: 'absolute',
