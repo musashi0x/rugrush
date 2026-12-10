@@ -19,13 +19,15 @@ export interface WaveWipeProps {
   trigger: string | number;
   /** Called while the wave covers the screen: swap the content here. */
   onCovered: () => void;
+  /** Called once the wave has left the top of the screen. */
+  onDone?: () => void;
 }
 
 /**
  * Screen transition: a breaking wave (frame-animated crest) rolls up over the screen, the
  * content changes underneath it, and the wave carries on off the top. Touches pass through.
  */
-export function WaveWipe({ trigger, onCovered }: WaveWipeProps) {
+export function WaveWipe({ trigger, onCovered, onDone }: WaveWipeProps) {
   const { width, height } = useWindowDimensions();
   const [active, setActive] = useState(false);
   // 0: below the screen, 1: covering it
@@ -49,8 +51,17 @@ export function WaveWipe({ trigger, onCovered }: WaveWipeProps) {
   const handleCovered = useCallback(() => {
     setCoveredSeq((n) => n + 1);
   }, []);
+  const notifyDone = useEffectEvent(() => {
+    onDone?.();
+  });
+  const [doneSeq, setDoneSeq] = useState(0);
+  useEffect(() => {
+    if (doneSeq > 0) notifyDone();
+  }, [doneSeq]);
+
   const handleDone = useCallback(() => {
     setActive(false);
+    setDoneSeq((n) => n + 1);
   }, []);
 
   const [lastTrigger, setLastTrigger] = useState(trigger);

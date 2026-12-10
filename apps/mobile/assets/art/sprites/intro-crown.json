@@ -1,0 +1,12 @@
+{
+  "name": "intro-crown",
+  "file": "intro-crown.png",
+  "frameWidth": 400,
+  "frameHeight": 400,
+  "columns": 5,
+  "rows": 5,
+  "frames": 24,
+  "fps": 24,
+  "loop": false,
+  "loopFrom": 0
+}

@@ -47,6 +47,12 @@ def main():
         '  /** When looping, playback returns to this frame (an intro plays once before the idle loop). */',
         '  loopFrom: number;',
         '  meta?: Readonly<Record<string, number>>;',
+        '  /**',
+        '   * Per-frame offset of the whole cel, in cell widths / heights: the drawing is panned across the',
+        '   * screen on the same frame clock (a coin rolling in from off-screen keeps a small cell).',
+        '   */',
+        '  trackX?: readonly number[];',
+        '  trackY?: readonly number[];',
         '}',
         '',
         'export const SPRITES = {',
@@ -56,6 +62,10 @@ def main():
         if s.get('meta'):
             inner = ', '.join(f'{k}: {v}' for k, v in s['meta'].items())
             meta = f', meta: {{ {inner} }}'
+        if s.get('track'):
+            for axis in ('x', 'y'):
+                if any(s['track'][axis]):
+                    meta += f", track{axis.upper()}: [{', '.join(str(v) for v in s['track'][axis])}]"
         out.append(
             f"  {camel(s['name'])}: {{ source: {camel(s['name'])}Sheet, frameWidth: {s['frameWidth']}, "
             f"frameHeight: {s['frameHeight']}, columns: {s['columns']}, rows: {s['rows']}, frames: {s['frames']}, "

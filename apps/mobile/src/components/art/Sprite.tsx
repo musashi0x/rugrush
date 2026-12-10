@@ -31,6 +31,8 @@ export interface SpriteProps {
   repeatX?: number;
   /** Called once when a non-looping sprite reaches its last frame. */
   onEnd?: () => void;
+  /** Called when the sheet's bitmap has been decoded and can be drawn. */
+  onLoad?: () => void;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -56,10 +58,12 @@ export function Sprite({
   playKey,
   repeatX = 1,
   onEnd,
+  onLoad,
   style,
 }: SpriteProps) {
   const sheet: SpriteSheet = SPRITES[name];
-  const { columns, rows, frames, loop, loopFrom } = sheet;
+  const { columns, rows, frames, loop, loopFrom, trackX, trackY } = sheet;
+  const hasTrack = Boolean(trackX || trackY);
   const rate = fps ?? (sheet.fps > 0 ? sheet.fps : 12);
   const idleRate = loopFps ?? rate;
   const height = spriteHeight(name, width);
@@ -148,6 +152,18 @@ export function Sprite({
     };
   });
 
+  // A sheet with a track pans its whole cel, one step per frame, on the same clock
+  const trackStyle = useAnimatedStyle(() => {
+    if (!trackX && !trackY) return {};
+    const index = Math.min(frames - 1, Math.max(0, Math.floor(clock.value)));
+    return {
+      transform: [
+        { translateX: (trackX?.[index] ?? 0) * width },
+        { translateY: (trackY?.[index] ?? 0) * height },
+      ],
+    };
+  });
+
   const cell = (key: number) => (
     <View key={key} style={[styles.cell, { width, height }]}>
       <Animated.Image
@@ -161,14 +177,18 @@ export function Sprite({
 
   if (repeatX <= 1) {
     return (
-      <View pointerEvents="none" style={[styles.cell, { width, height }, style]}>
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.cell, { width, height }, style, hasTrack && trackStyle]}
+      >
         <Animated.Image
           source={sheet.source}
           fadeDuration={0}
           resizeMode="stretch"
+          onLoad={onLoad}
           style={[{ width: width * columns, height: height * rows }, sheetStyle]}
         />
-      </View>
+      </Animated.View>
     );
   }
 

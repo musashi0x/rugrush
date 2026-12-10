@@ -14,6 +14,7 @@ import barlowSemiBold from '../assets/fonts/Barlow-SemiBold.ttf';
 import barlowCondensedBold from '../assets/fonts/BarlowCondensed-Bold.ttf';
 import barlowCondensedMedium from '../assets/fonts/BarlowCondensed-Medium.ttf';
 import barlowCondensedSemiBold from '../assets/fonts/BarlowCondensed-SemiBold.ttf';
+import { IntroScene } from './components/IntroScene';
 import { TabBar, type TabSpec } from './components/TabBar';
 import { Tiled } from './components/art/Tiled';
 import { WaveWipe } from './components/art/WaveWipe';
@@ -108,6 +109,28 @@ function AppShell() {
   );
 }
 
+/**
+ * The app behind its opening sequence. The saved session is restored while the intro plays;
+ * the screens are mounted only when the intro hands off, so a blind-chart round does not start
+ * counting down behind it.
+ */
+function Stage() {
+  const { isRestoring } = useMwaAuthContext();
+  const [appMounted, setAppMounted] = useState(false);
+  const [introDone, setIntroDone] = useState(false);
+  const mountApp = useCallback(() => setAppMounted(true), []);
+  const endIntro = useCallback(() => setIntroDone(true), []);
+
+  return (
+    <View style={styles.gestureRoot}>
+      {appMounted ? <AppShell /> : null}
+      {introDone ? null : (
+        <IntroScene ready={!isRestoring} onHandOff={mountApp} onDone={endIntro} />
+      )}
+    </View>
+  );
+}
+
 export function App() {
   const [fontsLoaded, fontError] = useFonts(FONTS);
   // A font that fails to load must not brick the app: fall back to system faces
@@ -118,7 +141,7 @@ export function App() {
       <SafeAreaProvider>
         {ready ? (
           <MwaAuthProvider>
-            <AppShell />
+            <Stage />
           </MwaAuthProvider>
         ) : null}
       </SafeAreaProvider>

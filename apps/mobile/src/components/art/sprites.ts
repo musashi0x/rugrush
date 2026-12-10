@@ -15,6 +15,9 @@ import fxDumpSheet from '../../../assets/art/sprites/fx-dump.png';
 import fxPumpSheet from '../../../assets/art/sprites/fx-pump.png';
 import helmSpinSheet from '../../../assets/art/sprites/helm-spin.png';
 import hourglassSheet from '../../../assets/art/sprites/hourglass.png';
+import introCrownSheet from '../../../assets/art/sprites/intro-crown.png';
+import introPlungeSheet from '../../../assets/art/sprites/intro-plunge.png';
+import introRollSheet from '../../../assets/art/sprites/intro-roll.png';
 import kegBoomSheet from '../../../assets/art/sprites/keg-boom.png';
 import kegSheet from '../../../assets/art/sprites/keg.png';
 import pumpFlareSheet from '../../../assets/art/sprites/pump-flare.png';
@@ -46,6 +49,12 @@ export interface SpriteSheet {
   /** When looping, playback returns to this frame (an intro plays once before the idle loop). */
   loopFrom: number;
   meta?: Readonly<Record<string, number>>;
+  /**
+   * Per-frame offset of the whole cel, in cell widths / heights: the drawing is panned across the
+   * screen on the same frame clock (a coin rolling in from off-screen keeps a small cell).
+   */
+  trackX?: readonly number[];
+  trackY?: readonly number[];
 }
 
 export const SPRITES = {
@@ -60,6 +69,9 @@ export const SPRITES = {
   fxPump: { source: fxPumpSheet, frameWidth: 360, frameHeight: 360, columns: 3, rows: 4, frames: 10, fps: 18, loop: false, loopFrom: 0 },
   helmSpin: { source: helmSpinSheet, frameWidth: 160, frameHeight: 160, columns: 3, rows: 3, frames: 8, fps: 12, loop: true, loopFrom: 0 },
   hourglass: { source: hourglassSheet, frameWidth: 168, frameHeight: 168, columns: 4, rows: 4, frames: 16, fps: 0, loop: false, loopFrom: 0 },
+  introCrown: { source: introCrownSheet, frameWidth: 400, frameHeight: 400, columns: 5, rows: 5, frames: 24, fps: 24, loop: false, loopFrom: 0 },
+  introPlunge: { source: introPlungeSheet, frameWidth: 400, frameHeight: 400, columns: 4, rows: 4, frames: 14, fps: 24, loop: false, loopFrom: 0, trackY: [0.0, 0.0, 0.0, 0.0, -0.07, -0.17, -0.21, -0.15, 0.06, 0.46, 1.05, 1.82, 2.75, 3.65] },
+  introRoll: { source: introRollSheet, frameWidth: 400, frameHeight: 400, columns: 5, rows: 5, frames: 24, fps: 24, loop: false, loopFrom: 0, trackX: [-1.32, -1.13, -0.95, -0.78, -0.62, -0.48, -0.36, -0.255, -0.17, -0.1, -0.05, -0.012, 0.016, 0.022, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
   kegBoom: { source: kegBoomSheet, frameWidth: 256, frameHeight: 256, columns: 3, rows: 4, frames: 12, fps: 18, loop: false, loopFrom: 0 },
   keg: { source: kegSheet, frameWidth: 128, frameHeight: 128, columns: 2, rows: 3, frames: 6, fps: 8, loop: true, loopFrom: 0 },
   pumpFlare: { source: pumpFlareSheet, frameWidth: 96, frameHeight: 96, columns: 3, rows: 3, frames: 8, fps: 12, loop: true, loopFrom: 0 },
