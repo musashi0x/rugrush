@@ -82,6 +82,12 @@ export interface UseMwaAuthReturn {
   /** Stores the session a wallet visit returned (the wallet may have issued a new token). */
   rememberWalletSession: (session: WalletSession) => Promise<void>;
   signOut: () => Promise<void>;
+  isDeletingAccount: boolean;
+  /**
+   * Deletes everything the server stores about this wallet, then signs out.
+   * Resolves false (with `error` set) when nothing was deleted.
+   */
+  deleteAccount: () => Promise<boolean>;
   clearError: () => void;
 }
 
@@ -447,6 +453,22 @@ export function useMwaAuth(): UseMwaAuthReturn {
     ).catch(() => undefined);
   }, [resetSessionState, walletSession]);
 
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const deleteAccount = useCallback(async (): Promise<boolean> => {
+    setError(null);
+    setIsDeletingAccount(true);
+    try {
+      await apiClient.deleteAccount();
+    } catch (err) {
+      setError(describeError(err, 'Could not delete your data. Nothing was removed. Try again.'));
+      return false;
+    } finally {
+      setIsDeletingAccount(false);
+    }
+    await signOut();
+    return true;
+  }, [signOut]);
+
   const clearError = useCallback(() => setError(null), []);
 
   const hasSeekerSgt = Boolean(user?.has_seeker_sgt === 1 || debugSgtEnabled);
@@ -479,6 +501,8 @@ export function useMwaAuth(): UseMwaAuthReturn {
       refreshProfile,
       rememberWalletSession,
       signOut,
+      isDeletingAccount,
+      deleteAccount,
       clearError,
     }),
     [
@@ -487,9 +511,11 @@ export function useMwaAuth(): UseMwaAuthReturn {
       connectAndSignIn,
       connectPhase,
       debugSgtEnabled,
+      deleteAccount,
       error,
       hasSeekerSgt,
       isConnecting,
+      isDeletingAccount,
       isRefreshingBalance,
       isRestoring,
       isTogglingSgt,

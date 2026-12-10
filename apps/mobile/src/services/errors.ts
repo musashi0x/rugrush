@@ -80,6 +80,9 @@ export function describeError(err: unknown, fallback: string): string {
       return 'Solana Devnet is slow right now. Try again in a few seconds.';
     }
     if (lower.includes('settlement in progress')) return 'Settlement is already in progress…';
+    if (lower.includes('still being settled')) {
+      return 'A round is still being settled. Wait for it to finish, then try again.';
+    }
     if (lower.includes('has not expired')) return 'The round is still running.';
     if (lower.includes('coingecko') || lower.includes('price')) {
       return 'Live prices are unavailable right now. Try again in a moment.';

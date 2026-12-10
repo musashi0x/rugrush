@@ -4,6 +4,7 @@ import { arcadeRoutes } from './routes/arcade';
 import { authRoutes, purgeExpiredNonces } from './routes/auth';
 import { blitzRoutes, reconcilePayouts, settleExpiredBets } from './routes/blitz';
 import { leaderboardRoutes } from './routes/leaderboard';
+import { siteRoutes } from './routes/site';
 import type { AppEnv, Bindings } from './types';
 
 export const app = new Hono<AppEnv>();
@@ -12,14 +13,10 @@ app.use(
   '*',
   cors({
     origin: '*',
-    allowMethods: ['GET', 'POST', 'OPTIONS'],
+    allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Authorization'],
   })
 );
-
-app.get('/', (c) => {
-  return c.json({ ok: true, service: 'rugrush-api' });
-});
 
 app.get('/health', (c) => {
   return c.json({ ok: true, service: 'rugrush-api' });
@@ -29,6 +26,8 @@ app.route('/api/auth', authRoutes);
 app.route('/api/blitz', blitzRoutes);
 app.route('/api/arcade', arcadeRoutes);
 app.route('/api/leaderboard', leaderboardRoutes);
+// Landing page, privacy policy and terms (the dApp Store listing links to them)
+app.route('/', siteRoutes);
 
 export default {
   fetch: app.fetch,

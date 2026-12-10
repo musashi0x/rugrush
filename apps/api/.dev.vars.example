@@ -25,5 +25,9 @@ SOLANA_RPC_URL=https://solana-devnet.api.onfinality.io/public
 # It should be the host of the app identity URI in apps/mobile/src/config/env.ts.
 # SIWS_DOMAIN=
 
+# Optional: support contact shown on the public pages (/, /privacy, /terms): an https:// or
+# mailto: link, or plain text. Defaults to the repository's issue tracker.
+# SUPPORT_CONTACT=mailto:you@example.com
+
 # Enables local-only helpers (debug_sgt). wrangler.toml defaults to "production".
 ENVIRONMENT=development

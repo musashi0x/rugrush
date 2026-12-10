@@ -10,6 +10,8 @@ export interface Bindings {
   SIWS_DOMAIN?: string;
   ENVIRONMENT: 'development' | 'production';
   SGT_MINT_ADDRESSES?: string;
+  /** Shown on the public pages: an https:// or mailto: link, or plain text. */
+  SUPPORT_CONTACT?: string;
   /** RPC used only for the Seeker token ownership check (tokens live on mainnet). */
   SGT_RPC_URL?: string;
   /** Durable Object that settles each Blitz bet at its expiry time. Optional: cron is the fallback. */

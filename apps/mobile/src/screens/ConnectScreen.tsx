@@ -1,6 +1,16 @@
 import { SeekerConnectButton } from '@solana-mobile/seeker-connect-react-native';
 import React, { useEffect } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import {
+  Alert,
+  Image,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
 import pinArt from '../../assets/art/pin.png';
 import sealArt from '../../assets/art/seal-verified.png';
 import { Sprite } from '../components/art/Sprite';
@@ -15,7 +25,7 @@ import { FAUCET_URL } from '../services/errors';
 import { pirateTheme } from '../theme/pirateTheme';
 import { isSeekerDevice } from '../utils/device';
 import { formatSol, truncateAddress } from '../utils/format';
-import { SOLANA_CONSTANTS } from '../config/env';
+import { ENV, SOLANA_CONSTANTS } from '../config/env';
 
 const CONNECT_PHASE_LABEL = {
   idle: 'Connect wallet',
@@ -49,8 +59,21 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
     refreshBalance,
     openFaucet,
     signOut,
+    isDeletingAccount,
+    deleteAccount,
     clearError,
   } = auth;
+
+  const confirmDelete = () => {
+    Alert.alert(
+      'Delete my data?',
+      'Your points, streaks, wagers and Arcade rounds are removed from RugRush for good and you are signed out. Transactions already on Solana stay on-chain.',
+      [
+        { text: 'Keep my data', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => void deleteAccount() },
+      ],
+    );
+  };
 
   // Balance can change outside the app (faucet, payouts): re-read it whenever this tab opens
   useEffect(() => {
@@ -188,14 +211,31 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
             accessibilityRole="link"
             trailing={<Text style={styles.rowChevron}>↗</Text>}
           />
+          <SettingRow
+            title="Privacy & terms"
+            detail="What RugRush stores about your wallet, and the rules of the game."
+            last={!isConnected}
+            onPress={() => void Linking.openURL(`${ENV.apiUrl}/privacy`).catch(() => undefined)}
+            accessibilityRole="link"
+            trailing={<Text style={styles.rowChevron}>↗</Text>}
+          />
           {isConnected ? (
-            <SettingRow
-              title="Sign out"
-              destructive
-              last
-              onPress={() => void signOut()}
-              accessibilityRole="button"
-            />
+            <>
+              <SettingRow
+                title="Sign out"
+                destructive
+                onPress={() => void signOut()}
+                accessibilityRole="button"
+              />
+              <SettingRow
+                title={isDeletingAccount ? 'Deleting…' : 'Delete my data'}
+                detail="Removes your scores, wagers and wallet address from RugRush."
+                destructive
+                last
+                onPress={isDeletingAccount ? undefined : confirmDelete}
+                accessibilityRole="button"
+              />
+            </>
           ) : null}
         </View>
 

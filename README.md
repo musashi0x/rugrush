@@ -103,6 +103,7 @@ RugRush uses an **anime pirate** cel-shaded UI (`#0B1020` Abyssal Sea, `#161E35`
 │   │   │   ├── types.ts                          # Bindings, DTOs, D1 row types
 │   │   │   ├── middleware/auth.ts                # HS256 JWT verification (requireAuth/optionalAuth)
 │   │   │   ├── routes/{auth,blitz,arcade,leaderboard}.ts
+│   │   │   ├── routes/site.ts                    # Public landing page, /privacy and /terms
 │   │   │   └── services/{coingecko,solana,notifications}.ts
 │   │   └── tests/                                # Vitest unit & route suites
 │   └── mobile/                                   # Expo React Native Android app
@@ -176,6 +177,10 @@ Mounted on **`BlitzScreen`**, **`ArcadeScreen`**, and inside the **Spyglass X-Ra
   - Backend inspects both `TOKEN_PROGRAM_ID` (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`) and `TOKEN_2022_PROGRAM_ID` (`TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`) including `tokenGroupMember` extensions.
   - Grants **2x bounty points** across Blitz & Arcade and unlocks 1 complimentary **Spyglass X-Ray** token security scan per session.
   - Includes a **Devnet SGT Debug Override** switch on `ConnectScreen` backed by `POST /api/auth/debug-sgt` (strictly disabled with `403` when `ENVIRONMENT === 'production'`).
+- **Your data, deletable (`ConnectScreen` → *Delete my data*)**:
+  - `DELETE /api/auth/account` removes the wallet's rows from `users`, `blitz_bets`, `arcade_rounds` and `sgt_claims` in one D1 transaction, clears the cached board, and signs the player out. It answers `409` while a round is `ACTIVE` or a payout is still `SENT`.
+  - Only the signatures of the deleted wagers are kept (`spent_wager_sigs`, no wallet or outcome beside them), because `bet_tx_sig` uniqueness is what stops a settled wager from being registered and paid again.
+  - The Worker serves the public pages a store listing needs: `/` (landing), `/privacy` (exactly what is stored and how to delete it) and `/terms`. The support link on them comes from the optional `SUPPORT_CONTACT` variable.
 - **Devnet Balance & Faucet**:
   - `ConnectScreen` and the Blitz header show the wallet's Devnet SOL balance. `requestAirdrop` on the public RPC is almost always rate-limited, so the app links to the official faucet (`https://faucet.solana.com`) instead, and Blitz offers the same link when the balance cannot cover a wager.
 - **Native Feedback & Push Notifications**:

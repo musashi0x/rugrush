@@ -637,6 +637,16 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
     return c.json(replay.body, replay.status);
   }
 
+  // A wager whose bet was removed by an account deletion stays spent
+  const spent = await c.env.DB.prepare(
+    'SELECT 1 AS spent FROM spent_wager_sigs WHERE bet_tx_sig = ?'
+  )
+    .bind(betTxSig)
+    .first('spent');
+  if (spent) {
+    return c.json({ error: 'Duplicate bet_tx_sig' }, 409);
+  }
+
   try {
     await verifyBlitzWagerTransaction(c.env, {
       signature: betTxSig,

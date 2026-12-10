@@ -162,6 +162,12 @@ describe('describeError', () => {
     ).toMatch(/hasn't been confirmed/i);
   });
 
+  it('explains why data cannot be deleted while a round is open', () => {
+    expect(describeError(new ApiError(409, 'A round is still being settled'), 'x')).toBe(
+      'A round is still being settled. Wait for it to finish, then try again.',
+    );
+  });
+
   it('recognises a wallet cancellation and low balance', () => {
     const cancelled = Object.assign(new Error('User declined'), { code: 'ERROR_NOT_SIGNED' });
     expect(isUserCancellation(cancelled)).toBe(true);

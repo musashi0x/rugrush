@@ -15,6 +15,7 @@ import type {
   BlitzSettleRequest,
   BlitzSettleResponse,
   DebugSgtResponse,
+  DeleteAccountResponse,
   LeaderboardResponse,
   LeaderboardSubmitRequest,
   LeaderboardSubmitResponse,
@@ -236,6 +237,11 @@ export class RugRushApiClient {
       method: 'POST',
       body: { expo_push_token: expoPushToken },
     });
+  }
+
+  /** Deletes everything the server stores about the signed-in wallet. */
+  public deleteAccount(): Promise<DeleteAccountResponse> {
+    return this.request<DeleteAccountResponse>('/api/auth/account', { method: 'DELETE' });
   }
 
   public setDebugSgt(enabled: boolean): Promise<DebugSgtResponse> {

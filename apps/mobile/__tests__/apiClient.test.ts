@@ -135,6 +135,24 @@ describe('RugRush apiClient', () => {
     unsubscribe();
   });
 
+  it('deleteAccount sends an authenticated DELETE to /api/auth/account', async () => {
+    const fetchSpy = vi.fn<
+      (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+    >(async () => jsonResponse({ deleted: true }));
+    const client = createApiClient({
+      baseUrl: 'https://api.rugrush.test',
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+    });
+    await client.setToken('jwt-to-delete');
+
+    await expect(client.deleteAccount()).resolves.toEqual({ deleted: true });
+
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(String(url)).toBe('https://api.rugrush.test/api/auth/account');
+    expect(init?.method).toBe('DELETE');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer jwt-to-delete');
+  });
+
   it('throws typed ApiError with parsed server details on 4xx/5xx responses', async () => {
     const client = createApiClient({
       baseUrl: 'https://api.rugrush.test',

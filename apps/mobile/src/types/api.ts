@@ -86,6 +86,10 @@ export interface PushTokenResponse {
   ok: true;
 }
 
+export interface DeleteAccountResponse {
+  deleted: boolean;
+}
+
 export interface DebugSgtRequest {
   enabled: boolean;
 }

@@ -134,6 +134,20 @@ export class SqliteD1Database {
   prepare(sql: string): SqliteD1PreparedStatement {
     return new SqliteD1PreparedStatement(this.sqlite, sql);
   }
+
+  /** Like D1: the statements run in order inside one transaction; any failure rolls all back. */
+  async batch(statements: SqliteD1PreparedStatement[]) {
+    this.sqlite.exec('BEGIN');
+    try {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      this.sqlite.exec('COMMIT');
+      return results;
+    } catch (err) {
+      this.sqlite.exec('ROLLBACK');
+      throw err;
+    }
+  }
 }
 
 export interface TestWallet {

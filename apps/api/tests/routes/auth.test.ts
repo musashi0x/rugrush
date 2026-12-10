@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/index';
-import { verifyAuthJwt } from '../../src/middleware/auth';
+import { signAuthJwt, verifyAuthJwt } from '../../src/middleware/auth';
 import * as seekerClaims from '../../src/services/seekerClaims';
 import * as skrNameService from '../../src/services/skrName';
+import * as solanaService from '../../src/services/solana';
 import {
   createTestEnv,
   createTestWallet,
@@ -531,5 +532,169 @@ describe('Auth Routes', () => {
       prodEnv
     );
     expect(prodDebugRes.status).toBe(403);
+  });
+
+  describe('DELETE /api/auth/account', () => {
+    const NOW = 1_700_000_000_000;
+
+    async function seedPlayer(env: ReturnType<typeof createTestEnv>['env'], wallet: string) {
+      await env.DB.prepare(
+        `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at, skr_name)
+         VALUES (?, 1, 2, 4, 900, 5, 3, ?, ?, 'captain.skr')`
+      )
+        .bind(wallet, NOW, NOW)
+        .run();
+      await env.DB.prepare(
+        `INSERT INTO arcade_rounds (id, wallet_address, token_address, token_symbol, token_name, entry_close_price, next_close_price, user_guess, is_correct, credited, created_at, resolved_at)
+         VALUES (?, ?, 'Tok', 'T', 'Token', 1.0, 1.2, 'PUMP', 1, 1, ?, ?)`
+      )
+        .bind(`round-${wallet}`, wallet, NOW, NOW + 5)
+        .run();
+      await env.DB.prepare(
+        'INSERT INTO sgt_claims (mint, wallet_address, claimed_at) VALUES (?, ?, ?)'
+      )
+        .bind(`mint-${wallet}`, wallet, NOW)
+        .run();
+    }
+
+    async function seedBet(
+      env: ReturnType<typeof createTestEnv>['env'],
+      wallet: string,
+      sig: string,
+      status: 'ACTIVE' | 'WON' | 'LOST',
+      payoutState: 'SENT' | 'CONFIRMED' | null = null
+    ) {
+      await env.DB.prepare(
+        `INSERT INTO blitz_bets (id, wallet_address, token_address, token_symbol, direction, amount_lamports, entry_price, bet_tx_sig, status, points_awarded, created_at, expires_at, payout_state)
+         VALUES (?, ?, 'Tok', 'T', 'PUMP', 50000000, 1.0, ?, ?, 0, ?, ?, ?)`
+      )
+        .bind(`bet-${sig}`, wallet, sig, status, NOW, NOW + 60_000, payoutState)
+        .run();
+    }
+
+    async function rowsFor(env: ReturnType<typeof createTestEnv>['env'], wallet: string) {
+      const counts: Record<string, number> = {};
+      for (const table of ['users', 'arcade_rounds', 'blitz_bets', 'sgt_claims']) {
+        counts[table] = Number(
+          await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE wallet_address = ?`)
+            .bind(wallet)
+            .first('n')
+        );
+      }
+      return counts;
+    }
+
+    function deleteAccount(env: ReturnType<typeof createTestEnv>['env'], token?: string) {
+      return app.request(
+        '/api/auth/account',
+        { method: 'DELETE', headers: token ? { Authorization: `Bearer ${token}` } : {} },
+        env
+      );
+    }
+
+    it('removes the player from every table and from the leaderboard', async () => {
+      const { env, kv } = createTestEnv();
+      const wallet = createTestWallet().publicKeyBase58;
+      const other = createTestWallet().publicKeyBase58;
+      await seedPlayer(env, wallet);
+      await seedPlayer(env, other);
+      await seedBet(env, wallet, 'sig-settled', 'WON', 'CONFIRMED');
+      await seedBet(env, other, 'sig-other', 'LOST');
+      await kv.put(`skr:${wallet}`, 'captain.skr');
+
+      // The board is cached with the player on it
+      const before = (await (await app.request('/api/leaderboard', {}, env)).json()) as {
+        entries: Array<{ wallet_address: string }>;
+      };
+      expect(before.entries.map((e) => e.wallet_address)).toContain(wallet);
+
+      const token = await signAuthJwt(env.JWT_SECRET, wallet, true);
+      const res = await deleteAccount(env, token);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ deleted: true });
+
+      expect(await rowsFor(env, wallet)).toEqual({
+        users: 0,
+        arcade_rounds: 0,
+        blitz_bets: 0,
+        sgt_claims: 0,
+      });
+      expect(await kv.get(`skr:${wallet}`)).toBeNull();
+
+      const after = (await (await app.request('/api/leaderboard', {}, env)).json()) as {
+        entries: Array<{ wallet_address: string }>;
+      };
+      expect(after.entries.map((e) => e.wallet_address)).toEqual([other]);
+      // Nobody else's data is touched
+      expect(await rowsFor(env, other)).toEqual({
+        users: 1,
+        arcade_rounds: 1,
+        blitz_bets: 1,
+        sgt_claims: 1,
+      });
+    });
+
+    it.each([
+      ['an ACTIVE bet', 'ACTIVE', null],
+      ['a payout still in flight', 'WON', 'SENT'],
+    ] as const)('answers 409 with %s and leaves every row', async (_label, status, payoutState) => {
+      const { env } = createTestEnv();
+      const wallet = createTestWallet().publicKeyBase58;
+      await seedPlayer(env, wallet);
+      await seedBet(env, wallet, 'sig-old', 'LOST');
+      await seedBet(env, wallet, 'sig-open', status, payoutState);
+
+      const token = await signAuthJwt(env.JWT_SECRET, wallet, false);
+      const res = await deleteAccount(env, token);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: 'A round is still being settled' });
+      expect(await rowsFor(env, wallet)).toEqual({
+        users: 1,
+        arcade_rounds: 1,
+        blitz_bets: 2,
+        sgt_claims: 1,
+      });
+    });
+
+    it('answers 401 without a token', async () => {
+      const { env } = createTestEnv();
+      expect((await deleteAccount(env)).status).toBe(401);
+    });
+
+    it('is a no-op success for a wallet with nothing stored', async () => {
+      const { env } = createTestEnv();
+      const token = await signAuthJwt(env.JWT_SECRET, createTestWallet().publicKeyBase58, false);
+      const res = await deleteAccount(env, token);
+      expect(res.status).toBe(200);
+    });
+
+    it('a wager settled before the deletion cannot be registered again afterwards', async () => {
+      const { env } = createTestEnv();
+      const wallet = createTestWallet().publicKeyBase58;
+      await seedPlayer(env, wallet);
+      await seedBet(env, wallet, 'sig-already-paid', 'WON', 'CONFIRMED');
+      const token = await signAuthJwt(env.JWT_SECRET, wallet, false);
+      expect((await deleteAccount(env, token)).status).toBe(200);
+
+      // The transaction is still on-chain and would pass verification on its own
+      const verify = vi.spyOn(solanaService, 'verifyBlitzWagerTransaction').mockResolvedValue();
+      const res = await app.request(
+        '/api/blitz/bet',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            token_address: 'So11111111111111111111111111111111111111112',
+            token_symbol: 'SOL',
+            direction: 'PUMP',
+            bet_tx_sig: 'sig-already-paid',
+          }),
+        },
+        env
+      );
+      expect(res.status).toBe(409);
+      expect(verify).not.toHaveBeenCalled();
+      expect(await rowsFor(env, wallet)).toMatchObject({ blitz_bets: 0 });
+    });
   });
 });

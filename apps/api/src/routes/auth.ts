@@ -268,6 +268,63 @@ authRoutes.post('/push-token', requireAuth, async (c) => {
   return c.json({ ok: true });
 });
 
+/**
+ * Deletes everything stored about the signed-in wallet.
+ *
+ * Refused while a round is open or a payout is in flight: deleting then would lose the stake or
+ * the record a payout is reconciled against. The whole deletion is one D1 batch (a transaction),
+ * and every statement re-checks that condition, so a bet registered between the check and the
+ * batch cannot be swept away with the account.
+ *
+ * The wager signatures are kept, alone, in `spent_wager_sigs`: without them a settled wager
+ * could be registered again after the deletion and paid a second time.
+ */
+authRoutes.delete('/account', requireAuth, async (c) => {
+  const walletAddress = c.get('walletAddress')!;
+  const db = c.env.DB;
+  const open = `EXISTS (
+    SELECT 1 FROM blitz_bets
+    WHERE wallet_address = ? AND (status = 'ACTIVE' OR payout_state = 'SENT')
+  )`;
+  // True once this batch has removed the bets (or there never were any)
+  const cleared = 'NOT EXISTS (SELECT 1 FROM blitz_bets WHERE wallet_address = ?)';
+
+  await db.batch([
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO spent_wager_sigs (bet_tx_sig, spent_at)
+         SELECT bet_tx_sig, ? FROM blitz_bets WHERE wallet_address = ? AND NOT ${open}`
+      )
+      .bind(Date.now(), walletAddress, walletAddress),
+    db
+      .prepare(`DELETE FROM blitz_bets WHERE wallet_address = ? AND NOT ${open}`)
+      .bind(walletAddress, walletAddress),
+    db
+      .prepare(`DELETE FROM arcade_rounds WHERE wallet_address = ? AND ${cleared}`)
+      .bind(walletAddress, walletAddress),
+    db
+      .prepare(`DELETE FROM sgt_claims WHERE wallet_address = ? AND ${cleared}`)
+      .bind(walletAddress, walletAddress),
+    db
+      .prepare(`DELETE FROM users WHERE wallet_address = ? AND ${cleared}`)
+      .bind(walletAddress, walletAddress),
+  ]);
+
+  const betsLeft = await db
+    .prepare('SELECT 1 AS present FROM blitz_bets WHERE wallet_address = ? LIMIT 1')
+    .bind(walletAddress)
+    .first('present');
+  if (betsLeft) {
+    return c.json({ error: 'A round is still being settled' }, 409);
+  }
+
+  await Promise.all([
+    c.env.CACHE.delete('leaderboard:top50'),
+    c.env.CACHE.delete(`skr:${walletAddress}`),
+  ]);
+  return c.json({ deleted: true });
+});
+
 authRoutes.post('/debug-sgt', requireAuth, async (c) => {
   if (c.env.ENVIRONMENT !== 'development') {
     return c.json({ error: 'Debug SGT override is disabled in production' }, 403);
