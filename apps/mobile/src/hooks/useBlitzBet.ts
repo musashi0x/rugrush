@@ -7,7 +7,7 @@ import {
   TransactionInstruction,
 } from '@solana/web3.js';
 import { Buffer } from 'buffer';
-import { APP_IDENTITY, ENV, SOLANA_CONSTANTS, isVaultConfigured } from '../config/env';
+import { ENV, SOLANA_CONSTANTS, isVaultConfigured } from '../config/env';
 import { ApiError, apiClient } from '../services/apiClient';
 import {
   clearPendingWager,
@@ -17,6 +17,11 @@ import {
 } from '../services/blitzSession';
 import { TimeoutError, describeError, withTimeout } from '../services/errors';
 import { getConnection, waitForSignature } from '../services/solanaRpc';
+import {
+  WalletAccountMismatchError,
+  authorizeSession,
+  type MwaAuthorization,
+} from '../services/wallet/mwaSession';
 import type { BlitzBetResponse, BlitzToken, Direction } from '../types/api';
 
 export interface PlaceBlitzBetParams {
@@ -25,6 +30,8 @@ export interface PlaceBlitzBetParams {
   walletAddress: string;
   mwaAuthToken?: string | null;
   debugSgt?: boolean;
+  /** Called with the wallet's latest authorization so the caller can store the new token. */
+  onAuthorized?: (auth: MwaAuthorization) => void;
 }
 
 export type BlitzBetPhase = 'idle' | 'signing' | 'confirming' | 'registering';
@@ -147,7 +154,11 @@ export async function registerWagerWithRetry(
 
 /** Player-facing text for anything `placeBet` / `resumePendingWager` can throw. */
 export function describeBetError(err: unknown): string {
-  if (err instanceof PendingWagerError || err instanceof TimeoutError) {
+  if (
+    err instanceof PendingWagerError ||
+    err instanceof TimeoutError ||
+    err instanceof WalletAccountMismatchError
+  ) {
     return err.message;
   }
   if (err instanceof Error) {
@@ -252,25 +263,12 @@ export function useBlitzBet(): UseBlitzBetReturn {
 
         const txSignature = await withTimeout(
           transact(async (wallet) => {
-            if (params.mwaAuthToken) {
-              try {
-                await wallet.authorize({
-                  chain: SOLANA_CONSTANTS.MWA_CHAIN,
-                  identity: APP_IDENTITY,
-                  auth_token: params.mwaAuthToken,
-                });
-              } catch {
-                await wallet.authorize({
-                  chain: SOLANA_CONSTANTS.MWA_CHAIN,
-                  identity: APP_IDENTITY,
-                });
-              }
-            } else {
-              await wallet.authorize({
-                chain: SOLANA_CONSTANTS.MWA_CHAIN,
-                identity: APP_IDENTITY,
-              });
-            }
+            // Refuses before anything is signed if the wallet switched to another account
+            const auth = await authorizeSession(wallet, {
+              cachedAuthToken: params.mwaAuthToken,
+              expectedWalletAddress: params.walletAddress,
+            });
+            params.onAuthorized?.(auth);
 
             const signatures = await wallet.signAndSendTransactions({
               transactions: [transaction],

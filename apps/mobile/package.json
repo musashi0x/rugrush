@@ -37,7 +37,6 @@
     "@solana/web3.js": "^1.99.0",
     "@tanstack/react-query": "^5.102.8",
     "@wallet-standard/core": "^1.1.2",
-    "@wallet-ui/react-native-web3js": "^4.4.1",
     "bs58": "^4.0.1",
     "buffer": "^6.0.3",
     "expo": "~58.0.20",
