@@ -322,6 +322,28 @@ describe('Blitz tickets', () => {
       expect(await activeBets(env, address)).toHaveLength(1);
     });
 
+    it('answers a swipe that raced its own retry with that swipe\'s round, not "another round"', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 3);
+      // A slow price lock lets the timed-out attempt and its retry overlap
+      vi.spyOn(coingeckoService, 'getLivePrice').mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return { price_usd: 0.5 } as any;
+      });
+      const id = uuid();
+      const results = await Promise.all([
+        bet(env, token, { client_bet_id: id }),
+        bet(env, token, { client_bet_id: id }),
+      ]);
+      const bodies = (await Promise.all(results.map((r) => r.json()))) as any[];
+
+      // Both answers are the one round this swipe opened; neither says "no ticket was spent"
+      expect(results.map((r) => r.status).sort()).toEqual([200, 201]);
+      expect(bodies[0].bet_id).toBe(bodies[1].bet_id);
+      expect(await balanceOf(env, address)).toBe(2);
+      expect(await activeBets(env, address)).toHaveLength(1);
+    });
+
     it('allows one live ticket round per wallet and hands that round back', async () => {
       const { env } = createTestEnv();
       const { token, address } = await seedUser(env, 5);

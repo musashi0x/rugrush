@@ -696,6 +696,38 @@ describe('Solana Service', () => {
       expect(ticketPurchaseMemo(20)).toBe('blitz-tickets:20');
     });
 
+    it('never accepts a 0.05 SOL wager as a purchase: 20 tickets cost the same as one wager', async () => {
+      const { env } = createTestEnv();
+      const sender = createTestWallet().publicKeyBase58;
+      const tokenAddress = createTestWallet().publicKeyBase58;
+      // One transfer of 50_000_000 lamports carrying BOTH memos
+      const tx = purchaseTx({
+        source: sender,
+        destination: env.VAULT_PUBLIC_KEY,
+        lamports: 50_000_000,
+        memo: `blitz:${tokenAddress}:PUMP`,
+      });
+      tx.transaction.message.instructions.push({
+        program: 'spl-memo',
+        programId: SPL_MEMO_PROGRAM_ID,
+        parsed: 'blitz-tickets:20',
+      });
+
+      // It is a valid wager...
+      await expect(
+        verifyBlitzWagerTransaction(
+          env,
+          { signature: SIG, expectedSender: sender, tokenAddress, direction: 'PUMP' },
+          { connection: { getParsedTransaction: vi.fn(async () => tx) } as any }
+        )
+      ).resolves.toBeUndefined();
+      // ...so it can never also buy tickets, whatever order the two requests arrive in
+      await expect(verify(env, sender, tx)).rejects.toMatchObject({
+        status: 400,
+        code: 'tx_invalid',
+      });
+    });
+
     it('counts the tickets a transfer to the vault paid for', async () => {
       const sender = createTestWallet().publicKeyBase58;
       const { env } = createTestEnv();

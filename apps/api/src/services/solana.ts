@@ -449,7 +449,7 @@ export async function verifyBlitzWagerTransaction(
 ): Promise<void> {
   const tx = await fetchConfirmedTransaction(env, params.signature, options, 'wager');
 
-  const expectedMemo = `blitz:${params.tokenAddress}:${params.direction}`;
+  const expectedMemo = `${WAGER_MEMO_PREFIX}${params.tokenAddress}:${params.direction}`;
   const instructions = tx.transaction?.message?.instructions ?? [];
 
   let hasValidTransfer = false;
@@ -497,6 +497,8 @@ export async function verifyBlitzWagerTransaction(
 }
 
 const TICKET_MEMO_PATTERN = /^blitz-tickets:([1-9]\d{0,3})$/;
+/** Every signed wager memo is `blitz:<token>:<direction>`. */
+const WAGER_MEMO_PREFIX = 'blitz:';
 
 /**
  * Verifies a ticket purchase: one System transfer from the signed-in wallet to the Vault for a
@@ -513,6 +515,7 @@ export async function verifyTicketPurchaseTransaction(
 
   const memoCounts = new Set<number>();
   const paidLamports: number[] = [];
+  let carriesWagerMemo = false;
 
   for (const rawIx of instructions) {
     const ix = rawIx as Record<string, any>;
@@ -528,8 +531,21 @@ export async function verifyTicketPurchaseTransaction(
       }
     }
 
-    const match = extractMemoText(ix)?.match(TICKET_MEMO_PATTERN);
+    const memoText = extractMemoText(ix);
+    if (memoText?.startsWith(WAGER_MEMO_PREFIX)) carriesWagerMemo = true;
+    const match = memoText?.match(TICKET_MEMO_PATTERN);
     if (match) memoCounts.add(Number(match[1]));
+  }
+
+  // 20 tickets cost exactly one 0.05 SOL wager. A transaction shaped as a wager is only ever a
+  // wager: the two shapes exclude each other here, so no timing of the two requests can make
+  // one transfer count twice.
+  if (carriesWagerMemo) {
+    throw new SolanaServiceError(
+      'Transaction is a Blitz wager, not a ticket purchase',
+      400,
+      'tx_invalid'
+    );
   }
 
   // Exactly one ticket memo and exactly one transfer to the Vault, so the amount is unambiguous

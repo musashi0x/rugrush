@@ -802,6 +802,16 @@ async function placeBetWithTicket(
   const noTickets = () =>
     c.json({ error: 'You have no Blitz tickets left', code: 'no_tickets' }, 402);
   const roundInProgress = async () => {
+    // The running round may be THIS swipe's own (a retry that raced the first attempt):
+    // then the answer is that round, never "another round is running, no ticket was spent"
+    const own = await existingBetResponse(
+      env,
+      ticketBetKey(p.clientBetId),
+      p.walletAddress,
+      p.debugSgt
+    );
+    if (own) return c.json(own.body, own.status);
+
     const live = await env.DB.prepare(
       `SELECT * FROM blitz_bets
        WHERE wallet_address = ? AND status = 'ACTIVE' AND expires_at > ? AND bet_tx_sig LIKE ?
