@@ -73,7 +73,7 @@ const LANDING = `
 <p class="lede">Call the next move of a trending Solana token before the fuse burns out. A pirate-themed prediction game for Solana Mobile, on live CoinGecko on-chain data.</p>
 <h2>Two ways to play</h2>
 <ul>
-  <li><strong>Blitz.</strong> Swipe PUMP or DUMP on a trending token, stake 0.05 Devnet SOL from your wallet and watch the price for 60 seconds. Call it right and the vault pays you 0.095 Devnet SOL.</li>
+  <li><strong>Blitz.</strong> Buy tickets from your wallet with one approval (0.0025 Devnet SOL each, as many as you like), then swipe PUMP or DUMP on a trending token: each call spends one ticket and starts at once, with no wallet prompt. Call it right and the vault pays 0.00475 Devnet SOL to your wallet. Unspent tickets can be cashed out at any time.</li>
   <li><strong>Blind Chart Arcade.</strong> Thirty anonymous candles, ten seconds, one question: does candle 31 close higher or lower? No wallet needed to start; sign in to put your run on the board.</li>
 </ul>
 <h2>Built for Seeker</h2>
@@ -94,7 +94,8 @@ const PRIVACY = `
 <ul>
   <li>Your <strong>wallet address</strong> (a public key).</li>
   <li>Your <strong>scores</strong>: bounty points, current and best streak, wins and losses.</li>
-  <li>Your <strong>wagers</strong> in Blitz: the token, your call, entry and exit price, the result, and the signatures of the wager and payout transactions.</li>
+  <li>Your <strong>wagers</strong> in Blitz: the token, your call, entry and exit price, the result, and the signature of the payout transaction.</li>
+  <li>Your <strong>Blitz tickets</strong>: how many you hold, your ticket purchases (the transaction signature, the number of tickets and the amount) and your cash-outs.</li>
   <li>Your Blind Chart Arcade rounds: the chart shown, your guess and whether it was right.</li>
   <li>Your <strong>.skr</strong> name, if your wallet has one, and whether your wallet holds a Seeker Genesis Token (and which token earned the perk). Both are read from public on-chain data.</li>
   <li>A <strong>push notification token</strong>, only if you turn notifications on.</li>
@@ -110,21 +111,21 @@ const PRIVACY = `
 </ul>
 
 <h2>On your device</h2>
-<p>Your session token and wallet authorization are kept in the device's encrypted storage, and are removed when you sign out or delete your data. An unfinished wager or round is kept there too, so that a stake you already sent is not lost if the app closes: it stays on the device until that wager or round is finished, or until you clear the app's data or uninstall it.</p>
+<p>Your session token and wallet authorization are kept in the device's encrypted storage, and are removed when you sign out or delete your data. An unfinished wager or round is kept there too, and so is a ticket purchase that has not been credited yet, so that SOL you already sent is not lost if the app closes: it stays on the device until that purchase, wager or round is finished, or until you clear the app's data or uninstall it.</p>
 
 <h2>Who else is involved</h2>
 <ul>
-  <li><strong>Solana.</strong> Wagers and payouts are transactions on Solana Devnet. Blockchain data is public and cannot be changed or deleted by anyone.</li>
+  <li><strong>Solana.</strong> Ticket purchases, payouts and cash-outs are transactions on Solana Devnet. Blockchain data is public and cannot be changed or deleted by anyone.</li>
   <li><strong>Cloudflare</strong> hosts the game server and database.</li>
   <li><strong>CoinGecko</strong> provides market data. Requests for it are made by our server, not by your device; token pictures may be loaded directly from the image host named in that data.</li>
-  <li>A <strong>Solana RPC provider</strong> answers the blockchain lookups. Your wallet address is sent to it, from our server and from the app, to read your balance, confirm your wagers and look up your .skr name and Seeker token.</li>
+  <li>A <strong>Solana RPC provider</strong> answers the blockchain lookups. Your wallet address is sent to it, from our server and from the app, to read your balance, confirm your ticket purchases and look up your .skr name and Seeker token.</li>
   <li>Your <strong>wallet app</strong> handles sign-in and transaction approval under its own policy.</li>
 </ul>
 <p>We do not sell your data, and we do not share it with anyone other than the services listed above.</p>
 
 <h2>Deleting your data</h2>
-<p>In the app, open <strong>Crew</strong> and choose <strong>Delete my data</strong>. This permanently removes your wallet address, scores, wagers, Arcade rounds, .skr name, Seeker perk record and push notification token from our database, and takes you off the leaderboard. It is refused while a round is still running or being settled, until its payout is confirmed on Solana; try again once the round has been paid.</p>
-<p>One thing is kept: the <strong>transaction signatures</strong> of your past wagers, with nothing else attached, so that a wager that was already settled cannot be registered a second time. These signatures are already public on Solana.</p>
+<p>In the app, open <strong>Crew</strong> and choose <strong>Delete my data</strong>. This permanently removes your wallet address, scores, wagers, Arcade rounds, .skr name, Seeker perk record and push notification token from our database, and takes you off the leaderboard. It is refused while a round is still running or being settled, until its payout is confirmed on Solana; try again once the round has been paid. It is also refused while you hold unspent tickets: cash out first (Blitz, ticket stack, Cash out), wait until the cash-out is confirmed, then delete.</p>
+<p>One thing is kept: the <strong>transaction signatures</strong> of your past wagers and ticket purchases, with nothing else attached, so that a transaction that was already used cannot be registered a second time. These signatures are already public on Solana.</p>
 
 <h2>Age</h2>
 <p>RugRush is not directed at anyone under 18.</p>
@@ -149,7 +150,7 @@ const TERMS = `
 
 <h2>How rounds are decided</h2>
 <ul>
-  <li><strong>Blitz:</strong> a wager is 0.05 Devnet SOL. After 60 seconds the server compares the token's price with the price at entry: a correct call pays 0.095 Devnet SOL, an unchanged price refunds the wager, a wrong call loses it.</li>
+  <li><strong>Blitz:</strong> a ticket costs 0.0025 Devnet SOL and you can buy any number in one transaction. Each call spends one ticket. When the round's timer ends the server compares the token's price with the price at entry: a correct call pays 0.00475 Devnet SOL to your wallet, an unchanged price gives the ticket back, a wrong call loses it. Unspent tickets can be cashed out at full price at any time. Tickets belong to the wallet that bought them and cannot be transferred.</li>
   <li><strong>Arcade:</strong> you have 10 seconds to call the next candle; the server decides and keeps the deadline.</li>
   <li>Prices come from CoinGecko. The server's reading at settlement is final, including when data is delayed or a token stops trading.</li>
 </ul>

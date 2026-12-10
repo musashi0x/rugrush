@@ -745,4 +745,119 @@ describe('Blitz tickets', () => {
       expect((await refundRows(env, address))[0].payout_state).toBe('SENT');
     });
   });
+
+  describe('deleting the account', () => {
+    const del = (env: TestEnv, token: string) =>
+      app.request('/api/auth/account', authed(token, 'DELETE'), env);
+    const userExists = async (env: TestEnv, address: string) =>
+      Boolean(
+        await env.DB.prepare('SELECT 1 AS n FROM users WHERE wallet_address = ?')
+          .bind(address)
+          .first('n')
+      );
+    async function seedPurchase(env: TestEnv, address: string, sig: string) {
+      await env.DB.prepare(
+        `INSERT INTO ticket_purchases (tx_sig, wallet_address, tickets, lamports, created_at)
+         VALUES (?, ?, 20, 50000000, ?)`
+      )
+        .bind(sig, address, Date.now())
+        .run();
+    }
+    async function seedRefund(env: TestEnv, address: string, state: 'SENT' | 'CONFIRMED') {
+      await env.DB.prepare(
+        `INSERT INTO ticket_refunds (id, wallet_address, tickets, lamports, created_at, payout_state)
+         VALUES (?, ?, 3, 7500000, ?, ?)`
+      )
+        .bind(crypto.randomUUID(), address, Date.now(), state)
+        .run();
+    }
+
+    it('is refused while the player still holds tickets', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 5);
+      await seedPurchase(env, address, 'KeptSig');
+      const res = await del(env, token);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({
+        code: 'tickets_held',
+        error: expect.stringContaining('Cash out'),
+      });
+      expect(await userExists(env, address)).toBe(true);
+      expect(await balanceOf(env, address)).toBe(5);
+      expect(
+        await env.DB.prepare('SELECT 1 AS n FROM ticket_purchases WHERE tx_sig = ?')
+          .bind('KeptSig')
+          .first('n')
+      ).toBe(1);
+    });
+
+    it('is refused while a cash-out is still on its way', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 0);
+      await seedRefund(env, address, 'SENT');
+      const res = await del(env, token);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: 'refund_pending' });
+      expect(await userExists(env, address)).toBe(true);
+    });
+
+    it('removes ticket records once nothing is owed, but keeps the purchase signatures', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 0);
+      const bystander = await seedUser(env, 2);
+      await seedPurchase(env, address, 'OldPurchaseSig');
+      await seedPurchase(env, bystander.address, 'BystanderSig');
+      await seedRefund(env, address, 'CONFIRMED');
+
+      const res = await del(env, token);
+      expect(res.status).toBe(200);
+      expect(await userExists(env, address)).toBe(false);
+      const count = async (table: string, who: string) =>
+        Number(
+          await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE wallet_address = ?`)
+            .bind(who)
+            .first('n')
+        );
+      expect(await count('ticket_purchases', address)).toBe(0);
+      expect(await count('ticket_refunds', address)).toBe(0);
+      expect(await count('ticket_purchases', bystander.address)).toBe(1);
+      expect(await balanceOf(env, bystander.address)).toBe(2);
+
+      const spent = (
+        await env.DB.prepare('SELECT bet_tx_sig FROM spent_wager_sigs').all<{ bet_tx_sig: string }>()
+      ).results.map((r) => r.bet_tx_sig);
+      expect(spent).toEqual(['OldPurchaseSig']);
+
+      // The same wallet signs in again: that transaction cannot buy tickets a second time
+      const again = await seedUser(env, 0);
+      const verify = vi.spyOn(solanaService, 'verifyTicketPurchaseTransaction');
+      expect((await purchase(env, again.token, 'OldPurchaseSig')).status).toBe(409);
+      expect(verify).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('public pages', () => {
+    const html = async (path: string) => {
+      const { env } = createTestEnv();
+      return (await app.request(path, {}, env)).text();
+    };
+
+    it('explain Blitz in tickets, with the real amounts', async () => {
+      for (const path of ['/', '/terms']) {
+        const page = await html(path);
+        expect(page).toContain('ticket');
+        expect(page).toContain('0.0025');
+        expect(page).toContain('0.00475');
+        expect(page).not.toContain('0.05 Devnet SOL');
+        expect(page).not.toContain('0.095');
+      }
+    });
+
+    it('say that tickets must be cashed out before data is deleted', async () => {
+      const page = await html('/privacy');
+      expect(page).toContain('tickets');
+      expect(page).toContain('cash out');
+      expect(page).toContain('ticket purchases');
+    });
+  });
 });

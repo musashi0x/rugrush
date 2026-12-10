@@ -315,8 +315,12 @@ authRoutes.post('/push-token', requireAuth, async (c) => {
  * and every statement re-checks that condition, so a bet registered between the check and the
  * batch cannot be swept away with the account.
  *
- * The wager signatures are kept, alone, in `spent_wager_sigs`: without them a settled wager
- * could be registered again after the deletion and paid a second time.
+ * Also refused while the wallet holds unspent tickets or a cash-out is unconfirmed: the player
+ * is told to cash out first, so no balance is deleted with the account.
+ *
+ * The wager and ticket-purchase signatures are kept, alone, in `spent_wager_sigs`: without them
+ * a settled wager could be registered again after the deletion and paid a second time, or a
+ * purchase credited again.
  */
 authRoutes.delete('/account', requireAuth, async (c) => {
   const walletAddress = c.get('walletAddress')!;
@@ -325,34 +329,79 @@ authRoutes.delete('/account', requireAuth, async (c) => {
     SELECT 1 FROM blitz_bets
     WHERE wallet_address = ? AND (status = 'ACTIVE' OR payout_state = 'SENT')
   )`;
-  // True once this batch has removed the bets (or there never were any)
-  const cleared = 'NOT EXISTS (SELECT 1 FROM blitz_bets WHERE wallet_address = ?)';
+  // Unspent tickets, or a cash-out not yet confirmed: money the player is still owed
+  const owed = `(
+    EXISTS (SELECT 1 FROM users WHERE wallet_address = ? AND blitz_tickets > 0)
+    OR EXISTS (SELECT 1 FROM ticket_refunds WHERE wallet_address = ? AND payout_state = 'SENT')
+  )`;
+  const blocked = `(${open} OR ${owed})`;
+  const w3 = [walletAddress, walletAddress, walletAddress];
+  // True once this batch has removed the bets (or there never were any) and nothing is owed
+  const cleared = `(NOT EXISTS (SELECT 1 FROM blitz_bets WHERE wallet_address = ?) AND NOT ${owed})`;
 
   await db.batch([
     db
       .prepare(
         `INSERT OR IGNORE INTO spent_wager_sigs (bet_tx_sig, spent_at)
-         SELECT bet_tx_sig, ? FROM blitz_bets WHERE wallet_address = ? AND NOT ${open}`
+         SELECT bet_tx_sig, ? FROM blitz_bets WHERE wallet_address = ? AND NOT ${blocked}`
       )
-      .bind(Date.now(), walletAddress, walletAddress),
+      .bind(Date.now(), walletAddress, ...w3),
     db
-      .prepare(`DELETE FROM blitz_bets WHERE wallet_address = ? AND NOT ${open}`)
-      .bind(walletAddress, walletAddress),
+      .prepare(`DELETE FROM blitz_bets WHERE wallet_address = ? AND NOT ${blocked}`)
+      .bind(walletAddress, ...w3),
+    // Purchase signatures are kept like wager signatures, so the transaction cannot buy again
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO spent_wager_sigs (bet_tx_sig, spent_at)
+         SELECT tx_sig, ? FROM ticket_purchases WHERE wallet_address = ? AND ${cleared}`
+      )
+      .bind(Date.now(), walletAddress, ...w3),
+    db
+      .prepare(`DELETE FROM ticket_purchases WHERE wallet_address = ? AND ${cleared}`)
+      .bind(walletAddress, ...w3),
+    db
+      .prepare(`DELETE FROM ticket_refunds WHERE wallet_address = ? AND ${cleared}`)
+      .bind(walletAddress, ...w3),
     db
       .prepare(`DELETE FROM arcade_rounds WHERE wallet_address = ? AND ${cleared}`)
-      .bind(walletAddress, walletAddress),
+      .bind(walletAddress, ...w3),
     db
       .prepare(`DELETE FROM sgt_claims WHERE wallet_address = ? AND ${cleared}`)
-      .bind(walletAddress, walletAddress),
+      .bind(walletAddress, ...w3),
     db
       .prepare(`DELETE FROM users WHERE wallet_address = ? AND ${cleared}`)
-      .bind(walletAddress, walletAddress),
+      .bind(walletAddress, ...w3),
   ]);
 
-  const betsLeft = await db
-    .prepare('SELECT 1 AS present FROM blitz_bets WHERE wallet_address = ? LIMIT 1')
-    .bind(walletAddress)
-    .first('present');
+  const [ticketsHeld, refundPending, betsLeft] = await Promise.all([
+    db
+      .prepare('SELECT 1 AS present FROM users WHERE wallet_address = ? AND blitz_tickets > 0')
+      .bind(walletAddress)
+      .first('present'),
+    db
+      .prepare(
+        `SELECT 1 AS present FROM ticket_refunds
+         WHERE wallet_address = ? AND payout_state = 'SENT' LIMIT 1`
+      )
+      .bind(walletAddress)
+      .first('present'),
+    db
+      .prepare('SELECT 1 AS present FROM blitz_bets WHERE wallet_address = ? LIMIT 1')
+      .bind(walletAddress)
+      .first('present'),
+  ]);
+  if (ticketsHeld) {
+    return c.json(
+      { error: 'Cash out your Blitz tickets before deleting your data', code: 'tickets_held' },
+      409
+    );
+  }
+  if (refundPending) {
+    return c.json(
+      { error: 'Your ticket cash-out is still being paid', code: 'refund_pending' },
+      409
+    );
+  }
   if (betsLeft) {
     return c.json({ error: 'A round is still being settled' }, 409);
   }
