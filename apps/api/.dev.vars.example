@@ -20,5 +20,9 @@ SOLANA_RPC_URL=https://solana-devnet.api.onfinality.io/public
 # Optional: mainnet RPC used only to check Seeker Genesis Token / SKR ownership
 # SGT_RPC_URL=
 
+# Optional: domain shown in the wallet's Sign-In With Solana prompt (default rugrush.app).
+# It should be the host of the app identity URI in apps/mobile/src/config/env.ts.
+# SIWS_DOMAIN=
+
 # Enables local-only helpers (debug_sgt). wrangler.toml defaults to "production".
 ENVIRONMENT=development

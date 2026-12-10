@@ -1,7 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/index';
 import * as solanaService from '../../src/services/solana';
-import { createTestEnv, createTestWallet } from '../helpers/testEnv';
+import {
+  createTestEnv,
+  createTestWallet,
+  signSiws,
+  type SiwsPayload,
+  type TestWallet,
+} from '../helpers/testEnv';
+
+/** The honest sign-in message for `wallet`, but signed by `signer`. */
+function forgeSiws(wallet: TestWallet, signer: TestWallet, payload: SiwsPayload) {
+  const honest = signSiws(wallet, payload);
+  const bytes = Buffer.from(honest.signed_message, 'base64');
+  return {
+    signed_message: honest.signed_message,
+    signature: Buffer.from(signer.signBytes(bytes)).toString('base64'),
+  };
+}
 
 describe('Auth Routes', () => {
   beforeEach(() => {
@@ -40,12 +56,13 @@ describe('Auth Routes', () => {
       nonce: string;
       issued_at: number;
       statement: string;
+      sign_in_payload: SiwsPayload;
     };
     expect(nonceBody.nonce).toBeTruthy();
-    expect(nonceBody.statement).toContain('Sign in to RugRush Arcade');
+    expect(nonceBody.statement).toBe('Sign in to RugRush. This does not move any funds.');
 
     // 3. Verify valid signature
-    const sig = wallet.signMessage(`Sign in to RugRush Arcade: ${nonceBody.nonce}`);
+    const signed = signSiws(wallet, nonceBody.sign_in_payload);
     const verifyRes = await app.request(
       '/api/auth/verify',
       {
@@ -53,8 +70,8 @@ describe('Auth Routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           wallet_address: wallet.publicKeyBase58,
-          signature: sig,
           nonce: nonceBody.nonce,
+          ...signed,
         }),
       },
       env
@@ -76,8 +93,8 @@ describe('Auth Routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           wallet_address: wallet.publicKeyBase58,
-          signature: sig,
           nonce: nonceBody.nonce,
+          ...signed,
         }),
       },
       env
@@ -85,9 +102,15 @@ describe('Auth Routes', () => {
     expect(replayRes.status).toBe(401);
 
     // 5. Expired nonce rejected with 401
+    const expiredPayload: SiwsPayload = {
+      ...nonceBody.sign_in_payload,
+      nonce: 'expired123',
+      issuedAt: new Date(Date.now() - 350_000).toISOString(),
+      expirationTime: new Date(Date.now() - 50_000).toISOString(),
+    };
     await kv.put(
       `nonce:${wallet.publicKeyBase58}:expired123`,
-      JSON.stringify({ issued_at: Date.now() - 350_000, statement: nonceBody.statement }),
+      JSON.stringify({ issued_at: Date.now() - 350_000, payload: expiredPayload }),
       { expirationTtl: 300 }
     );
     const expiredRes = await app.request(
@@ -97,8 +120,8 @@ describe('Auth Routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           wallet_address: wallet.publicKeyBase58,
-          signature: wallet.signMessage('Sign in to RugRush Arcade: expired123'),
           nonce: 'expired123',
+          ...signSiws(wallet, expiredPayload),
         }),
       },
       env
@@ -126,23 +149,24 @@ describe('Auth Routes', () => {
     // The app fetches the nonce BEFORE opening the wallet, so it has no address to send yet
     const nonceRes = await post('/api/auth/nonce', {});
     expect(nonceRes.status).toBe(200);
-    const { nonce } = (await nonceRes.json()) as { nonce: string };
+    const { nonce, sign_in_payload: payload } = (await nonceRes.json()) as {
+      nonce: string;
+      sign_in_payload: SiwsPayload;
+    };
     expect(nonce).toMatch(/^[0-9a-f]{32}$/);
-
-    const message = `Sign in to RugRush Arcade: ${nonce}`;
 
     // Claiming to be `wallet` with someone else's signature fails and does not burn the nonce
     const forged = await post('/api/auth/verify', {
       wallet_address: wallet.publicKeyBase58,
-      signature: attacker.signMessage(message),
       nonce,
+      ...forgeSiws(wallet, attacker, payload),
     });
     expect(forged.status).toBe(401);
 
     const ok = await post('/api/auth/verify', {
       wallet_address: wallet.publicKeyBase58,
-      signature: wallet.signMessage(message),
       nonce,
+      ...signSiws(wallet, payload),
     });
     expect(ok.status).toBe(200);
     const okBody = (await ok.json()) as { token: string; user: { wallet_address: string } };
@@ -152,16 +176,96 @@ describe('Auth Routes', () => {
     // Single use: neither the same wallet nor another one can redeem it again
     const replay = await post('/api/auth/verify', {
       wallet_address: wallet.publicKeyBase58,
-      signature: wallet.signMessage(message),
       nonce,
+      ...signSiws(wallet, payload),
     });
     expect(replay.status).toBe(401);
     const hijack = await post('/api/auth/verify', {
       wallet_address: attacker.publicKeyBase58,
-      signature: attacker.signMessage(message),
       nonce,
+      ...signSiws(attacker, payload),
     });
     expect(hijack.status).toBe(401);
+  });
+
+  it('POST /nonce returns a sign_in_payload with our domain and a 300 s expiry', async () => {
+    const { env } = createTestEnv();
+    const res = await app.request(
+      '/api/auth/nonce',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+      env
+    );
+    const body = (await res.json()) as { nonce: string; sign_in_payload: SiwsPayload };
+
+    expect(body.sign_in_payload).toMatchObject({
+      domain: 'rugrush.app',
+      uri: 'https://rugrush.app',
+      version: '1',
+      chainId: 'solana:devnet',
+      nonce: body.nonce,
+      statement: 'Sign in to RugRush. This does not move any funds.',
+    });
+    const lifetimeMs =
+      Date.parse(body.sign_in_payload.expirationTime) - Date.parse(body.sign_in_payload.issuedAt);
+    expect(lifetimeMs).toBe(300_000);
+  });
+
+  it('issues the payload for SIWS_DOMAIN when the deployment sets one', async () => {
+    const { env } = createTestEnv({ SIWS_DOMAIN: 'play.example.org' });
+    const wallet = createTestWallet();
+    vi.spyOn(solanaService, 'checkSeekerSgtOwnership').mockResolvedValue(false);
+    const post = (path: string, body: unknown) =>
+      app.request(
+        path,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+        env
+      );
+
+    const { nonce, sign_in_payload: payload } = (await (
+      await post('/api/auth/nonce', {})
+    ).json()) as { nonce: string; sign_in_payload: SiwsPayload };
+    expect(payload.domain).toBe('play.example.org');
+
+    // A message signed for another site is not accepted here
+    const wrongSite = await post('/api/auth/verify', {
+      wallet_address: wallet.publicKeyBase58,
+      nonce,
+      ...signSiws(wallet, payload, { domain: 'rugrush.app' }),
+    });
+    expect(wrongSite.status).toBe(401);
+
+    const ok = await post('/api/auth/verify', {
+      wallet_address: wallet.publicKeyBase58,
+      nonce,
+      ...signSiws(wallet, payload),
+    });
+    expect(ok.status).toBe(200);
+  });
+
+  it('rejects the retired custom sign-in message', async () => {
+    const { env } = createTestEnv();
+    const wallet = createTestWallet();
+    const nonceRes = await app.request(
+      '/api/auth/nonce',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+      env
+    );
+    const { nonce } = (await nonceRes.json()) as { nonce: string };
+
+    const res = await app.request(
+      '/api/auth/verify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wallet_address: wallet.publicKeyBase58,
+          nonce,
+          signature: wallet.signMessage(`Sign in to RugRush Arcade: ${nonce}`),
+        }),
+      },
+      env
+    );
+    expect(res.status).toBe(400);
   });
 
   it('rejects forged signature with 401', async () => {
@@ -178,8 +282,10 @@ describe('Auth Routes', () => {
       },
       env
     );
-    const { nonce } = (await nonceRes.json()) as { nonce: string };
-    const forgedSig = attacker.signMessage(`Sign in to RugRush Arcade: ${nonce}`);
+    const { nonce, sign_in_payload: payload } = (await nonceRes.json()) as {
+      nonce: string;
+      sign_in_payload: SiwsPayload;
+    };
 
     const verifyRes = await app.request(
       '/api/auth/verify',
@@ -188,8 +294,8 @@ describe('Auth Routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           wallet_address: wallet.publicKeyBase58,
-          signature: forgedSig,
           nonce,
+          ...forgeSiws(wallet, attacker, payload),
         }),
       },
       env
@@ -211,7 +317,10 @@ describe('Auth Routes', () => {
       },
       env
     );
-    const { nonce } = (await nonceRes.json()) as { nonce: string };
+    const { nonce, sign_in_payload: payload } = (await nonceRes.json()) as {
+      nonce: string;
+      sign_in_payload: SiwsPayload;
+    };
     const verifyRes = await app.request(
       '/api/auth/verify',
       {
@@ -219,8 +328,8 @@ describe('Auth Routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           wallet_address: wallet.publicKeyBase58,
-          signature: wallet.signMessage(`Sign in to RugRush Arcade: ${nonce}`),
           nonce,
+          ...signSiws(wallet, payload),
         }),
       },
       env

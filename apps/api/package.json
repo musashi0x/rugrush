@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@solana/wallet-standard-util": "^1.2.0",
     "@solana/web3.js": "^3.2.1",
     "bs58": "^6.0.0",
     "hono": "^5.0.0",

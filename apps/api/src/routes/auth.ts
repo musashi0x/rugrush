@@ -2,17 +2,29 @@ import { Hono } from 'hono';
 import { requireAuth, signAuthJwt } from '../middleware/auth';
 import { EXPO_PUSH_TOKEN_REGEX } from '../services/notifications';
 import {
-  checkSeekerSgtOwnership,
-  isValidSolanaAddress,
-  verifyEd25519Signature,
-} from '../services/solana';
+  DEFAULT_SIWS_DOMAIN,
+  buildSignInPayload,
+  verifySiws,
+  type SignInPayload,
+} from '../services/siws';
+import { checkSeekerSgtOwnership, isValidSolanaAddress } from '../services/solana';
 import type { AppEnv, Bindings, UserProfile, UserRow } from '../types';
 
-const SIGN_IN_STATEMENT =
-  'Sign in to RugRush Arcade. This request will not trigger a blockchain transaction or cost any gas fees.';
 const NONCE_TTL_SECONDS = 300;
 const inflightNonces = new Set<string>();
 const UNBOUND_NONCE_SCOPE = 'any';
+
+const SIWS_FAILURE_MESSAGES = {
+  signature: 'Invalid sign-in signature',
+  domain: 'Sign-in message was issued for another site',
+  expired: 'Nonce expired',
+  malformed: 'Malformed sign-in message',
+} as const;
+
+/** The domain players see in their wallet's sign-in prompt, and the only one accepted back. */
+function siwsDomain(env: Bindings): string {
+  return env.SIWS_DOMAIN?.trim() || DEFAULT_SIWS_DOMAIN;
+}
 
 /** Removes spent-nonce markers once the nonce they guard has expired anyway. Run from cron. */
 export async function purgeExpiredNonces(env: Bindings): Promise<number> {
@@ -59,22 +71,32 @@ authRoutes.post('/nonce', async (c) => {
   const nonce = Array.from(randomBytes, (b) => b.toString(16).padStart(2, '0')).join('');
   const issuedAt = Date.now();
 
+  // The wallet shows this Sign-In With Solana payload to the player and signs its text
+  const payload = buildSignInPayload({
+    domain: siwsDomain(c.env),
+    nonce,
+    nowMs: issuedAt,
+    ttlSeconds: NONCE_TTL_SECONDS,
+  });
+
   await c.env.CACHE.put(
     `nonce:${walletAddress}:${nonce}`,
-    JSON.stringify({ issued_at: issuedAt, statement: SIGN_IN_STATEMENT }),
+    JSON.stringify({ issued_at: issuedAt, payload }),
     { expirationTtl: NONCE_TTL_SECONDS }
   );
 
   return c.json({
     nonce,
     issued_at: issuedAt,
-    statement: SIGN_IN_STATEMENT,
+    statement: payload.statement,
+    sign_in_payload: payload,
   });
 });
 
 authRoutes.post('/verify', async (c) => {
   let body: {
     wallet_address?: unknown;
+    signed_message?: unknown;
     signature?: unknown;
     nonce?: unknown;
     debug_sgt?: unknown;
@@ -87,13 +109,15 @@ authRoutes.post('/verify', async (c) => {
 
   const walletAddress =
     typeof body?.wallet_address === 'string' ? body.wallet_address.trim() : '';
+  const signedMessage =
+    typeof body?.signed_message === 'string' ? body.signed_message.trim() : '';
   const signature = typeof body?.signature === 'string' ? body.signature.trim() : '';
   const nonce = typeof body?.nonce === 'string' ? body.nonce.trim() : '';
   const debugSgt = typeof body?.debug_sgt === 'boolean' ? body.debug_sgt : undefined;
 
-  if (!isValidSolanaAddress(walletAddress) || !signature || !nonce) {
+  if (!isValidSolanaAddress(walletAddress) || !signedMessage || !signature || !nonce) {
     return c.json(
-      { error: 'wallet_address, signature, and nonce are required' },
+      { error: 'wallet_address, nonce, signed_message, and signature are required' },
       400
     );
   }
@@ -109,21 +133,32 @@ authRoutes.post('/verify', async (c) => {
   }
 
   let issuedAt = 0;
+  let payload: SignInPayload | null = null;
   try {
-    const parsed = JSON.parse(rawNonce) as { issued_at?: number };
+    const parsed = JSON.parse(rawNonce) as { issued_at?: number; payload?: SignInPayload };
     issuedAt = Number(parsed.issued_at ?? 0);
+    payload = parsed.payload ?? null;
   } catch {
     return c.json({ error: 'Invalid stored nonce' }, 401);
   }
 
+  if (!payload || payload.nonce !== nonce) {
+    return c.json({ error: 'Invalid stored nonce' }, 401);
+  }
   if (!issuedAt || Date.now() - issuedAt > NONCE_TTL_SECONDS * 1000) {
     return c.json({ error: 'Nonce expired' }, 401);
   }
 
-  const expectedMessage = `Sign in to RugRush Arcade: ${nonce}`;
-  const isValidSig = verifyEd25519Signature(walletAddress, expectedMessage, signature);
-  if (!isValidSig) {
-    return c.json({ error: 'Invalid Ed25519 signature' }, 401);
+  const verification = verifySiws({
+    payload,
+    walletAddress,
+    signedMessageB64: signedMessage,
+    signatureB64: signature,
+    expectedDomain: siwsDomain(c.env),
+    nowMs: Date.now(),
+  });
+  if (!verification.ok) {
+    return c.json({ error: SIWS_FAILURE_MESSAGES[verification.reason] }, 401);
   }
 
   // Atomically claim single-use redemption across concurrent callers

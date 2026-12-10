@@ -6,6 +6,8 @@ export interface Bindings {
   VAULT_PUBLIC_KEY: string;
   SOLANA_RPC_URL: string;
   JWT_SECRET: string;
+  /** Domain shown in the wallet's Sign-In With Solana prompt. Defaults to rugrush.app. */
+  SIWS_DOMAIN?: string;
   ENVIRONMENT: 'development' | 'production';
   SGT_MINT_ADDRESSES?: string;
   /** RPC used only for the Seeker token ownership check (tokens live on mainnet). */

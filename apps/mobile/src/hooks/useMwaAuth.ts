@@ -244,62 +244,45 @@ export function useMwaAuth(): UseMwaAuthReturn {
       const nonceResponse = await apiClient.getNonce();
       if (!isCurrent()) return null;
 
-      const signInText = `Sign in to RugRush Arcade: ${nonceResponse.nonce}`;
-      const messageBytes = new TextEncoder().encode(signInText);
-
-      // 2. One wallet session that only authorizes and signs: no network inside it.
+      // 2. One wallet session and no network inside it. The Sign-In With Solana payload rides
+      //    along with the authorization, so a wallet that supports it asks the player once.
       setConnectPhase('wallet');
       const mwaResult = await withTimeout(
-        transact(async (wallet) => {
-          const auth = await authorizeSession(wallet, { cachedAuthToken: mwaAuthToken });
-
-          const signedPayloads = await wallet.signMessages({
-            addresses: [auth.accountAddressB64],
-            payloads: [messageBytes],
-          });
-
-          const signedPayload = signedPayloads[0];
-          if (!signedPayload) {
-            throw new Error('Wallet did not return a signed message payload.');
-          }
-
-          const sigBytes = extractEd25519Signature(
-            signedPayload,
-            messageBytes.length,
-          );
-
-          return {
-            walletAddress: auth.walletAddress,
-            accountAddressB64: auth.accountAddressB64,
-            nextMwaAuthToken: auth.authToken,
-            signatureBase58: bs58.encode(sigBytes),
-          };
-        }),
+        transact((wallet) =>
+          authorizeSession(wallet, {
+            cachedAuthToken: mwaAuthToken,
+            signInPayload: nonceResponse.sign_in_payload,
+          }),
+        ),
         WALLET_APPROVAL_TIMEOUT_MS,
         'The wallet did not answer in time. Open your wallet app, then try connecting again.',
       );
+      if (!mwaResult.signIn) {
+        throw new Error('The wallet did not return a sign-in signature. Try connecting again.');
+      }
       if (!isCurrent()) return null;
 
       // 3. Exchange the signature for a session
       setConnectPhase('verify');
       const verifyRes = await apiClient.verifyAuth({
         wallet_address: mwaResult.walletAddress,
-        signature: mwaResult.signatureBase58,
         nonce: nonceResponse.nonce,
+        signed_message: mwaResult.signIn.signedMessageB64,
+        signature: mwaResult.signIn.signatureB64,
         debug_sgt: debugSgtEnabled || undefined,
       });
       if (!isCurrent()) return null;
 
       await Promise.all([
         apiClient.setToken(verifyRes.token),
-        safeSetStore(MWA_AUTH_TOKEN_KEY, mwaResult.nextMwaAuthToken),
+        safeSetStore(MWA_AUTH_TOKEN_KEY, mwaResult.authToken),
         safeSetStore(MWA_ADDRESS_B64_KEY, mwaResult.accountAddressB64),
         safeSetStore(USER_PROFILE_KEY, JSON.stringify(verifyRes.user)),
       ]);
 
       setToken(verifyRes.token);
       setUser(verifyRes.user);
-      setMwaAuthToken(mwaResult.nextMwaAuthToken);
+      setMwaAuthToken(mwaResult.authToken);
       setMwaAddressB64(mwaResult.accountAddressB64);
 
       void registerPushTokenBestEffort();

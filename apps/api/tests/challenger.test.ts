@@ -6,7 +6,7 @@ import { signAuthJwt, verifyAuthJwt } from '../src/middleware/auth';
 import * as coingeckoService from '../src/services/coingecko';
 import * as notificationsService from '../src/services/notifications';
 import * as solanaService from '../src/services/solana';
-import { createTestEnv, createTestWallet } from './helpers/testEnv';
+import { createTestEnv, createTestWallet, signSiws, type SiwsPayload } from './helpers/testEnv';
 
 describe('Gate 2 Empirical Challenger Probes', () => {
   const originalFetch = globalThis.fetch;
@@ -247,13 +247,15 @@ describe('Gate 2 Empirical Challenger Probes', () => {
         },
         env
       );
-      const { nonce } = (await nonceRes.json()) as { nonce: string };
-      const sig = wallet.signMessage(`Sign in to RugRush Arcade: ${nonce}`);
+      const { nonce, sign_in_payload: signInPayload } = (await nonceRes.json()) as {
+        nonce: string;
+        sign_in_payload: SiwsPayload;
+      };
 
       const payload = JSON.stringify({
         wallet_address: wallet.publicKeyBase58,
-        signature: sig,
         nonce,
+        ...signSiws(wallet, signInPayload),
       });
 
       const [res1, res2] = await Promise.all([
@@ -799,8 +801,10 @@ describe('Gate 2 Empirical Challenger Probes', () => {
         },
         env
       );
-      const { nonce } = (await nonceRes.json()) as { nonce: string };
-      const sig = wallet.signMessage(`Sign in to RugRush Arcade: ${nonce}`);
+      const { nonce, sign_in_payload: signInPayload } = (await nonceRes.json()) as {
+        nonce: string;
+        sign_in_payload: SiwsPayload;
+      };
 
       const verifyRes = await app.request(
         '/api/auth/verify',
@@ -809,7 +813,7 @@ describe('Gate 2 Empirical Challenger Probes', () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             wallet_address: wallet.publicKeyBase58,
-            signature: sig,
+            ...signSiws(wallet, signInPayload),
             nonce,
             debug_sgt: true,
           }),

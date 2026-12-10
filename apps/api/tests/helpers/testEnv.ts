@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createSignInMessageText } from '@solana/wallet-standard-util';
 import bs58 from 'bs58';
 import nacl from 'tweetnacl';
 import type { Bindings } from '../../src/types';
@@ -140,6 +141,8 @@ export interface TestWallet {
   secretKeyBytes: Uint8Array;
   secretKeyBase58: string;
   signMessage: (message: string) => string;
+  /** Signs raw bytes and returns the raw 64-byte signature. */
+  signBytes: (bytes: Uint8Array) => Uint8Array;
 }
 
 export function createTestWallet(): TestWallet {
@@ -155,6 +158,41 @@ export function createTestWallet(): TestWallet {
       const sig = nacl.sign.detached(msgBytes, kp.secretKey);
       return bs58.encode(sig);
     },
+    signBytes(bytes: Uint8Array): Uint8Array {
+      return nacl.sign.detached(bytes, kp.secretKey);
+    },
+  };
+}
+
+export interface SiwsPayload {
+  domain: string;
+  statement: string;
+  uri: string;
+  version: string;
+  chainId: string;
+  nonce: string;
+  issuedAt: string;
+  expirationTime: string;
+}
+
+/**
+ * Signs a Sign-In With Solana payload the way a wallet does: the standard message text for
+ * this wallet's address, returned as the base64 pair `/api/auth/verify` accepts.
+ */
+export function signSiws(
+  wallet: TestWallet,
+  payload: SiwsPayload,
+  overrides: Partial<SiwsPayload> = {}
+): { signed_message: string; signature: string } {
+  const text = createSignInMessageText({
+    ...payload,
+    ...overrides,
+    address: wallet.publicKeyBase58,
+  });
+  const bytes = new TextEncoder().encode(text);
+  return {
+    signed_message: Buffer.from(bytes).toString('base64'),
+    signature: Buffer.from(wallet.signBytes(bytes)).toString('base64'),
   };
 }
 

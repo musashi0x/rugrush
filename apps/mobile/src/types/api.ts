@@ -41,16 +41,32 @@ export interface AuthNonceRequest {
   wallet_address?: string;
 }
 
+/** Sign-In With Solana payload issued by the server; the wallet adds the account address. */
+export interface SignInPayload {
+  domain: string;
+  statement: string;
+  uri: string;
+  version: string;
+  chainId: string;
+  nonce: string;
+  issuedAt: string;
+  expirationTime: string;
+}
+
 export interface AuthNonceResponse {
   nonce: string;
   issued_at: number;
   statement: string;
+  sign_in_payload: SignInPayload;
 }
 
 export interface AuthVerifyRequest {
   wallet_address: string;
-  signature: string;
   nonce: string;
+  /** Base64 of the sign-in message text the wallet signed. */
+  signed_message: string;
+  /** Base64 of the 64-byte signature. */
+  signature: string;
   debug_sgt?: boolean;
 }
 
