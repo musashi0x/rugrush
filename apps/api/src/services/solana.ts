@@ -421,6 +421,52 @@ export function parseVaultSecretKey(secret: string): Uint8Array {
   return decoded;
 }
 
+/** Why payouts cannot be made right now. */
+export type VaultIssue =
+  | 'missing_public_key'
+  | 'missing_private_key'
+  | 'invalid_private_key'
+  | 'key_mismatch';
+
+export interface VaultStatus {
+  /** Where wagers must be sent: VAULT_PUBLIC_KEY, or null when it is not a valid address. */
+  vault_public_key: string | null;
+  /** True when VAULT_PRIVATE_KEY can sign payouts from that same address. */
+  payouts_ready: boolean;
+  issue: VaultIssue | null;
+}
+
+/**
+ * Checks that the payout key signs for the address wagers are sent to. Payouts are signed by
+ * whatever wallet VAULT_PRIVATE_KEY belongs to, so a key for any other wallet would take
+ * wagers into VAULT_PUBLIC_KEY and never pay them out. Never returns or logs the key.
+ */
+export async function getVaultStatus(env: Bindings): Promise<VaultStatus> {
+  const vaultPublicKey = env.VAULT_PUBLIC_KEY?.trim() ?? '';
+  if (!isValidSolanaAddress(vaultPublicKey)) {
+    return { vault_public_key: null, payouts_ready: false, issue: 'missing_public_key' };
+  }
+  const notReady = (issue: VaultIssue): VaultStatus => ({
+    vault_public_key: vaultPublicKey,
+    payouts_ready: false,
+    issue,
+  });
+
+  if (!env.VAULT_PRIVATE_KEY?.trim()) return notReady('missing_private_key');
+
+  let signer: string;
+  try {
+    const keypair = await Keypair.fromSecretKey(parseVaultSecretKey(env.VAULT_PRIVATE_KEY));
+    signer = keypair.publicKey.toBase58();
+  } catch {
+    return notReady('invalid_private_key');
+  }
+
+  return signer === vaultPublicKey
+    ? { vault_public_key: vaultPublicKey, payouts_ready: true, issue: null }
+    : notReady('key_mismatch');
+}
+
 export interface PreparedVaultTransfer {
   /** Base58 transaction signature. Known before broadcast because the tx is already signed. */
   signature: string;

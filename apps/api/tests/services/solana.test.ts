@@ -10,6 +10,7 @@ import {
   WAGER_LAMPORTS,
   checkSeekerSgtOwnership,
   getSeekerPerk,
+  getVaultStatus,
   isValidSolanaAddress,
   broadcastVaultTransfer,
   getPayoutChainStatus,
@@ -492,5 +493,68 @@ describe('Solana Service', () => {
     await expect(
       prepareVaultTransfer(env, recipient.publicKeyBase58, 95_000_000, mockConn as any)
     ).rejects.toMatchObject({ status: 503 });
+  });
+
+  describe('getVaultStatus', () => {
+    it('is ready when the private key signs for VAULT_PUBLIC_KEY', async () => {
+      const { env } = createTestEnv();
+      expect(await getVaultStatus(env)).toEqual({
+        vault_public_key: env.VAULT_PUBLIC_KEY,
+        payouts_ready: true,
+        issue: null,
+      });
+    });
+
+    it('accepts a JSON-array private key', async () => {
+      const vault = createTestWallet();
+      const { env } = createTestEnv({
+        VAULT_PRIVATE_KEY: JSON.stringify(Array.from(vault.secretKeyBytes)),
+        VAULT_PUBLIC_KEY: vault.publicKeyBase58,
+      });
+      expect((await getVaultStatus(env)).payouts_ready).toBe(true);
+    });
+
+    it('is not ready when the private key belongs to another wallet', async () => {
+      const { env } = createTestEnv({ VAULT_PRIVATE_KEY: createTestWallet().secretKeyBase58 });
+      expect(await getVaultStatus(env)).toEqual({
+        vault_public_key: env.VAULT_PUBLIC_KEY,
+        payouts_ready: false,
+        issue: 'key_mismatch',
+      });
+    });
+
+    it('is not ready when the private key is missing', async () => {
+      const { env } = createTestEnv({ VAULT_PRIVATE_KEY: '' });
+      expect(await getVaultStatus(env)).toMatchObject({
+        payouts_ready: false,
+        issue: 'missing_private_key',
+      });
+    });
+
+    it('is not ready when the private key cannot be parsed', async () => {
+      for (const bad of ['not-a-key', '[1,2,3]', '[oops']) {
+        const { env } = createTestEnv({ VAULT_PRIVATE_KEY: bad });
+        expect(await getVaultStatus(env)).toMatchObject({
+          payouts_ready: false,
+          issue: 'invalid_private_key',
+        });
+      }
+    });
+
+    it('is not ready when VAULT_PUBLIC_KEY is missing or not an address', async () => {
+      for (const bad of ['', 'not-an-address']) {
+        const { env } = createTestEnv({ VAULT_PUBLIC_KEY: bad });
+        expect(await getVaultStatus(env)).toEqual({
+          vault_public_key: null,
+          payouts_ready: false,
+          issue: 'missing_public_key',
+        });
+      }
+    });
+
+    it('never puts the private key in its answer', async () => {
+      const { env } = createTestEnv({ VAULT_PRIVATE_KEY: createTestWallet().secretKeyBase58 });
+      expect(JSON.stringify(await getVaultStatus(env))).not.toContain(env.VAULT_PRIVATE_KEY);
+    });
   });
 });
