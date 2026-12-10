@@ -1,0 +1,58 @@
+# RugRush: dApp Store listing
+
+Copy for the Solana dApp Store publisher portal (`publish.solanamobile.com`). Limits are from the
+listing page guidelines: name up to 25 characters, short description up to 50, 4 to 8 screenshots.
+
+`<WORKER_URL>` stands for the deployed API, for example `https://rugrush-api.<account>.workers.dev`.
+Replace it everywhere below once the API is deployed, then run `python3 dapp-store/verify.py <WORKER_URL>`.
+
+| Field | Value |
+| --- | --- |
+| App name (7 / 25) | `RugRush` |
+| Short description (46 / 50) | `Call PUMP or DUMP on live Solana tokens in 60s` |
+| Package name | `com.rugrush.app` |
+| Category | Games |
+| Version | 1.0.0 (version code 1) |
+| Website | `<WORKER_URL>/` |
+| Privacy policy | `<WORKER_URL>/privacy` |
+| Terms / license | `<WORKER_URL>/terms` |
+| Support contact | the address set as `SUPPORT_CONTACT` on the API (shown on all three pages) |
+| Languages | English |
+| Network | Solana Devnet |
+
+## Long description
+
+RugRush is a fast prediction game for people who watch Solana tokens move.
+
+**Blitz.** A trending token comes up as a wanted poster: live price, 5-minute change, liquidity, buys against sells, top-holder share, and whether mint and freeze authority are revoked. Swipe right for PUMP or left for DUMP, approve a 0.05 SOL wager in your wallet, and ride out a 60-second round on a live price line. Call it right and the vault pays 0.095 SOL straight to your wallet; a flat price refunds you. Shake the phone to skip a token you don't trust.
+
+**Blind Chart Arcade.** Thirty anonymous candles, ten seconds, one question: does candle 31 close higher or lower? The token stays hidden until you call it. No wallet needed to start; sign in to put your run on the board.
+
+**Bounty board.** Every right call earns bounty points and builds your streak. The top fifty are posted for everyone to see.
+
+**Made for Seeker.**
+- One-tap Sign In With Solana through Seeker Connect, or any Mobile Wallet Adapter wallet.
+- Seeker Genesis Token holders earn double bounty points and a free X-ray scan each session.
+- Your .skr name is your name on the board.
+
+**Honest about the data.** All market data is CoinGecko on-chain data. The game runs on Solana Devnet: Devnet SOL has no monetary value, and nothing in RugRush can be bought, sold or cashed out. Your wallet key never leaves your wallet app, and you can delete everything RugRush stores about you from the Crew screen.
+
+## What's new
+
+First release.
+
+## Assets in this folder
+
+| File | Requirement | Notes |
+| --- | --- | --- |
+| `icon-512.png` | 512 × 512, no transparency | the app icon flattened onto navy |
+| `banner-1200x600.png` | 1200 × 600 | logo, wordmark, short description |
+| `screenshots/01-arcade.png` | 1080 × 1920 (9:16) | Blind Chart Arcade, candle 31 under fog |
+| `screenshots/02-blitz-poster.png` | same | Blitz wanted poster with CoinGecko data |
+| `screenshots/03-blitz-round.png` | same | a live 60-second round |
+| `screenshots/04-settlement.png` | same | settlement scroll, payout confirmed on Devnet |
+| `screenshots/05-bounties.png` | same | bounty board with .skr names |
+
+The icon and banner are generated: `python3 apps/mobile/art-src/gen_store_banner.py`.
+The screenshots were taken on an emulator at 1080 × 1920 against a local server. The board in
+`05-bounties.png` shows sample players (addresses starting `DemoS…`), not real accounts.
