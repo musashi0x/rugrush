@@ -36,6 +36,30 @@ describe('Notifications Service', () => {
     expect(body.data.status).toBe('WON');
   });
 
+  it.each([
+    [{ status: 'WON', payoutLamports: 4_750_000 }, '0.00475 SOL paid to your wallet (+100 pts).'],
+    [{ status: 'WON', payoutLamports: 95_000_000 }, '0.095 SOL paid to your wallet (+100 pts).'],
+    [{ status: 'WON' }, '0.095 SOL paid to your wallet (+100 pts).'],
+    [
+      { status: 'TIE', ticketReturned: true },
+      'Price ended flat. Your ticket is back in your stack.',
+    ],
+    [{ status: 'TIE' }, 'Price ended flat. Your 0.05 SOL wager was refunded.'],
+  ] as const)('words the settlement push for %o', async (extra, expected) => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ data: { status: 'ok' } }), { status: 200 })
+    );
+    globalThis.fetch = fetchMock as typeof fetch;
+    await sendBlitzSettlementNotification('ExponentPushToken[abc-123]', {
+      betId: 'bet-1',
+      tokenSymbol: 'BONK',
+      pointsAwarded: 100,
+      ...extra,
+    });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).body).toBe(expected);
+  });
+
   it('dispatches volatility alert to registered users and handles fetch errors gracefully', async () => {
     const { env } = createTestEnv();
     const now = Date.now();

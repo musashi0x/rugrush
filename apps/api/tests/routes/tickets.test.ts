@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/index';
 import { signAuthJwt } from '../../src/middleware/auth';
 import * as coingeckoService from '../../src/services/coingecko';
+import * as notificationsService from '../../src/services/notifications';
 import * as solanaService from '../../src/services/solana';
+import { reconcilePayouts } from '../../src/routes/blitz';
 import { SolanaServiceError } from '../../src/services/solana';
 import { createTestEnv, createTestWallet } from '../helpers/testEnv';
 
@@ -399,6 +401,183 @@ describe('Blitz tickets', () => {
       expect(res.status).toBe(409);
       expect(verify).not.toHaveBeenCalled();
       expect(await activeBets(env, address)).toHaveLength(0);
+    });
+  });
+
+  describe('settling a ticket bet', () => {
+    const TOKEN = createTestWallet().publicKeyBase58;
+    const prepared = (signature: string) => ({
+      signature,
+      rawTxBase64: `raw-${signature}`,
+      lastValidBlockHeight: 500,
+    });
+
+    async function insertExpiredBet(
+      env: TestEnv,
+      address: string,
+      opts: { id: string; ticket: boolean; direction?: 'PUMP' | 'DUMP'; entry?: number }
+    ) {
+      const now = Date.now();
+      await env.DB.prepare(
+        `INSERT INTO blitz_bets (id, wallet_address, token_address, token_symbol, direction,
+           amount_lamports, entry_price, bet_tx_sig, status, created_at, expires_at, duration_seconds)
+         VALUES (?, ?, ?, 'BONK', ?, ?, ?, ?, 'ACTIVE', ?, ?, 15)`
+      )
+        .bind(
+          opts.id,
+          address,
+          TOKEN,
+          opts.direction ?? 'PUMP',
+          opts.ticket ? 2_500_000 : 50_000_000,
+          opts.entry ?? 1,
+          opts.ticket ? `ticket:${crypto.randomUUID()}` : `legacy-sig-${opts.id}`,
+          now - 20_000,
+          now - 5_000
+        )
+        .run();
+    }
+
+    function mockChain(exitPrice: number) {
+      vi.spyOn(coingeckoService, 'getSettlementPrice').mockResolvedValue({
+        price_usd: exitPrice,
+        updated_at: Date.now(),
+      });
+      vi.spyOn(solanaService, 'broadcastVaultTransfer').mockResolvedValue(true);
+      vi.spyOn(solanaService, 'getPayoutChainStatus').mockResolvedValue('pending');
+      const notify = vi
+        .spyOn(notificationsService, 'sendBlitzSettlementNotification')
+        .mockResolvedValue({ ok: true, sent: 0 });
+      const prepare = vi
+        .spyOn(solanaService, 'prepareVaultTransfer')
+        .mockResolvedValue(prepared('PayoutSig'));
+      return { prepare, notify };
+    }
+
+    const settle = (env: TestEnv, token: string, betId: string) =>
+      app.request(`/api/blitz/settle/${betId}`, authed(token, 'POST', {}), env);
+
+    const betRow = (env: TestEnv, id: string) =>
+      env.DB.prepare('SELECT * FROM blitz_bets WHERE id = ?').bind(id).first<Record<string, any>>();
+
+    it('pays a win of 0.00475 SOL on-chain, named after the bet', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 4);
+      await insertExpiredBet(env, address, { id: 'tb-win', ticket: true });
+      const { prepare, notify } = mockChain(1.2);
+
+      const res = await settle(env, token, 'tb-win');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        status: 'WON',
+        payout_tx_sig: 'PayoutSig',
+        payout_state: 'SENT',
+        payout_lamports: 4_750_000,
+        stake_lamports: 2_500_000,
+        tickets: 4,
+      });
+      expect(prepare).toHaveBeenCalledWith(env, address, 4_750_000, undefined, 'blitz-win:tb-win');
+      expect(await betRow(env, 'tb-win')).toMatchObject({
+        payout_lamports: 4_750_000,
+        payout_state: 'SENT',
+      });
+      expect(notify).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ payoutLamports: 4_750_000, ticketReturned: false })
+      );
+      expect(await balanceOf(env, address)).toBe(4);
+    });
+
+    it('gives the ticket back on a tie instead of sending SOL', async () => {
+      const { env } = createTestEnv();
+      // The player cashed out while the round ran: the balance is 0 and must end at 1
+      const { token, address } = await seedUser(env, 0);
+      await insertExpiredBet(env, address, { id: 'tb-tie', ticket: true, entry: 1 });
+      const { prepare, notify } = mockChain(1);
+
+      const res = await settle(env, token, 'tb-tie');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        status: 'TIE',
+        payout_tx_sig: null,
+        payout_state: null,
+        payout_lamports: null,
+        stake_lamports: 2_500_000,
+        tickets: 1,
+      });
+      expect(prepare).not.toHaveBeenCalled();
+      expect(await balanceOf(env, address)).toBe(1);
+      expect(notify).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ payoutLamports: null, ticketReturned: true })
+      );
+
+      // Asking again changes nothing
+      const again = await settle(env, token, 'tb-tie');
+      expect(await again.json()).toMatchObject({ status: 'TIE', tickets: 1 });
+      expect(await balanceOf(env, address)).toBe(1);
+    });
+
+    it('keeps the ticket spent on a loss', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 2);
+      await insertExpiredBet(env, address, { id: 'tb-loss', ticket: true });
+      const { prepare } = mockChain(0.8);
+
+      const res = await settle(env, token, 'tb-loss');
+      expect(await res.json()).toMatchObject({
+        status: 'LOST',
+        payout_state: null,
+        payout_lamports: null,
+        tickets: 2,
+      });
+      expect(prepare).not.toHaveBeenCalled();
+      expect(await balanceOf(env, address)).toBe(2);
+    });
+
+    it('still pays a signed wager from the first release in full', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 3);
+      await insertExpiredBet(env, address, { id: 'lg-win', ticket: false });
+      await insertExpiredBet(env, address, { id: 'lg-tie', ticket: false, entry: 1.2 });
+      const { prepare } = mockChain(1.2);
+
+      expect(await (await settle(env, token, 'lg-win')).json()).toMatchObject({
+        status: 'WON',
+        payout_lamports: 95_000_000,
+        stake_lamports: 50_000_000,
+        tickets: null,
+      });
+      expect(prepare).toHaveBeenLastCalledWith(env, address, 95_000_000);
+
+      expect(await (await settle(env, token, 'lg-tie')).json()).toMatchObject({
+        status: 'TIE',
+        payout_lamports: 50_000_000,
+        payout_state: 'SENT',
+        tickets: null,
+      });
+      expect(prepare).toHaveBeenLastCalledWith(env, address, 50_000_000);
+      expect(await balanceOf(env, address)).toBe(3);
+    });
+
+    it('re-signs an expired ticket payout for the same amount and memo', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 1);
+      await insertExpiredBet(env, address, { id: 'tb-resign', ticket: true });
+      const { prepare } = mockChain(1.2);
+      await settle(env, token, 'tb-resign');
+
+      vi.spyOn(solanaService, 'getPayoutChainStatus').mockResolvedValue('expired');
+      prepare.mockResolvedValue(prepared('PayoutSig2'));
+      const summary = await reconcilePayouts(env, { betId: 'tb-resign' });
+      expect(summary.resigned).toBe(1);
+      expect(prepare).toHaveBeenLastCalledWith(
+        env,
+        address,
+        4_750_000,
+        undefined,
+        'blitz-win:tb-resign'
+      );
+      expect((await betRow(env, 'tb-resign'))?.payout_tx_sig).toBe('PayoutSig2');
     });
   });
 });

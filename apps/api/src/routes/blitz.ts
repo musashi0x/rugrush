@@ -13,6 +13,7 @@ import {
 import {
   SolanaServiceError,
   TICKET_LAMPORTS,
+  TICKET_WIN_PAYOUT_LAMPORTS,
   TIE_REFUND_LAMPORTS,
   WAGER_LAMPORTS,
   WIN_PAYOUT_LAMPORTS,
@@ -121,6 +122,12 @@ export interface SettlementResponse {
   payout_tx_sig: string | null;
   /** null: nothing owed. SENT: payout signed/queued, not yet confirmed. CONFIRMED: landed on-chain. */
   payout_state: PayoutState | null;
+  /** What the Vault owes for this bet, in lamports; null when nothing is paid on-chain. */
+  payout_lamports: number | null;
+  /** What the bet cost: 2_500_000 for a ticket, 50_000_000 for a signed wager. */
+  stake_lamports: number;
+  /** Ticket bets only: the player's balance after settlement (a tie returns the ticket). */
+  tickets: number | null;
   points_awarded: number;
   rug_hunter_bonus: boolean;
   current_streak: number;
@@ -178,11 +185,51 @@ async function settledResponse(env: Bindings, bet: BlitzBetRow): Promise<Settlem
     exit_price: bet.exit_price ?? bet.entry_price,
     payout_tx_sig: isClaimToken(bet.payout_tx_sig) ? null : bet.payout_tx_sig,
     payout_state: bet.payout_state ?? null,
+    payout_lamports: bet.payout_lamports ?? null,
+    stake_lamports: bet.amount_lamports,
+    tickets: isTicketBetKey(bet.bet_tx_sig)
+      ? await getTicketBalance(env, bet.wallet_address)
+      : null,
     points_awarded: bet.points_awarded,
     rug_hunter_bonus: bet.rug_hunter_bonus === 1,
     ...(await readUserStats(env, bet.wallet_address)),
     server_time: Date.now(),
   };
+}
+
+/**
+ * What a settled bet is owed. A ticket bet wins 1.9 tickets on-chain and gets its ticket back
+ * on a tie; a signed wager from the first release keeps its 0.095 / 0.05 SOL amounts.
+ */
+export function payoutFor(
+  bet: Pick<BlitzBetRow, 'id' | 'bet_tx_sig'>,
+  status: BlitzStatus
+): { lamports: number; returnTicket: boolean; memo?: string } {
+  if (isTicketBetKey(bet.bet_tx_sig)) {
+    if (status === 'WON') {
+      return {
+        lamports: TICKET_WIN_PAYOUT_LAMPORTS,
+        returnTicket: false,
+        memo: `blitz-win:${bet.id}`,
+      };
+    }
+    return { lamports: 0, returnTicket: status === 'TIE' };
+  }
+  const lamports =
+    status === 'WON' ? WIN_PAYOUT_LAMPORTS : status === 'TIE' ? TIE_REFUND_LAMPORTS : 0;
+  return { lamports, returnTicket: false };
+}
+
+/** Signs a payout, with a memo only when the bet has one (signed wagers stay bare transfers). */
+function preparePayout(
+  env: Bindings,
+  recipient: string,
+  lamports: number,
+  memo: string | undefined
+): Promise<PreparedVaultTransfer> {
+  return memo
+    ? prepareVaultTransfer(env, recipient, lamports, undefined, memo)
+    : prepareVaultTransfer(env, recipient, lamports);
 }
 
 /**
@@ -299,8 +346,8 @@ export async function settleSingleBet(
         ? Math.round(100 * seekerMultiplier * (hasRugHunterBonus ? RUG_HUNTER_MULTIPLIER : 1))
         : 0;
 
-    const payoutLamports =
-      nextStatus === 'WON' ? WIN_PAYOUT_LAMPORTS : nextStatus === 'TIE' ? TIE_REFUND_LAMPORTS : 0;
+    const payout = payoutFor(bet, nextStatus);
+    const payoutLamports = payout.lamports;
 
     // 3. Sign (do NOT broadcast) the payout. If signing fails (RPC down, Vault empty) the
     //    outcome is still recorded now and the reconciler signs + sends the payout later, so
@@ -308,7 +355,7 @@ export async function settleSingleBet(
     let prepared: PreparedVaultTransfer | null = null;
     if (payoutLamports > 0) {
       try {
-        prepared = await prepareVaultTransfer(env, bet.wallet_address, payoutLamports);
+        prepared = await preparePayout(env, bet.wallet_address, payoutLamports, payout.memo);
       } catch (err) {
         console.warn(
           `[Settle] payout for bet ${bet.id} deferred to reconciler:`,
@@ -320,29 +367,44 @@ export async function settleSingleBet(
     // 4. Record outcome + signed payout in one atomic write, guarded by our claim
     const payoutState: PayoutState | null = payoutLamports > 0 ? 'SENT' : null;
     const now = Date.now();
-    const updateRes = await env.DB.prepare(
+    const outcomeWrite = env.DB.prepare(
       `UPDATE blitz_bets
        SET status = ?, exit_price = ?, points_awarded = ?, settled_at = ?,
            payout_tx_sig = ?, payout_state = ?, payout_lamports = ?,
            payout_raw_tx = ?, payout_last_valid_block_height = ?
        WHERE id = ? AND status = 'ACTIVE' AND payout_tx_sig = ?`
-    )
-      .bind(
-        nextStatus,
-        exitPrice,
-        pointsAwarded,
-        now,
-        prepared?.signature ?? null,
-        payoutState,
-        payoutLamports > 0 ? payoutLamports : null,
-        prepared?.rawTxBase64 ?? null,
-        prepared?.lastValidBlockHeight ?? null,
-        bet.id,
-        claimToken
-      )
-      .run();
+    ).bind(
+      nextStatus,
+      exitPrice,
+      pointsAwarded,
+      now,
+      prepared?.signature ?? null,
+      payoutState,
+      payoutLamports > 0 ? payoutLamports : null,
+      prepared?.rawTxBase64 ?? null,
+      prepared?.lastValidBlockHeight ?? null,
+      bet.id,
+      claimToken
+    );
+    // A tied ticket bet gets its ticket back in the same transaction as the outcome. The credit
+    // runs first and only while our claim still holds, which is exactly when the outcome write
+    // after it succeeds: the ticket can never come back without the TIE, or twice.
+    const writes = payout.returnTicket
+      ? [
+          env.DB.prepare(
+            `UPDATE users SET blitz_tickets = blitz_tickets + 1, updated_at = ?
+             WHERE wallet_address = ?
+               AND EXISTS (
+                 SELECT 1 FROM blitz_bets
+                 WHERE id = ? AND status = 'ACTIVE' AND payout_tx_sig = ?
+               )`
+          ).bind(now, bet.wallet_address, bet.id, claimToken),
+          outcomeWrite,
+        ]
+      : [outcomeWrite];
+    const updateRes = (await env.DB.batch(writes)).at(-1);
 
-    if (Number(updateRes.meta?.changes ?? 0) !== 1) {
+    if (Number(updateRes?.meta?.changes ?? 0) !== 1) {
       // Our claim was taken over as stale: someone else owns the outcome. Never broadcast.
       const racedBet = await env.DB.prepare('SELECT * FROM blitz_bets WHERE id = ?')
         .bind(bet.id)
@@ -392,6 +454,8 @@ export async function settleSingleBet(
       tokenSymbol: bet.token_symbol,
       status: nextStatus,
       pointsAwarded,
+      payoutLamports: payoutLamports > 0 ? payoutLamports : null,
+      ticketReturned: payout.returnTicket,
     });
 
     return {
@@ -401,6 +465,11 @@ export async function settleSingleBet(
       exit_price: exitPrice,
       payout_tx_sig: prepared?.signature ?? null,
       payout_state: payoutState,
+      payout_lamports: payoutLamports > 0 ? payoutLamports : null,
+      stake_lamports: bet.amount_lamports,
+      tickets: isTicketBetKey(bet.bet_tx_sig)
+        ? await getTicketBalance(env, bet.wallet_address)
+        : null,
       points_awarded: pointsAwarded,
       rug_hunter_bonus: hasRugHunterBonus,
       ...(await readUserStats(env, bet.wallet_address)),
@@ -423,7 +492,12 @@ async function signAndPersistPayout(
   const lamports = Number(bet.payout_lamports ?? 0);
   if (lamports <= 0) return false;
 
-  const prepared = await prepareVaultTransfer(env, bet.wallet_address, lamports);
+  const prepared = await preparePayout(
+    env,
+    bet.wallet_address,
+    lamports,
+    payoutFor(bet, bet.status).memo
+  );
   const res = await env.DB.prepare(
     `UPDATE blitz_bets
      SET payout_tx_sig = ?, payout_raw_tx = ?, payout_last_valid_block_height = ?

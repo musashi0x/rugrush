@@ -50,6 +50,11 @@ export async function dispatchExpoPushMessages(
   }
 }
 
+/** Lamports as SOL without trailing zeros: 4_750_000 -> "0.00475". */
+function formatSol(lamports: number): string {
+  return (lamports / 1_000_000_000).toFixed(9).replace(/\.?0+$/, '');
+}
+
 export async function sendBlitzSettlementNotification(
   expoPushToken: string | null | undefined,
   params: {
@@ -57,6 +62,10 @@ export async function sendBlitzSettlementNotification(
     tokenSymbol: string;
     status: Exclude<BlitzStatus, 'ACTIVE'>;
     pointsAwarded: number;
+    /** What the win paid, in lamports. Omitted for a signed wager from the first release (0.095 SOL). */
+    payoutLamports?: number | null;
+    /** A ticket bet that tied: the ticket went back to the player instead of a refund. */
+    ticketReturned?: boolean;
   }
 ): Promise<{ ok: boolean; sent: number }> {
   if (!expoPushToken || !EXPO_PUSH_TOKEN_REGEX.test(expoPushToken)) {
@@ -68,10 +77,12 @@ export async function sendBlitzSettlementNotification(
 
   if (params.status === 'WON') {
     title = `Treasure Claimed: ${params.tokenSymbol} WON!`;
-    body = `0.095 SOL paid to your wallet (+${params.pointsAwarded} pts).`;
+    body = `${formatSol(params.payoutLamports ?? 95_000_000)} SOL paid to your wallet (+${params.pointsAwarded} pts).`;
   } else if (params.status === 'TIE') {
     title = `Draw at Sea: ${params.tokenSymbol} TIE`;
-    body = `Price ended flat. Your 0.05 SOL wager was refunded.`;
+    body = params.ticketReturned
+      ? 'Price ended flat. Your ticket is back in your stack.'
+      : 'Price ended flat. Your 0.05 SOL wager was refunded.';
   } else if (params.status === 'LOST') {
     title = `Walk the Plank: ${params.tokenSymbol} LOST`;
     body = `The tide turned on ${params.tokenSymbol}. Streak reset to 0.`;
