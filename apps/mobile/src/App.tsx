@@ -21,11 +21,13 @@ import { WaveWipe } from './components/art/WaveWipe';
 import { MwaAuthProvider, useMwaAuthContext } from './hooks/useMwaAuth';
 import { ArcadeScreen } from './screens/ArcadeScreen';
 import { BlitzScreen } from './screens/BlitzScreen';
+import { stageFor, type AppTab } from './navigation/stage';
 import { ConnectScreen } from './screens/ConnectScreen';
 import { LeaderboardScreen } from './screens/LeaderboardScreen';
+import { LoginScreen } from './screens/LoginScreen';
 import { pirateTheme } from './theme/pirateTheme';
 
-export type AppTab = 'arcade' | 'blitz' | 'leaderboard' | 'connect';
+export type { AppTab };
 
 const TABS: readonly TabSpec<AppTab>[] = [
   { id: 'arcade', label: 'Arcade', sprite: 'tabArcade' },
@@ -68,20 +70,29 @@ function AppShell() {
     [selectedTab],
   );
 
+  // Crew without a wallet is the sign-in screen: it takes the whole screen, tab bar included
+  const stage = stageFor(activeTab, auth.isConnected);
+  // Where "close" on the sign-in screen goes back to
+  const [lastPlayTab, setLastPlayTab] = useState<AppTab>('arcade');
+  if (activeTab !== 'connect' && activeTab !== lastPlayTab) setLastPlayTab(activeTab);
+  const leaveLogin = useCallback(() => goToTab(lastPlayTab), [goToTab, lastPlayTab]);
+
   return (
     <Tiled source={seaChart} tileWidth={256} tileHeight={256} style={styles.root}>
       <StatusBar style="light" />
 
-      <View style={[styles.screenStage, { paddingTop: insets.top }]}>
-        {activeTab === 'arcade' ? (
+      <View style={[styles.screenStage, stage !== 'login' && { paddingTop: insets.top }]}>
+        {stage === 'login' ? (
+          <LoginScreen auth={auth} onClose={leaveLogin} />
+        ) : stage === 'arcade' ? (
           <ArcadeScreen
             auth={auth}
             onNavigateToConnect={goToConnect}
             onNavigateToLeaderboard={goToLeaderboard}
           />
-        ) : activeTab === 'blitz' ? (
+        ) : stage === 'blitz' ? (
           <BlitzScreen auth={auth} onNavigateToConnect={goToConnect} />
-        ) : activeTab === 'leaderboard' ? (
+        ) : stage === 'leaderboard' ? (
           <LeaderboardScreen auth={auth} onNavigateToConnect={goToConnect} />
         ) : (
           <ConnectScreen auth={auth} />
@@ -89,22 +100,24 @@ function AppShell() {
         <WaveWipe trigger={wipeSeq} onCovered={showSelectedTab} />
       </View>
 
-      <TabBar
-        tabs={TABS}
-        selected={selectedTab}
-        onSelect={goToTab}
-        bottomInset={insets.bottom}
-        badge={
-          auth.isConnected
-            ? {
-                tab: 'connect',
-                color: auth.hasSeekerSgt
-                  ? pirateTheme.colors.seekerHakiViolet
-                  : pirateTheme.colors.seaDevilEmerald,
-              }
-            : null
-        }
-      />
+      {stage === 'login' ? null : (
+        <TabBar
+          tabs={TABS}
+          selected={selectedTab}
+          onSelect={goToTab}
+          bottomInset={insets.bottom}
+          badge={
+            auth.isConnected
+              ? {
+                  tab: 'connect',
+                  color: auth.hasSeekerSgt
+                    ? pirateTheme.colors.seekerHakiViolet
+                    : pirateTheme.colors.seaDevilEmerald,
+                }
+              : null
+          }
+        />
+      )}
     </Tiled>
   );
 }

@@ -1,4 +1,3 @@
-import { SeekerConnectButton } from '@solana-mobile/seeker-connect-react-native';
 import React, { useEffect } from 'react';
 import {
   Alert,
@@ -14,7 +13,6 @@ import {
 import pinArt from '../../assets/art/pin.png';
 import sealArt from '../../assets/art/seal-verified.png';
 import { Sprite } from '../components/art/Sprite';
-import { ChunkyButton } from '../components/ui/Buttons';
 import { ScreenHeader } from '../components/ui/Hud';
 import {
   useMwaAuth,
@@ -27,13 +25,6 @@ import { isSeekerDevice } from '../utils/device';
 import { formatSol, truncateAddress } from '../utils/format';
 import { ENV, SOLANA_CONSTANTS } from '../config/env';
 
-const CONNECT_PHASE_LABEL = {
-  idle: 'Connect wallet',
-  nonce: 'Contacting server…',
-  wallet: 'Approve in your wallet…',
-  verify: 'Verifying signature…',
-} as const;
-
 export interface ConnectScreenProps {
   auth?: UseMwaAuthReturn;
 }
@@ -43,9 +34,6 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
     user,
     walletAddress,
     isConnected,
-    isRestoring,
-    isConnecting,
-    connectPhase,
     preferredWalletKind,
     isTogglingSgt,
     hasSeekerSgt,
@@ -53,8 +41,6 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
     error,
     solBalanceLamports,
     isRefreshingBalance,
-    connectAndSignIn,
-    cancelConnect,
     toggleDebugSgt,
     refreshBalance,
     openFaucet,
@@ -143,13 +129,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
               </View>
             </View>
           </>
-        ) : (
-          <View style={styles.hero}>
-            <Sprite name="flagWave" width={132} />
-            <Text style={styles.logo}>RugRush</Text>
-            <Text style={styles.tagline}>Swipe memecoins. Dodge rugs.</Text>
-          </View>
-        )}
+        ) : null}
 
         {error ? (
           <Pressable
@@ -214,7 +194,6 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           <SettingRow
             title="Privacy & terms"
             detail="What RugRush stores about your wallet, and the rules of the game."
-            last={!isConnected}
             onPress={() => void Linking.openURL(`${ENV.apiUrl}/privacy`).catch(() => undefined)}
             accessibilityRole="link"
             trailing={<Text style={styles.rowChevron}>↗</Text>}
@@ -244,43 +223,6 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
         </Text>
       </ScrollView>
 
-      {/* Signing in is the one thing to do here until it is done: keep it under the thumb */}
-      {!isConnected ? (
-        <View style={styles.dock}>
-          <Text style={styles.dockText}>
-            {isRestoring
-              ? 'Checking for a saved session…'
-              : 'Sign in with your Solana wallet to place wagers and post a bounty.'}
-          </Text>
-          {preferredWalletKind === 'seeker' && !isConnecting && !isRestoring ? (
-            // On a Seeker the official native button starts the same sign-in
-            <SeekerConnectButton
-              variant="sign-in"
-              theme="dark"
-              style={styles.seekerButton}
-              onPress={() => void connectAndSignIn()}
-              accessibilityLabel="Sign in with Seeker"
-            />
-          ) : (
-            <ChunkyButton
-              label={CONNECT_PHASE_LABEL[connectPhase]}
-              onPress={() => void connectAndSignIn()}
-              busy={isConnecting || isRestoring}
-              accessibilityLabel="Connect Solana Wallet"
-            />
-          )}
-          {connectPhase === 'wallet' ? (
-            <Pressable
-              onPress={cancelConnect}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="Cancel sign in"
-            >
-              <Text style={styles.dockCancel}>Wallet not responding? Cancel</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -373,52 +315,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  // ---- signed out
-  hero: {
-    flexGrow: 1,
-    minHeight: 250,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 32,
-    paddingTop: 24,
-    paddingBottom: 12,
-  },
-  logo: {
-    fontFamily: fonts.display,
-    fontSize: 48,
-    lineHeight: 58,
-    color: colors.treasureGold,
-    marginTop: 4,
-  },
-  tagline: {
-    ...type.body,
-    fontSize: 17,
-    lineHeight: 23,
-    color: colors.ivory,
-    textAlign: 'center',
-  },
-  dock: {
-    gap: 10,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 14,
-  },
-  dockText: {
-    ...type.body,
-    color: colors.slate,
-    textAlign: 'center',
-  },
-  // The native view cannot be measured by React Native: it needs an explicit size
-  seekerButton: {
-    height: 56,
-    alignSelf: 'stretch',
-  },
-  dockCancel: {
-    ...type.label,
-    color: colors.ivory,
-    textAlign: 'center',
-    textDecorationLine: 'underline',
-  },
 
   // ---- captain poster
   poster: {

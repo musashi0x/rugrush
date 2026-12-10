@@ -20,6 +20,9 @@ import introPlungeSheet from '../../../assets/art/sprites/intro-plunge.png';
 import introRollSheet from '../../../assets/art/sprites/intro-roll.png';
 import kegBoomSheet from '../../../assets/art/sprites/keg-boom.png';
 import kegSheet from '../../../assets/art/sprites/keg.png';
+import loginLogoSheet from '../../../assets/art/sprites/login-logo.png';
+import loginRaysSheet from '../../../assets/art/sprites/login-rays.png';
+import loginTwinkleSheet from '../../../assets/art/sprites/login-twinkle.png';
 import pumpFlareSheet from '../../../assets/art/sprites/pump-flare.png';
 import sceneLossSheet from '../../../assets/art/sprites/scene-loss.png';
 import sceneTieSheet from '../../../assets/art/sprites/scene-tie.png';
@@ -74,6 +77,9 @@ export const SPRITES = {
   introRoll: { source: introRollSheet, frameWidth: 400, frameHeight: 400, columns: 5, rows: 5, frames: 24, fps: 24, loop: false, loopFrom: 0, trackX: [-1.32, -1.13, -0.95, -0.78, -0.62, -0.48, -0.36, -0.255, -0.17, -0.1, -0.05, -0.012, 0.016, 0.022, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
   kegBoom: { source: kegBoomSheet, frameWidth: 256, frameHeight: 256, columns: 3, rows: 4, frames: 12, fps: 18, loop: false, loopFrom: 0 },
   keg: { source: kegSheet, frameWidth: 128, frameHeight: 128, columns: 2, rows: 3, frames: 6, fps: 8, loop: true, loopFrom: 0 },
+  loginLogo: { source: loginLogoSheet, frameWidth: 400, frameHeight: 400, columns: 4, rows: 4, frames: 16, fps: 12, loop: true, loopFrom: 0 },
+  loginRays: { source: loginRaysSheet, frameWidth: 512, frameHeight: 512, columns: 4, rows: 4, frames: 16, fps: 8, loop: true, loopFrom: 0 },
+  loginTwinkle: { source: loginTwinkleSheet, frameWidth: 96, frameHeight: 96, columns: 3, rows: 3, frames: 9, fps: 8, loop: true, loopFrom: 0 },
   pumpFlare: { source: pumpFlareSheet, frameWidth: 96, frameHeight: 96, columns: 3, rows: 3, frames: 8, fps: 12, loop: true, loopFrom: 0 },
   sceneLoss: { source: sceneLossSheet, frameWidth: 600, frameHeight: 280, columns: 3, rows: 6, frames: 18, fps: 12, loop: true, loopFrom: 12 },
   sceneTie: { source: sceneTieSheet, frameWidth: 600, frameHeight: 280, columns: 2, rows: 6, frames: 12, fps: 12, loop: true, loopFrom: 6 },

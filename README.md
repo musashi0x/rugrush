@@ -130,7 +130,8 @@ RugRush uses an **anime pirate** cel-shaded UI (`#0B1020` Abyssal Sea, `#161E35`
 │       │   ├── components/ui/                    # ChunkyButton, DuelBar, ScreenHeader, LedgerRow
 │       │   ├── components/{IntroScene.tsx,introSequence.ts}  # Opening sequence and its state machine
 │       │   ├── components/art/                   # Sprite player, sprites.ts manifest, ScrollCard, WaveWipe, Tiled
-│       │   └── screens/{ConnectScreen,BlitzScreen,ArcadeScreen,LeaderboardScreen}.tsx
+│       │   ├── navigation/stage.ts               # Which screen fills the stage (Crew without a wallet is sign-in)
+│       │   └── screens/{LoginScreen,ConnectScreen,BlitzScreen,ArcadeScreen,LeaderboardScreen}.tsx
 │       └── __tests__/                            # Vitest mobile client, gameplay & resilience unit tests
 └── openspec/changes/build-rugrush-mvp/           # OpenSpec proposal, design, specs & tasks
 ```
@@ -330,7 +331,7 @@ Fake Wallet notes:
 
 All art is drawn procedurally (no image model) by the Python scripts in `apps/mobile/art-src/`, using the [`claude-drawing`](https://github.com/cloveric/claude-drawing-skill) skill library.
 
-- **Animations are frame-by-frame sprite sheets**, not tweened bitmaps: every frame is a separate drawing (anticipation, squash and stretch, smears, overshoot). `gen_sprites_ui.py` draws the HUD and control sprites (spinning doubloon, streak flame, tab icons, fuse spark, powder keg, hourglass, ship, helm loader, flag, PUMP flare, DUMP anchor, spyglass); `gen_sprites_fx.py` draws the scenes and effects (win / loss / tie / timeout scenes, verdict stamps, fog over candle 31, breaking-wave transition, waterline strip) plus the static textures (sea-chart background, rope, pin, wax seal); `gen_sprites_intro.py` draws the opening sequence (`intro-roll`: the coin rolls in and settles, `intro-crown`: the straw hat lands and it becomes the logo, `intro-plunge`: the logo dives), which `IntroScene` plays over the plain navy native splash before the breaking wave lifts on the Arcade screen. A tap skips it; with system animations off it is a still logo and a cut.
+- **Animations are frame-by-frame sprite sheets**, not tweened bitmaps: every frame is a separate drawing (anticipation, squash and stretch, smears, overshoot). `gen_sprites_ui.py` draws the HUD and control sprites (spinning doubloon, streak flame, tab icons, fuse spark, powder keg, hourglass, ship, helm loader, flag, PUMP flare, DUMP anchor, spyglass); `gen_sprites_fx.py` draws the scenes and effects (win / loss / tie / timeout scenes, verdict stamps, fog over candle 31, breaking-wave transition, waterline strip) plus the static textures (sea-chart background, rope, pin, wax seal); `gen_sprites_intro.py` draws the opening sequence (`intro-roll`: the coin rolls in and settles, `intro-crown`: the straw hat lands and it becomes the logo, `intro-plunge`: the logo dives), which `IntroScene` plays over the plain navy native splash before the breaking wave lifts on the Arcade screen. A tap skips it; with system animations off it is a still logo and a cut. `gen_sprites_login.py` draws the sign-in screen's backdrop (`login-logo`: the logo riding a swell, `login-rays`: a sunburst turning behind it, `login-twinkle`: a star).
 - `sprite_common.py` packs frames into `assets/art/sprites/<name>.png` + `<name>.json` (frame size, grid, fps, loop / intro frames, and an optional per-frame `track` that pans the whole cel across the screen, so a coin rolling in from off-screen still fits a small cell), and `build_sprites_ts.py` turns those sidecars into `src/components/art/sprites.ts`. The `<Sprite>` component steps through the sheet one cell at a time on the UI thread.
 
 ```bash
@@ -339,6 +340,7 @@ cd apps/mobile/art-src
 python3 gen_sprites_ui.py          # or: python3 gen_sprites_ui.py coin-spin
 python3 gen_sprites_fx.py          # or: python3 gen_sprites_fx.py scene-win
 python3 gen_sprites_intro.py       # or: python3 gen_sprites_intro.py intro-crown
+python3 gen_sprites_login.py       # or: python3 gen_sprites_login.py login-logo
 python3 build_sprites_ts.py        # regenerate the TypeScript manifest (never edit sprites.ts by hand)
 RR_PREVIEW_DIR=/tmp/rr python3 gen_sprites_ui.py   # also writes a GIF and a frame strip per sprite
 ```

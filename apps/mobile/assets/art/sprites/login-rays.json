@@ -1,0 +1,12 @@
+{
+  "name": "login-rays",
+  "file": "login-rays.png",
+  "frameWidth": 512,
+  "frameHeight": 512,
+  "columns": 4,
+  "rows": 4,
+  "frames": 16,
+  "fps": 8,
+  "loop": true,
+  "loopFrom": 0
+}

@@ -1,0 +1,12 @@
+{
+  "name": "login-logo",
+  "file": "login-logo.png",
+  "frameWidth": 400,
+  "frameHeight": 400,
+  "columns": 4,
+  "rows": 4,
+  "frames": 16,
+  "fps": 12,
+  "loop": true,
+  "loopFrom": 0
+}
