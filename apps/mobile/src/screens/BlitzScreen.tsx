@@ -1171,6 +1171,19 @@ function BlitzScreenContent({
     solBalanceLamports < SOLANA_CONSTANTS.BLITZ_MIN_BALANCE_LAMPORTS;
   const xRayActive =
     hasSeekerSgt && currentToken && xRayUsedTokenAddress === currentToken.token_address;
+  const xRayUsedElsewhere =
+    hasSeekerSgt &&
+    xRayUsedTokenAddress !== null &&
+    currentToken !== null &&
+    xRayUsedTokenAddress !== currentToken.token_address;
+  const xRayStatusColor = !hasSeekerSgt
+    ? pirateTheme.colors.seekerHakiViolet
+    : xRayActive
+      ? pirateTheme.colors.treasureGold
+      : xRayUsedElsewhere
+        ? pirateTheme.colors.slate
+        : pirateTheme.colors.seaDevilEmerald;
+  const seekerMultiplier: 1 | 2 = hasSeekerSgt ? 2 : 1;
   const settlementMovePct = settlementResult
     ? pctChange(settlementResult.entry_price, settlementResult.exit_price)
     : 0;
@@ -1182,7 +1195,19 @@ function BlitzScreenContent({
   return (
     <View style={styles.root}>
       <ScreenHeader title="Blitz">
-        {practiceBlitzEnabled ? <Text style={styles.practiceBadge}>0 SOL · DEMO</Text> : null}
+        {practiceBlitzEnabled ? (
+          <Pressable
+            onPress={onNavigateToConnect}
+            disabled={!onNavigateToConnect}
+            hitSlop={6}
+            style={({ pressed }) => [styles.practiceBadge, pressed && styles.badgePressed]}
+            accessibilityRole={onNavigateToConnect ? 'button' : 'text'}
+            accessibilityLabel="Demo practice mode active. Open Crew to switch modes."
+          >
+            <View style={styles.practiceDot} />
+            <Text style={styles.practiceBadgeText}>DEMO</Text>
+          </Pressable>
+        ) : null}
         {hasSeekerSgt ? (
           <View style={styles.multiplierPill}>
             <Text style={styles.multiplier}>2× PTS</Text>
@@ -1190,6 +1215,7 @@ function BlitzScreenContent({
         ) : null}
         {isConnected ? (
           <HudStat
+            compact
             sprite="coinSpin"
             value={solBalanceLamports === null ? '—' : formatSol(solBalanceLamports)}
             unit="SOL"
@@ -1198,7 +1224,8 @@ function BlitzScreenContent({
                 ? pirateTheme.colors.krakenCrimson
                 : pirateTheme.colors.ivory
             }
-            accessibilityLabel="Wallet Devnet SOL balance"
+            onPress={onNavigateToConnect}
+            accessibilityLabel="Wallet Devnet SOL balance. Tap to open Crew and wallet settings."
           />
         ) : !practiceBlitzEnabled && onNavigateToConnect ? (
           <GhostButton
@@ -1206,7 +1233,7 @@ function BlitzScreenContent({
             active
             accessibilityLabel="Connect wallet to place Blitz wagers"
           >
-            <WalletIcon size={24} />
+            <WalletIcon size={22} />
           </GhostButton>
         ) : null}
       </ScreenHeader>
@@ -1377,6 +1404,7 @@ function BlitzScreenContent({
                   showPin={false}
                   dimmed
                   practiceMode={practiceBlitzEnabled}
+                  seekerMultiplier={seekerMultiplier}
                   rugHunterEligible={nextRugHunterEligible}
                   durationSeconds={blitzDuration}
                   compact={!roomy}
@@ -1402,6 +1430,7 @@ function BlitzScreenContent({
                 formatPct={formatSignedPct}
                 truncateAddr={truncateAddress}
                 practiceMode={practiceBlitzEnabled}
+                seekerMultiplier={seekerMultiplier}
                 rugHunterEligible={currentRugHunterEligible}
                 durationSeconds={blitzDuration}
                 compact={!roomy}
@@ -1496,10 +1525,11 @@ function BlitzScreenContent({
             <GhostButton
               onPress={skipToNextCard}
               disabled={deckLocked}
-              style={styles.utilityIconBtn}
+              label="SKIP"
+              style={styles.utilityBtn}
               accessibilityLabel="Skip to the next token. You can also shake the phone."
             >
-              <SkipIcon size={26} />
+              <SkipIcon size={18} />
             </GhostButton>
             <View style={styles.durationPicker} accessibilityRole="radiogroup">
               {BLITZ_DURATION_OPTIONS.map((secs) => {
@@ -1533,10 +1563,28 @@ function BlitzScreenContent({
             <GhostButton
               onPress={handleOpenSpyglassXRay}
               active={Boolean(xRayActive)}
-              style={styles.utilityIconBtn}
-              accessibilityLabel="Open the Spyglass X-ray security scan"
+              label="X-RAY"
+              statusDotColor={xRayStatusColor}
+              style={[
+                styles.utilityBtn,
+                Boolean(xRayActive) && styles.utilityBtnActive,
+                xRayUsedElsewhere && styles.utilityBtnSpent,
+              ]}
+              accessibilityLabel={
+                !hasSeekerSgt
+                  ? 'Spyglass X-ray security scan (Seeker perk)'
+                  : xRayActive
+                    ? 'Open active Spyglass X-ray security scan'
+                    : xRayUsedElsewhere
+                      ? 'Spyglass X-ray already used this session'
+                      : 'Open Spyglass X-ray security scan (ready)'
+              }
             >
-              <Sprite name="spyglassScan" width={28} playing={Boolean(hasSeekerSgt)} />
+              <Sprite
+                name="spyglassScan"
+                width={20}
+                playing={Boolean(hasSeekerSgt) && !xRayUsedElsewhere}
+              />
             </GhostButton>
           </View>
 
@@ -1546,11 +1594,12 @@ function BlitzScreenContent({
               onDump={() => handleButtonDecision('DUMP')}
               disabled={deckLocked}
               busyLabel={betButtonSuffix}
-              note={practiceBlitzEnabled ? '0 SOL · DEMO' : '0.05 SOL'}
+              showSwipeHints
+              note={practiceBlitzEnabled ? undefined : '0.05 SOL'}
               dumpNote={
                 currentRugHunterEligible
                   ? practiceBlitzEnabled
-                    ? '0 SOL · +50% PTS'
+                    ? '+50% PTS'
                     : '0.05 SOL · +50%'
                   : undefined
               }
@@ -1583,7 +1632,7 @@ function BlitzScreenContent({
         </View>
       )}
 
-      <CoinGeckoAttribution />
+      <CoinGeckoAttribution style={styles.attributionCompact} />
 
       {/* Spyglass X-Ray: a bottom sheet over the deck */}
       <Modal
@@ -1974,7 +2023,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   multiplierPill: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 999,
     borderWidth: 1.5,
@@ -1985,21 +2034,38 @@ const styles = StyleSheet.create({
     ...type.label,
     color: colors.ivory,
     fontFamily: fonts.hudBold,
-    fontSize: 12,
-    lineHeight: 15,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.7,
   },
   practiceBadge: {
-    ...type.label,
-    color: colors.seaDevilEmerald,
-    fontFamily: fonts.hudBold,
-    fontSize: 12,
-    lineHeight: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
     borderWidth: 1.5,
     borderColor: colors.seaDevilEmerald,
     backgroundColor: 'rgba(0, 229, 160, 0.14)',
+  },
+  practiceDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.seaDevilEmerald,
+  },
+  practiceBadgeText: {
+    ...type.label,
+    color: colors.seaDevilEmerald,
+    fontFamily: fonts.hudBold,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.8,
+  },
+  badgePressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.96 }],
   },
   practiceControls: {
     alignItems: 'center',
@@ -2010,10 +2076,24 @@ const styles = StyleSheet.create({
     height: 44,
     paddingHorizontal: 0,
   },
-  utilityIconBtn: {
-    width: 52,
-    height: 42,
-    paddingHorizontal: 0,
+  utilityBtn: {
+    minHeight: 38,
+    paddingHorizontal: 11,
+    gap: 5,
+    borderWidth: 2,
+    borderColor: colors.ink,
+    backgroundColor: colors.pirateHull,
+    ...pirateTheme.celShadow(0, 2, colors.ink),
+  },
+  utilityBtnActive: {
+    borderColor: colors.treasureGold,
+    backgroundColor: 'rgba(255, 184, 0, 0.16)',
+  },
+  utilityBtnSpent: {
+    opacity: 0.65,
+  },
+  attributionCompact: {
+    paddingVertical: 3,
   },
   centeredIconCta: {
     minWidth: 140,
@@ -2047,7 +2127,7 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 460,
     alignSelf: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     marginBottom: 8,
   },
   durationPicker: {
@@ -2055,24 +2135,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 3,
     borderRadius: 999,
-    backgroundColor: 'rgba(11, 26, 51, 0.9)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(163, 184, 217, 0.28)',
+    backgroundColor: colors.pirateHull,
+    borderWidth: 2.5,
+    borderColor: colors.ink,
     gap: 2,
+    ...pirateTheme.celShadow(0, 2, colors.ink),
   },
   durationChip: {
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
   },
   durationChipActive: {
     backgroundColor: colors.treasureGold,
+    borderColor: colors.ink,
   },
   durationChipText: {
     ...type.label,
     fontFamily: fonts.hudBold,
     fontSize: 12,
     lineHeight: 14,
+    letterSpacing: 0.6,
     color: colors.slate,
   },
   durationChipTextActive: {

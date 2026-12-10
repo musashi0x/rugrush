@@ -112,6 +112,8 @@ export interface RoundButtonProps {
   label?: string
   /** Highlights the chip when a feature or perk is active. */
   active?: boolean
+  /** Optional status indicator dot in the top-right corner (e.g. X-Ray readiness). */
+  statusDotColor?: string
   disabled?: boolean
   style?: StyleProp<ViewStyle>
 }
@@ -123,6 +125,7 @@ export function GhostButton({
   children,
   label,
   active = false,
+  statusDotColor,
   disabled = false,
   style,
 }: RoundButtonProps) {
@@ -144,6 +147,12 @@ export function GhostButton({
     >
       {children}
       {label ? <Text style={[styles.ghostLabel, active && styles.ghostLabelActive]}>{label}</Text> : null}
+      {statusDotColor ? (
+        <View
+          pointerEvents="none"
+          style={[styles.ghostStatusDot, { backgroundColor: statusDotColor }]}
+        />
+      ) : null}
     </Pressable>
   )
 }
@@ -159,6 +168,8 @@ export interface DuelBarProps {
   /** Optional per-side override (e.g. highlighting Rug Hunter Bonus on DUMP). */
   dumpNote?: string
   pumpNote?: string
+  /** Shows subtle directional arrows (← / →) hinting that the card above can also be swiped. */
+  showSwipeHints?: boolean
 }
 
 const DUEL_HEIGHT = 66
@@ -168,7 +179,16 @@ const DUEL_TILT = '14deg'
  * The PUMP / DUMP decision as one bar cut on the diagonal: crimson falls away to the left,
  * emerald rises to the right. Lives in the thumb zone of both game modes.
  */
-export function DuelBar({ onPump, onDump, disabled = false, busyLabel, note, dumpNote, pumpNote }: DuelBarProps) {
+export function DuelBar({
+  onPump,
+  onDump,
+  disabled = false,
+  busyLabel,
+  note,
+  dumpNote,
+  pumpNote,
+  showSwipeHints = false,
+}: DuelBarProps) {
   const resolvedDumpNote = dumpNote ?? note
   const resolvedPumpNote = pumpNote ?? note
   const [width, setWidth] = useState(0)
@@ -225,9 +245,12 @@ export function DuelBar({ onPump, onDump, disabled = false, busyLabel, note, dum
             >
               <Sprite name="dumpAnchor" width={36} playing={!blocked} />
               <View pointerEvents="none" style={styles.duelTextCol}>
-                <Text style={styles.duelLabel} numberOfLines={1} adjustsFontSizeToFit>
-                  DUMP
-                </Text>
+                <View style={styles.duelLabelRow}>
+                  {showSwipeHints ? <Text style={styles.duelArrow}>←</Text> : null}
+                  <Text style={styles.duelLabel} numberOfLines={1} adjustsFontSizeToFit>
+                    DUMP
+                  </Text>
+                </View>
                 {resolvedDumpNote ? (
                   <Text style={styles.duelNote} numberOfLines={1} adjustsFontSizeToFit>
                     {resolvedDumpNote}
@@ -249,9 +272,12 @@ export function DuelBar({ onPump, onDump, disabled = false, busyLabel, note, dum
               accessibilityLabel={resolvedPumpNote ? `Pump, ${resolvedPumpNote}` : 'Pump'}
             >
               <View pointerEvents="none" style={[styles.duelTextCol, styles.duelTextRight]}>
-                <Text style={styles.duelLabel} numberOfLines={1} adjustsFontSizeToFit>
-                  PUMP
-                </Text>
+                <View style={styles.duelLabelRow}>
+                  <Text style={styles.duelLabel} numberOfLines={1} adjustsFontSizeToFit>
+                    PUMP
+                  </Text>
+                  {showSwipeHints ? <Text style={styles.duelArrow}>→</Text> : null}
+                </View>
                 {resolvedPumpNote ? (
                   <Text style={styles.duelNote} numberOfLines={1} adjustsFontSizeToFit>
                     {resolvedPumpNote}
@@ -360,10 +386,24 @@ const styles = StyleSheet.create({
   },
   ghostLabel: {
     ...type.label,
+    fontFamily: pirateTheme.fonts.hudBold,
+    fontSize: 12,
+    lineHeight: 14,
+    letterSpacing: 0.8,
     color: colors.ivory,
   },
   ghostLabelActive: {
     color: colors.treasureGold,
+  },
+  ghostStatusDot: {
+    position: 'absolute',
+    top: -3,
+    right: -2,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 2,
+    borderColor: colors.ink,
   },
   duelFace: {
     height: DUEL_HEIGHT,
@@ -415,6 +455,18 @@ const styles = StyleSheet.create({
   },
   duelTextRight: {
     alignItems: 'flex-end',
+  },
+  duelLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  duelArrow: {
+    fontFamily: pirateTheme.fonts.hudBold,
+    fontSize: 18,
+    lineHeight: 22,
+    color: colors.ink,
+    opacity: 0.65,
   },
   duelLabel: {
     fontFamily: pirateTheme.fonts.display,
