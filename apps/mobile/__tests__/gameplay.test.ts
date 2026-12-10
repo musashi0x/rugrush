@@ -27,6 +27,7 @@ import {
   evaluateBlitzCountdownTick,
   formatSignedPct,
   formatUsdCompact,
+  settlePracticeBlitzRound,
 } from '../src/screens/BlitzScreen';
 import { truncateLeaderboardWallet } from '../src/screens/LeaderboardScreen';
 import { pirateTheme } from '../src/theme/pirateTheme';
@@ -358,5 +359,39 @@ describe('Arcade uncredited rounds, reveal delta, Blitz & Leaderboard helpers', 
     });
     expect(postExhaustionTick.shouldStopTimer).toBe(true);
     expect(postExhaustionTick.shouldAutoSettle).toBe(false);
+  });
+
+  it('settles 0-SOL practice Blitz rounds cleanly for WON, LOST, and TIE without payout tx', () => {
+    const win = settlePracticeBlitzRound({
+      betId: 'practice-1',
+      entryPrice: 1.0,
+      exitPrice: 1.05,
+      direction: 'PUMP',
+      seekerMultiplier: 2,
+    });
+    expect(win.status).toBe('WON');
+    expect(win.points_awarded).toBe(200);
+    expect(win.payout_tx_sig).toBeNull();
+    expect(win.payout_state).toBeNull();
+
+    const loss = settlePracticeBlitzRound({
+      betId: 'practice-2',
+      entryPrice: 1.0,
+      exitPrice: 1.05,
+      direction: 'DUMP',
+      seekerMultiplier: 1,
+    });
+    expect(loss.status).toBe('LOST');
+    expect(loss.points_awarded).toBe(0);
+
+    const tie = settlePracticeBlitzRound({
+      betId: 'practice-3',
+      entryPrice: 1.0,
+      exitPrice: 1.0,
+      direction: 'PUMP',
+      seekerMultiplier: 1,
+    });
+    expect(tie.status).toBe('TIE');
+    expect(tie.points_awarded).toBe(0);
   });
 });

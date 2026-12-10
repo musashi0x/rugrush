@@ -6,6 +6,7 @@ import { Sprite } from '../components/art/Sprite';
 import { ChunkyButton } from '../components/ui/Buttons';
 import { ScreenHeader } from '../components/ui/Hud';
 import {
+  IS_DEV_BUILD,
   useMwaAuth,
   useOptionalMwaAuthContext,
   type UseMwaAuthReturn,
@@ -42,12 +43,14 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
     isTogglingSgt,
     hasSeekerSgt,
     debugSgtEnabled,
+    practiceBlitzEnabled,
     error,
     solBalanceLamports,
     isRefreshingBalance,
     connectAndSignIn,
     cancelConnect,
     toggleDebugSgt,
+    togglePracticeBlitz,
     refreshBalance,
     openFaucet,
     signOut,
@@ -195,6 +198,28 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
               />
             }
           />
+          {IS_DEV_BUILD ? (
+            <SettingRow
+              title="Practice Blitz (0 SOL)"
+              detail="Play full 60s Blitz rounds locally without Devnet SOL or wallet signing."
+              trailing={
+                <Switch
+                  value={practiceBlitzEnabled}
+                  onValueChange={(val) => void togglePracticeBlitz(val)}
+                  trackColor={{
+                    false: pirateTheme.colors.hullHighlight,
+                    true: pirateTheme.colors.emeraldInk,
+                  }}
+                  thumbColor={
+                    practiceBlitzEnabled
+                      ? pirateTheme.colors.seaDevilEmerald
+                      : pirateTheme.colors.slate
+                  }
+                  accessibilityLabel="Practice Blitz 0 SOL mode"
+                />
+              }
+            />
+          ) : null}
           <SettingRow
             title="Get Devnet SOL"
             detail={
