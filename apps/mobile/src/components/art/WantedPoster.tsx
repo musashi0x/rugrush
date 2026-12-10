@@ -282,25 +282,28 @@ function MugshotFrame({ token, marginBottom }: { token: BlitzToken; marginBottom
           resizeMode="cover"
           style={[StyleSheet.absoluteFill, styles.fullImage]}
         />
-        <View
-          style={[
-            styles.mugshotBadge,
-            {
-              width: badgeSize,
-              height: badgeSize,
-              borderRadius: badgeSize / 2,
-              borderWidth: badgeSize >= 66 ? 3 : 2.5,
-            },
-          ]}
-        >
-          {showImage && token.image_url ? (
-            <Image
-              source={{ uri: token.image_url }}
-              style={styles.mugshotImage}
-              onError={() => setFailedUrl(token.image_url)}
-              accessibilityIgnoresInvertColors
-            />
-          ) : (
+        {showImage && token.image_url ? (
+          // The photograph fills the frame, as on a real wanted poster. The printed backdrop
+          // stays underneath for pictures with transparent corners.
+          <Image
+            source={{ uri: token.image_url }}
+            resizeMode="cover"
+            style={[StyleSheet.absoluteFill, styles.fullImage]}
+            onError={() => setFailedUrl(token.image_url)}
+            accessibilityIgnoresInvertColors
+          />
+        ) : (
+          <View
+            style={[
+              styles.mugshotBadge,
+              {
+                width: badgeSize,
+                height: badgeSize,
+                borderRadius: badgeSize / 2,
+                borderWidth: badgeSize >= 66 ? 3 : 2.5,
+              },
+            ]}
+          >
             <Text
               style={[
                 styles.mugshotInitial,
@@ -309,8 +312,8 @@ function MugshotFrame({ token, marginBottom }: { token: BlitzToken; marginBottom
             >
               {(token.symbol.trim()[0] ?? '?').toUpperCase()}
             </Text>
-          )}
-        </View>
+          </View>
+        )}
       </View>
     </View>
   );
@@ -478,10 +481,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-  },
-  mugshotImage: {
-    width: '100%',
-    height: '100%',
   },
   mugshotInitial: {
     fontFamily: fonts.display,
