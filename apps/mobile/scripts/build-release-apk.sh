@@ -68,7 +68,7 @@ echo "› API URL: $API_URL"
 # pin would be built in silently
 for other in .env .env.local .env.production.local; do
   [ -f "$other" ] && [ "$other" != "$ENV_FILE" ] || continue
-  for name in $(grep -oE '^[[:space:]]*EXPO_PUBLIC_[A-Z0-9_]+' "$other" | tr -d '[:space:]' | sort -u); do
+  for name in $(grep -oE '^[[:space:]]*EXPO_PUBLIC_[A-Z0-9_]+' "$other" | tr -d ' \t' | sort -u); do
     case "$PINNED" in
       *" $name "*) ;;
       *) echo "note: $other sets $name, which $ENV_FILE does not: its value will be built in." >&2 ;;
