@@ -23,11 +23,15 @@ import { pirateTheme } from '../theme/pirateTheme';
 import { Sprite, spriteHeight } from './art/Sprite';
 import { SPRITES, type SpriteName, type SpriteSheet } from './art/sprites';
 import {
+  anticipation,
   barOffset,
   driftX,
   iconBob,
+  iconStretch,
+  riseReach,
   surgeCrest,
   surgeFrame,
+  surgeHeight,
   tidePhases,
 } from './art/tideLift';
 
@@ -36,13 +40,11 @@ const WAVE_TILE = 256;
 /** One tile of drift takes this long: the near crests move faster than the far swell. */
 const NEAR_DRIFT_MS = 14000;
 const FAR_DRIFT_MS = 23000;
-/** Extra dp each row is pushed along by the surge, at the top of the lift. */
-const NEAR_SURGE = 90;
-const FAR_SURGE = 40;
-/** The far swell runs ahead of the near crests on the way up and down. */
-const FAR_LEAD = 12;
 /** Sea below the dock that is pulled into view as the bar rises, beyond its full reach. */
 const DEEP_EXTRA = 160;
+/** Bubbles keep climbing through the deep water while it is in view. */
+const BUBBLE_LOOP_MS = 4200;
+const BUBBLE_CLIMB = 140;
 const PARK_MS = 380;
 const ACTIVE_RAISE = 6;
 /** The big wave that rises at the tapped tab: its width on screen, and how it follows a re-tap. */
@@ -85,8 +87,8 @@ export interface TabBarProps<T extends string> {
   onSelect: (tab: T) => void;
   bottomInset: number;
   /**
-   * The tab change tide, 0 at rest to 1 when the bar has risen over the whole screen: first a
-   * big wave rises at the tapped tab, then the whole bar lifts (see `tidePhases`).
+   * The tab change tide, 0 at rest to 1 when the bar has risen over the screen: a big wave rears
+   * up at the tapped tab and the whole bar rises under it (see `tidePhases`).
    */
   tide: SharedValue<number>;
   /** Parked out of sight below the screen (the sign-in screen has no tab bar). */
@@ -99,9 +101,10 @@ export interface TabBarProps<T extends string> {
  * The dock is the waterline: two rows of hand-drawn sea drift along its top edge, the near
  * crests faster than the far swell, and the hull colour fills everything beneath. On a tab
  * change a big wave rears up out of the sea right at the tapped tab, carrying its icon up on
- * its crest; then the whole bar, sea and icons, rises up over the screen, dragging the deep
- * water up behind it, and settles back into the dock, the big wave sinking back last. Each
- * icon is a short animation that plays when its tab is chosen.
+ * its crest, and the whole bar, sea and icons, rises with it as one body of water, dragging the
+ * deep water up behind it, until the wave towers at the top of the screen; then it all drains
+ * back into the dock, the wave sinking as the bar lands. Each icon is a short animation that
+ * plays when its tab is chosen.
  */
 export function TabBar<T extends string>({
   tabs,
@@ -154,6 +157,15 @@ export function TabBar<T extends string>({
     };
   }, [farClock, nearClock, reducedMotion]);
 
+  const bubbleClock = useSharedValue(0);
+  useEffect(() => {
+    if (reducedMotion) return;
+    bubbleClock.set(
+      withRepeat(withTiming(1, { duration: BUBBLE_LOOP_MS, easing: Easing.linear }), -1, false),
+    );
+    return () => cancelAnimation(bubbleClock);
+  }, [bubbleClock, reducedMotion]);
+
   // Parked below the screen while hidden, a little further than the bar is tall
   const rest = useSharedValue(hidden ? 2000 : 0);
   useEffect(() => {
@@ -163,26 +175,30 @@ export function TabBar<T extends string>({
     );
   }, [frame.height, hidden, reducedMotion, rest]);
 
-  const reach = frame.top;
+  // The big wave: its waterline on the dock's top edge, its crest over the tapped tab
+  const surgeSheet: SpriteSheet = SPRITES.tideSurge;
+  const surgeScale = SURGE_WIDTH / surgeSheet.frameWidth;
+  const ride = {
+    count: surgeSheet.frames,
+    low: surgeSheet.meta?.crestLow ?? 0,
+    high: surgeSheet.meta?.crestHigh ?? 0,
+    scale: surgeScale,
+  };
+  // The bar rises until the wave, at its full height, towers at the top of the screen
+  const reach = riseReach(frame.top, ride.high * surgeScale - waterline);
   const barStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: barOffset(lift.get(), reach, rest.get()) }],
-  }));
-  const nearStyle = useAnimatedStyle(() => ({
     transform: [
-      {
-        translateX: driftX(nearClock.get(), WAVE_TILE, Math.max(0, lift.get()) * NEAR_SURGE),
-      },
+      { translateY: barOffset(lift.get(), reach, rest.get()) + anticipation(tide.get()) },
     ],
   }));
-  const farStyle = useAnimatedStyle(() => {
-    const l = Math.min(1, Math.max(0, lift.get()));
-    return {
-      transform: [
-        { translateX: driftX(farClock.get(), WAVE_TILE, l * FAR_SURGE) },
-        { translateY: -Math.sin(Math.PI * l) * FAR_LEAD },
-      ],
-    };
-  });
+  // The rows only drift: pushed along while the big wave stands still at its tab, they would
+  // slide past its foot and tear it away from the sea it rises out of
+  const nearStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: driftX(nearClock.get(), WAVE_TILE) }],
+  }));
+  const farStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: driftX(farClock.get(), WAVE_TILE) }],
+  }));
 
   const tappedIndex = Math.max(
     0,
@@ -190,18 +206,12 @@ export function TabBar<T extends string>({
   );
   const deepHeight = reach + DEEP_EXTRA;
 
-  // The big wave: its waterline on the dock's top edge, its crest over the tapped tab
-  const surgeSheet: SpriteSheet = SPRITES.tideSurge;
-  const surgeScale = SURGE_WIDTH / surgeSheet.frameWidth;
   const surgeTop =
     waterline - (surgeSheet.meta?.solidFrom ?? surgeSheet.frameHeight) * surgeScale;
   const surgeAnchor = (surgeSheet.meta?.anchorX ?? surgeSheet.frameWidth / 2) * surgeScale;
-  const ride = {
-    count: surgeSheet.frames,
-    low: surgeSheet.meta?.crestLow ?? 0,
-    high: surgeSheet.meta?.crestHigh ?? 0,
-    scale: surgeScale,
-  };
+  // Stretching the drawing pivots on its waterline: from the middle of the sprite, this far down
+  const surgeHeightDp = spriteHeight('tideSurge', SURGE_WIDTH);
+  const surgePivot = (surgeSheet.meta?.solidFrom ?? surgeSheet.frameHeight) * surgeScale - surgeHeightDp / 2;
   const tabCentre = (width * (tappedIndex + 0.5)) / Math.max(1, tabs.length);
   const surgeX = useSharedValue(tabCentre);
   useEffect(() => {
@@ -210,10 +220,23 @@ export function TabBar<T extends string>({
       surge.get() > 0.02 ? withTiming(tabCentre, { duration: SURGE_SLIDE_MS }) : tabCentre,
     );
   }, [surge, surgeX, tabCentre]);
-  const surgeStyle = useAnimatedStyle(() => ({
-    opacity: surge.get() > 0.01 ? 1 : 0,
-    transform: [{ translateX: surgeX.get() - surgeAnchor }],
-  }));
+  const surgeStyle = useAnimatedStyle(() => {
+    const s = surge.get();
+    // Between two drawings, stretch the one shown to the crest the wave has really reached, so
+    // the wave climbs smoothly while the drawings change underneath
+    const drawn = surgeCrest(surgeFrame(s, ride.count), ride.count, ride.low, ride.high);
+    const reached = surgeHeight(s, ride.count, ride.low, ride.high);
+    const stretch = Math.min(1.6, Math.max(0.6, reached / Math.max(1, drawn)));
+    return {
+      opacity: s > 0.01 ? 1 : 0,
+      transform: [
+        { translateX: surgeX.get() - surgeAnchor },
+        { translateY: surgePivot },
+        { scaleY: stretch },
+        { translateY: -surgePivot },
+      ],
+    };
+  });
 
   return (
     <Animated.View
@@ -249,6 +272,7 @@ export function TabBar<T extends string>({
               tappedIndex={tappedIndex}
               active={active}
               playSeq={playSeq}
+              tide={tide}
               lift={lift}
               surge={surge}
               ride={ride}
@@ -291,7 +315,15 @@ export function TabBar<T extends string>({
             })}
           </Svg>
           {BUBBLES.map((bubble, index) => (
-            <Bubble key={index} bubble={bubble} lift={lift} width={width} reach={reach} />
+            <Bubble
+              key={index}
+              bubble={bubble}
+              phase={index / BUBBLES.length}
+              clock={bubbleClock}
+              lift={lift}
+              width={width}
+              reach={reach}
+            />
           ))}
         </View>
       ) : null}
@@ -305,6 +337,7 @@ function TabButton<T extends string>({
   tappedIndex,
   active,
   playSeq,
+  tide,
   lift,
   surge,
   ride,
@@ -316,6 +349,7 @@ function TabButton<T extends string>({
   tappedIndex: number;
   active: boolean;
   playSeq: number;
+  tide: Readonly<SharedValue<number>>;
   lift: Readonly<SharedValue<number>>;
   surge: Readonly<SharedValue<number>>;
   /** The big wave's drawings: how many, their crest heights (sprite px) and the px-to-dp scale. */
@@ -329,13 +363,17 @@ function TabButton<T extends string>({
   const riding = index === tappedIndex;
   const bobStyle = useAnimatedStyle(() => {
     const { y, tilt } = iconBob(lift.get(), index, tappedIndex);
-    let up = 0;
-    if (riding) {
-      const s = surge.get();
-      const crest = surgeCrest(surgeFrame(s, ride.count), ride.count, ride.low, ride.high);
-      up = (crest - ride.low) * ride.scale * RIDE + RIDE_EXTRA * Math.min(1, Math.max(0, s));
+    if (!riding) {
+      return { transform: [{ translateY: y - raised }, { rotate: `${tilt}deg` }] };
     }
-    return { transform: [{ translateY: y - raised - up }, { rotate: `${tilt}deg` }] };
+    // Riding the crest: squashed as the sea gathers itself, stretched as it is flung up
+    const s = surge.get();
+    const crest = surgeHeight(s, ride.count, ride.low, ride.high);
+    const up = (crest - ride.low) * ride.scale * RIDE + RIDE_EXTRA * Math.min(1, Math.max(0, s));
+    const { sx, sy } = iconStretch(tide.get());
+    return {
+      transform: [{ translateY: y - raised - up }, { scaleX: sx }, { scaleY: sy }],
+    };
   });
   return (
     <Pressable
@@ -361,19 +399,31 @@ function TabButton<T extends string>({
 
 function Bubble({
   bubble,
+  phase,
+  clock,
   lift,
   width,
   reach,
 }: {
   bubble: (typeof BUBBLES)[number];
+  phase: number;
+  clock: Readonly<SharedValue<number>>;
   lift: Readonly<SharedValue<number>>;
   width: number;
   reach: number;
 }) {
-  // Bubbles climb a little faster than the water carrying them
-  const style = useAnimatedStyle(() => ({
-    transform: [{ translateY: -Math.max(0, lift.get()) * bubble.rise }],
-  }));
+  // Bubbles climb a little faster than the water carrying them, and keep climbing on their own,
+  // swelling in and popping out of sight at the top of each climb
+  const style = useAnimatedStyle(() => {
+    const u = (clock.get() + phase) % 1;
+    return {
+      opacity: Math.sin(Math.PI * u),
+      transform: [
+        { translateY: -Math.max(0, lift.get()) * bubble.rise - u * BUBBLE_CLIMB },
+        { translateX: Math.sin(u * 2 * Math.PI * 1.5 + phase * 6) * 4 },
+      ],
+    };
+  });
   return (
     <Animated.View
       style={[

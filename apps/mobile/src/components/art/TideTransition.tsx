@@ -6,18 +6,19 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useReducedMotion,
-  withDelay,
+  withSequence,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { stageVeil, tidePhases } from './tideLift';
+import { pirateTheme } from '../../theme/pirateTheme';
+import { COVER_TIDE, stageVeil, tidePhases } from './tideLift';
 
-/** The big wave rises at the tab, then the whole bar surges up over the screen. */
-const RISE_MS = 860;
-/** Under water: the new screen mounts out of sight. */
-const HOLD_MS = 110;
-/** The bar falls back into the dock, then the big wave sinks back at the tab. */
-const FALL_MS = 900;
+const { colors } = pirateTheme;
+
+/** The sea gathers itself and the big wave rears up at the tab, the whole bar rising under it. */
+const RISE_MS = 960;
+/** The sea drains back into the dock, the big wave sinking as the bar lands. */
+const FALL_MS = 1000;
 // The phases carry their own easing (see tidePhases); the tide itself runs evenly
 const EVEN = Easing.linear;
 
@@ -34,10 +35,10 @@ export interface TideTransitionProps {
 }
 
 /**
- * Tab change: a big wave rises at the tapped tab, then the whole tab bar, sea and icons, surges up
- * over the screen and falls back into the dock, the big wave sinking back last. This component
- * runs that tide; the screen sinks back and fades out as the bar comes up, is swapped while it is
- * hidden, and comes back up as the sea drains away.
+ * Tab change: a big wave rears up at the tapped tab and the whole tab bar, sea and icons, rises
+ * with it over the screen, then drains back into the dock. This component runs that tide in one
+ * unbroken motion: the screen sinks back and fades out as the sea comes up, is swapped once it is
+ * hidden while the sea is still rising, and comes back up as the sea drains away.
  */
 export function TideTransition({
   trigger,
@@ -49,66 +50,77 @@ export function TideTransition({
   const reducedMotion = useReducedMotion();
   const [active, setActive] = useState(false);
 
-  const notifyCovered = useEffectEvent(() => {
-    onCovered();
-  });
-  const [coveredSeq, setCoveredSeq] = useState(0);
-  useEffect(() => {
-    if (coveredSeq > 0) notifyCovered();
-  }, [coveredSeq]);
-
-  const handleCovered = useCallback(() => {
-    setCoveredSeq((n) => n + 1);
-  }, []);
   const handleDone = useCallback(() => {
     setActive(false);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => {});
   }, []);
 
+  const [covered, setCovered] = useState<{ generation: string | number } | null>(null);
   const [lastTrigger, setLastTrigger] = useState(trigger);
   if (trigger !== lastTrigger) {
     setLastTrigger(trigger);
     if (reducedMotion) {
       // No animation: change the screen straight away
-      setCoveredSeq((n) => n + 1);
+      setCovered({ generation: trigger });
     } else {
       setActive(true);
     }
   }
 
+  // The screen is hidden: swap it, and only then let the sea turn over and drain. The rest of
+  // the rise is carried on at the same speed, so the swap does not show as a pause; the fall is
+  // queued from the same effect, after the parent's swap, so it never uncovers the old screen.
+  // If another tab was tapped meanwhile, that tide carries on instead.
+  const settle = useEffectEvent((generation: string | number) => {
+    onCovered();
+    if (reducedMotion || generation !== lastTrigger) return;
+    const risen = Math.min(1, Math.max(0, tide.get()));
+    tide.set(
+      withSequence(
+        withTiming(1, { duration: RISE_MS * (1 - risen), easing: EVEN }),
+        withTiming(0, { duration: FALL_MS, easing: EVEN }, (done) => {
+          if (done) runOnJS(handleDone)();
+        }),
+      ),
+    );
+  });
+  useEffect(() => {
+    if (covered) settle(covered.generation);
+  }, [covered]);
+
   useEffect(() => {
     if (!active) return;
-    // Tapped again mid-tide: rise from wherever the bar is now
+    const generation = lastTrigger;
+    const handleCovered = () => setCovered({ generation });
+    // Tapped again mid-tide: rise from wherever the bar is now. The screen is swapped as soon
+    // as it is hidden (COVER_TIDE), while the sea goes on rising at the same speed to the top
     const current = Math.min(1, Math.max(0, tide.get()));
+    const cover = Math.max(current, COVER_TIDE);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     tide.set(
-      withTiming(
-        1,
-        { duration: Math.max(200, RISE_MS * (1 - current)), easing: EVEN },
-        (finished) => {
-          if (!finished) return;
-          runOnJS(handleCovered)();
-          tide.set(
-            withDelay(
-              HOLD_MS,
-              withTiming(0, { duration: FALL_MS, easing: EVEN }, (done) => {
-                if (done) runOnJS(handleDone)();
-              }),
-            ),
-          );
-        },
+      withSequence(
+        withTiming(cover, { duration: RISE_MS * (cover - current), easing: EVEN }, (finished) => {
+          if (finished) runOnJS(handleCovered)();
+        }),
+        withTiming(1, { duration: RISE_MS * (1 - cover), easing: EVEN }),
       ),
     );
     // `lastTrigger` restarts the tide when another tab is tapped mid-transition
-  }, [active, handleCovered, handleDone, lastTrigger, tide]);
+  }, [active, lastTrigger, tide]);
 
   const veilStyle = useAnimatedStyle(() => {
     const { opacity, scale, y } = stageVeil(tidePhases(tide.get()).lift);
     return { opacity, transform: [{ translateY: y }, { scale }] };
   });
+  // The light goes as the water closes over
+  const dimStyle = useAnimatedStyle(() => ({
+    opacity: stageVeil(tidePhases(tide.get()).lift).dim,
+  }));
 
   return (
     <View style={styles.root}>
       <Animated.View style={[styles.root, contentStyle, veilStyle]}>{children}</Animated.View>
+      <Animated.View pointerEvents="none" style={[styles.dim, dimStyle]} />
     </View>
   );
 }
@@ -116,5 +128,13 @@ export function TideTransition({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  dim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: colors.abyssalSea,
   },
 });
