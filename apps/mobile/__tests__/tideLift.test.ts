@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { barOffset, driftX, iconBob, stageVeil } from '../src/components/art/tideLift';
+import {
+  barOffset,
+  driftX,
+  iconBob,
+  stageVeil,
+  surgeCrest,
+  surgeFrame,
+  tidePhases,
+} from '../src/components/art/tideLift';
 
 const REACH = 700;
 const TILE = 256;
@@ -62,5 +70,40 @@ describe('tab bar tide', () => {
     const early = stageVeil(0.3);
     expect(early.opacity).toBe(1);
     expect(early.scale).toBeLessThan(1);
+  });
+
+  it('is calm at the start and fully up at the top of the tide', () => {
+    expect(tidePhases(0)).toEqual({ surge: 0, lift: 0 });
+    expect(tidePhases(1)).toEqual({ surge: 1, lift: 1 });
+  });
+
+  it('raises the big wave at the tapped tab before the bar leaves the dock', () => {
+    // The same curve runs backwards on the way down: the bar is home before the wave sinks
+    const early = tidePhases(0.3);
+    expect(early.surge).toBeGreaterThan(0.6);
+    expect(early.lift).toBe(0);
+    // Both only ever grow with the tide
+    let last = tidePhases(0);
+    for (let p = 0.05; p <= 1.0001; p += 0.05) {
+      const now = tidePhases(p);
+      expect(now.surge).toBeGreaterThanOrEqual(last.surge);
+      expect(now.lift).toBeGreaterThanOrEqual(last.lift);
+      last = now;
+    }
+  });
+
+  it('shows the first drawing of the wave when calm and the last when it has fully risen', () => {
+    expect(surgeFrame(0, 10)).toBe(0);
+    expect(surgeFrame(1, 10)).toBe(9);
+    expect(surgeFrame(-0.2, 10)).toBe(0);
+    expect(surgeFrame(1.3, 10)).toBe(9);
+    expect(surgeFrame(0.5, 10)).toBeGreaterThan(3);
+    expect(surgeFrame(0.5, 10)).toBeLessThan(6);
+  });
+
+  it('puts the crest of each drawing where that drawing has it, so the icon rides the wave', () => {
+    expect(surgeCrest(0, 10, 8, 349)).toBe(8);
+    expect(surgeCrest(9, 10, 8, 349)).toBe(349);
+    expect(surgeCrest(3, 10, 8, 349)).toBeCloseTo(8 + (341 * 3) / 9);
   });
 });

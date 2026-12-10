@@ -1,10 +1,18 @@
 /**
- * Motion curves for a tab change. The whole tab bar (its sea and its icons) rises up over the
- * screen and settles back into the dock. `lift` runs 0 (the bar resting in the dock) to 1 (its top
- * edge at the top of the screen, the stage under water) and back to 0.
+ * Motion curves for a tab change. One `tide` value runs 0 to 1 and back to 0; it is split into
+ * two phases:
+ *  - `surge`: a big wave rises out of the sea at the tapped tab, carrying its icon up;
+ *  - `lift`: then the whole tab bar (its sea and its icons) rises up over the screen, the
+ *    stage going under water, before both run back the other way: the bar settles into the
+ *    dock and, last of all, the big wave sinks back into the sea at the tab.
  *
  * These are worklets: the dock and the stage call them from their animated styles.
  */
+
+/** The big wave is fully up by this point of the tide... */
+const SURGE_END = 0.42;
+/** ...and the bar starts to leave the dock here, while the wave is nearly up. */
+const LIFT_START = 0.3;
 
 /** The tapped icon is flung this many dp above the dock at the height of the surge. */
 const BOB = 16;
@@ -26,6 +34,40 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
   'worklet';
   const t = clamp01((value - edge0) / (edge1 - edge0));
   return t * t * (3 - 2 * t);
+}
+
+function easeOutCubic(t: number): number {
+  'worklet';
+  return 1 - (1 - t) * (1 - t) * (1 - t);
+}
+
+function easeInOutCubic(t: number): number {
+  'worklet';
+  return t < 0.5 ? 4 * t * t * t : 1 - ((2 - 2 * t) * (2 - 2 * t) * (2 - 2 * t)) / 2;
+}
+
+/** The two phases of the tide at `tide` (0-1): how far the big wave and the bar have risen. */
+export function tidePhases(tide: number): { surge: number; lift: number } {
+  'worklet';
+  return {
+    surge: easeOutCubic(clamp01(tide / SURGE_END)),
+    lift: easeInOutCubic(clamp01((tide - LIFT_START) / (1 - LIFT_START))),
+  };
+}
+
+/** Which of the big wave's `count` growth drawings to show when it has risen `surge` (0-1). */
+export function surgeFrame(surge: number, count: number): number {
+  'worklet';
+  return Math.round(clamp01(surge) * (count - 1));
+}
+
+/**
+ * Height of the big wave's crest above the waterline in drawing `frame`, in sprite px: the
+ * drawings grow evenly from `low` (the first) to `high` (the last).
+ */
+export function surgeCrest(frame: number, count: number, low: number, high: number): number {
+  'worklet';
+  return low + ((high - low) * frame) / (count - 1);
 }
 
 /**

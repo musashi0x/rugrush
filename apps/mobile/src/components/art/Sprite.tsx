@@ -10,6 +10,7 @@ import Animated, {
   withRepeat,
   withSequence,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { SPRITES, type SpriteName, type SpriteSheet } from './sprites';
 
@@ -27,6 +28,11 @@ export interface SpriteProps {
   frame?: number;
   /** Changing this value replays the animation from its first frame. */
   playKey?: string | number;
+  /**
+   * Drive the frame from the UI thread instead of playing: 0 shows the first drawing, 1 the
+   * last (a growth sequence scrubbed by another animation).
+   */
+  scrub?: Readonly<SharedValue<number>>;
   /** Draw the frame this many times side by side (tileable strips such as a water line). */
   repeatX?: number;
   /** Called once when a non-looping sprite reaches its last frame. */
@@ -56,6 +62,7 @@ export function Sprite({
   loopFps,
   frame,
   playKey,
+  scrub,
   repeatX = 1,
   onEnd,
   onLoad,
@@ -82,6 +89,7 @@ export function Sprite({
   const handleEnd = useCallback(() => setEndSeq((n) => n + 1), []);
 
   useEffect(() => {
+    if (scrub) return;
     if (frame !== undefined) {
       cancelAnimation(clock);
       clock.set(Math.max(0, Math.min(frames - 1, frame)));
@@ -140,10 +148,13 @@ export function Sprite({
     playing,
     rate,
     reducedMotion,
+    scrub,
   ]);
 
   const sheetStyle = useAnimatedStyle(() => {
-    const index = Math.min(frames - 1, Math.max(0, Math.floor(clock.value)));
+    const index = scrub
+      ? Math.round(Math.min(1, Math.max(0, scrub.get())) * (frames - 1))
+      : Math.min(frames - 1, Math.max(0, Math.floor(clock.value)));
     return {
       transform: [
         { translateX: -(index % columns) * width },

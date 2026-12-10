@@ -87,7 +87,7 @@ function AppShell() {
       <View style={styles.screenStage}>
         <TideTransition
           trigger={wipeSeq}
-          lift={tide}
+          tide={tide}
           onCovered={showSelectedTab}
           contentStyle={stage !== 'login' && { paddingTop: insets.top }}
         >
@@ -116,7 +116,7 @@ function AppShell() {
         selected={selectedTab}
         onSelect={goToTab}
         bottomInset={insets.bottom}
-        lift={tide}
+        tide={tide}
         hidden={stage === 'login'}
         badge={
           auth.isConnected

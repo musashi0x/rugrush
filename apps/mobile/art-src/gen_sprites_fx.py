@@ -15,6 +15,7 @@ Sprites (-> assets/art/sprites/<name>.png + .json)
     fog, fog-clear                                    240 x 360 sea fog column and its dispersal
     wave-crest                                        540 x 350 screen-wipe wave (bleed, solidFrom)
     sea-strip, sea-swell                              512 x 104 tab-bar sea, near crests / far swell (bleed, solidFrom)
+    tide-surge                                        640 x 460 the big wave at the tapped tab, growth frames (scrubbed)
 Statics (-> assets/art/)
     bg-seachart.png, rope.png, rope-burnt.png, pin.png, seal-verified.png
 
@@ -1319,6 +1320,109 @@ def sea_strip():
     pack('sea-swell', swell, fps=8, bleed=True, cols=2, meta={'solidFrom': SEA_S})
     if PREV:
         sea_preview(frames[0], swell[0], 'sea-tiled.png')
+
+
+# =============================================================================================== tide-surge
+# The big wave that rises at the tapped tab, as growth frames the app scrubs: a swell swells out of the
+# waterline, steepens, and pitches a curling lip (foam fingers, curl lines, spray). It stands behind the
+# tab bar's near crests, so its foot is always hidden by them. Frame k's crest is linear in k.
+SURGE_W, SURGE_H, SURGE_UP, SURGE_N = 640, 460, 2, 10
+SURGE_S = 450                                                                 # rows >= this are solid HULL; lines up with the dock's top
+SURGE_PEAK_X = 560                                                            # design units (the frame centre is 640)
+SURGE_H_MAX = 700                                                             # design units of water above S at the last frame
+
+
+def surge_frame(k, n=SURGE_N):
+    """-> (frame, crest height in px above S)"""
+    from gen_fx import _edge_runs
+    g = k / (n - 1)
+    c = Fr(SURGE_W, SURGE_H, up=SURGE_UP, seed=7600 + k, line=5.5)
+    s, W, Hd, SD, PX = c.s, SURGE_W * SURGE_UP, SURGE_H * SURGE_UP, SURGE_S * SURGE_UP, SURGE_PEAK_X
+    xs = np.arange(-20, W + 21, 2.0)
+    h = 14 + (SURGE_H_MAX - 14) * g
+    wb, wf = 470 + 40 * g, 420 - 40 * g
+    back = np.cos(np.pi / 2 * np.clip((PX - xs) / wb, 0, 1)) ** (1.6 - 0.6 * g)      # the shoulder fills out
+    face = (1 - np.clip((xs - PX) / wf, 0, 1)) ** (1.3 + 0.7 * g)                   # hollow under the lip
+    env = SD - h * np.where(xs < PX, back, face) - 3
+    env = env + 6 * np.sin(TAU * xs / 260 + k * 0.7) * np.clip((SD - env) / 200, 0, 1)   # a ripple riding the back
+    below = lambda y: c.M(np.vstack([np.stack([xs, y], 1), [(W + 40, Hd + 40), (-40, Hd + 40)]]))
+    body = below(env)
+    foam = np.zeros_like(body)
+    peak_y = float(np.interp(PX, xs, env))
+    lip = float(smoothstep(0.3, 1.0, g))
+    P = tip = None
+    if lip > 0.02:
+        ks = 0.3 + 1.25 * lip
+        P = (claw_pts(0.15 + 0.5 * g, 0.0) - (452, 92)) * ks + (PX - 6, peak_y + 4)
+        foam = np.maximum(foam, c.M(_closed_spline(P, 12)))
+        tip = P[6]
+        # smaller claws curling off the lip's edge: the foam's fingers
+        for fi, (t0, fk) in enumerate(((4, 0.42), (5, 0.34), (3, 0.30))):
+            if lip < 0.45 + 0.1 * fi: continue
+            Q = (claw_pts(0.4 + 0.5 * g + 0.2 * fi, 0.2) - (452, 92)) * ks * fk + P[t0] - (14 * ks * fk, 10 * ks * fk)
+            foam = np.maximum(foam, c.M(_closed_spline(Q, 12)))
+    # foam heads climbing the back into the lip
+    m, x0 = 6, PX - wb * 0.55
+    for j in range(m):
+        u = (j + 0.6 * g) / m
+        r = (4 + 24 * u) * (0.3 + 0.7 * g) * float(smoothstep(0.0, 1.2 / m, u))
+        x = x0 + (PX - x0) * u
+        if r > 2: foam = np.maximum(foam, c.M(c.disc(x, float(np.interp(x, xs, env)) + r * 0.2, r)))
+    if tip is not None and lip > 0.4:                                          # drips from the tip
+        for o, rr in ((0.0, 16), (0.45, 11)):
+            u = (g * 1.7 + o) % 1.0
+            foam = np.maximum(foam, c.M(c.disc(tip[0] - 4 - 12 * u, tip[1] + 8 + 40 * u + 70 * u * u, rr * lip * (1 - 0.5 * u))))
+    body = np.maximum(body, foam)
+    lh = np.clip(SD - env, 0, None)
+    thick = np.clip(lh * 0.05, 0, 26) * (1 + 0.35 * np.abs(np.sin(np.pi * (xs - k * 9) / 26)))
+    foam = np.maximum(foam, body * (1 - below(env + thick)))
+    # bright face, darkening with depth in proportion to the water's height
+    wob = lambda d: 6 * np.sin(TAU * (xs / 300.0 - g * 0.6) + d) * np.clip(lh / 150, 0, 1)
+    y1 = env + 6 + 0.26 * lh + wob(1)
+    y2 = env + 10 + 0.50 * lh + wob(2)
+    y3 = np.minimum(env + 14 + 0.74 * lh + wob(3), SD - 8)
+    c.flat(body, CYAN, pts=False)
+    for yb, col in ((y1, CYAN_D), (y2, HULL_HI), (y3, HULL)):
+        c.flat(body * below(yb), col, pts=False)
+    c.flat(foam, IVORY, IVORY_D, off=(5, 6), pts=False)
+    for bi, (yb, col, segs) in enumerate((((env + y1) / 2 + 3, IVORY, ((300, 420), (600, 660))),
+                                          ((y1 + y2) / 2, CYAN, ((180, 330), (420, 560), (640, 720))),
+                                          ((y2 + y3) / 2, HULL_HI, ((240, 420), (520, 700))))):
+        yb = np.minimum(yb, SD - 12)
+        for si, (a, b) in enumerate(segs):
+            u = (g * 0.8 + 0.3 * si + 0.4 * bi) % 1.0
+            ln = (b - a) * (0.35 + 0.8 * np.sin(np.pi * u))
+            mid = (a + b) / 2 + (u - 0.5) * 60
+            sel = (xs >= mid - ln / 2) & (xs <= mid + ln / 2) & (lh > 30)
+            if sel.sum() > 5: c.paint_line(np.stack([xs[sel], yb[sel]], 1), 5, col, taper=(16, 22), jitter=0.3)
+    for mask, w in ((foam, 3.6), (body, 6.0)):
+        for run in _edge_runs(mask, c.W, c.H):
+            c.line(run, w * s, taper=None, smooth=False, jitter=0.5, press=0.06, rough=False)
+    if P is not None and lip > 0.35:                                           # curl lines inside the lip
+        L = _closed_spline(P, 12)
+        cen = L.mean(0)
+        for shrink, a0, a1 in ((0.72, 0.08, 0.42), (0.5, 0.12, 0.34)):
+            seg = (cen + (L - cen) * shrink)[int(a0 * len(L)):int(a1 * len(L))]
+            if len(seg) > 4: c.line(seg * s, 2.6 * s * min(1.0, lip * 1.4), taper=(10 * s, 14 * s), smooth=True, jitter=0.4, rough=False)
+    if lip > 0.2:                                                              # spray thrown up and ahead of the lip
+        for i, (dx, dy, r) in enumerate(((120, -40, 9), (170, 10, 7), (80, -80, 7), (210, -30, 5), (40, -110, 5), (240, 40, 4))):
+            u = (g * 1.3 + i * 0.29) % 1.0
+            rr = r * lip * (0.5 + 0.6 * np.sin(np.pi * u) ** 0.7)
+            px = PX + dx + (u - 0.5) * 40
+            py = max(peak_y + dy - 30 * np.sin(np.pi * u) + 20 * u, rr + 10)
+            if rr > 2.2: c.shape(c.disc(px, py, rr), IVORY, w=3.2)
+    img = np.array(c.out(drop=None, margin=0))
+    # below S the wave is behind the dock: plain hull colour
+    img[SURGE_S:, :, :3] = (hexc(HULL) * 255).round().astype(np.uint8); img[SURGE_S:, :, 3] = 255
+    return Image.fromarray(img, 'RGBA'), (SD - peak_y) / SURGE_UP
+
+
+@sprite('tide-surge')
+def tide_surge():
+    out = [surge_frame(k) for k in range(SURGE_N)]
+    frames, crest = [f for f, _ in out], [h for _, h in out]
+    pack('tide-surge', frames, fps=0, loop=False, bleed=True, cols=3,
+         meta={'solidFrom': SURGE_S, 'anchorX': SURGE_PEAK_X // SURGE_UP, 'crestLow': round(crest[0]), 'crestHigh': round(crest[-1])})
 
 
 # =============================================================================================== wave-crest
