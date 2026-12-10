@@ -7,12 +7,13 @@ import {
   lap,
   riseFrom,
   stageVeil,
+  surge,
   swash,
   washReach,
 } from '../src/components/art/tideLift';
 
 const TILE = 256;
-const calm = { front: 0, dip: 0, lace: 0, wet: 0 };
+const calm = { front: 0, dip: 0, wet: 0 };
 
 describe('swash: the sea washing up the screen and draining back', () => {
   it('is calm before the tap and again once it has drained (0 and 2 are both rest)', () => {
@@ -71,10 +72,8 @@ describe('swash: the sea washing up the screen and draining back', () => {
     expect(settled).toBeGreaterThan(2);
   });
 
-  it('leaves a mark of foam where the water stopped as it drains, fading before it is home', () => {
-    for (let t = 0; t <= 1; t += 0.05) expect(swash(t).lace).toBe(0);
-    expect(swash(1.2).lace).toBeGreaterThan(0.3);
-    expect(swash(1.9).lace).toBe(0);
+  it('leaves no foam behind on the screen as it drains', () => {
+    expect(swash(1.2)).not.toHaveProperty('lace');
   });
 
   it('wets the screen behind the draining water only', () => {
@@ -135,6 +134,26 @@ describe('swash: the sea washing up the screen and draining back', () => {
     expect(peak).toBeCloseTo(1);
     // It runs up quicker than it slides back
     expect(at).toBeLessThan(0.5);
+  });
+
+  it('is still at rest, before the water leaves the dock and at its highest', () => {
+    expect(surge(0)).toBe(0);
+    expect(surge(2)).toBe(0);
+    expect(surge(0.1)).toBe(0);
+    expect(surge(1)).toBeLessThan(0.05);
+  });
+
+  it('surges while the water is running, up the screen and back down it', () => {
+    let peak = 0;
+    for (let t = 0; t <= 1; t += 0.01) peak = Math.max(peak, surge(t));
+    expect(peak).toBeGreaterThan(0.95);
+    expect(peak).toBeLessThanOrEqual(1);
+    expect(surge(1.4)).toBeGreaterThan(0.5);
+    for (let t = 0; t <= 2; t += 0.005) {
+      expect(surge(t)).toBeGreaterThanOrEqual(0);
+      expect(surge(t)).toBeLessThanOrEqual(1);
+      expect(Math.abs(surge(t + 0.005) - surge(t))).toBeLessThan(0.05);
+    }
   });
 
   it('drifts the foam sideways forever without a visible jump', () => {

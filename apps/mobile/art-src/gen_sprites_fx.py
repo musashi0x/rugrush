@@ -15,7 +15,7 @@ Sprites (-> assets/art/sprites/<name>.png + .json)
     fog, fog-clear                                    240 x 360 sea fog column and its dispersal
     wave-crest                                        540 x 350 screen-wipe wave (bleed, solidFrom)
     sea-strip, sea-swell                              512 x 104 tab-bar sea, near crests / far swell (bleed, solidFrom)
-    swash-front, swash-lace                           512 x 128 / 112 tab-change water: foam edge, the mark it leaves (bleed)
+    swash-front, swash-crest, swash-ripple            512 x 128 / 68 / 512 tab-change water: foam edge, fringe behind it, light on the water (bleed)
 Statics (-> assets/art/)
     bg-seachart.png, rope.png, rope-burnt.png, pin.png, seal-verified.png
 
@@ -1326,11 +1326,14 @@ def sea_strip():
 # A tab change washes the sea straight up the screen like a wave running up a beach, and drains it back.
 # `swash-front` is the leading edge of that water as a tileable row: a bubbly band of white foam, water showing
 # through its holes, breaking up behind into a lace over the first of the translucent shallow water. Its last
-# rows are exactly WASH at WASH_A, which the app continues below it as the body of the water. `swash-lace` is
-# the net of foam the water leaves on the screen as it drains. The front boils in place; the app drifts both.
+# rows are exactly WASH at WASH_A, which the app continues below it as the body of the water. `swash-crest` is a
+# thinner fringe of foam the app slides along behind the front, the other way, so the edge keeps changing shape
+# and pushes fingers ahead as the water runs. `swash-ripple` is the light on the moving water, repeating across
+# and down, which the app sets flowing over the body. The front and crest boil in place; the app moves them all.
 SW_TW, SW_TH, SW_UP = 512, 128, 2
 SW_DW, SW_DH = SW_TW * SW_UP, SW_TH * SW_UP
-LACE_TW, LACE_TH = 512, 112
+CREST_TH = 68
+RIP_TW, RIP_TH = 512, 512
 WASH, WASH_A = '#4FAEE3', 0.62                                                # the app's water starts with exactly this
 WASH_HI, FOAM_T = '#9EDCF8', '#D6EEFA'                                        # lit shallow water; foam thinning out
 
@@ -1441,57 +1444,93 @@ def swash_front_frame(f, n=6):
             sheen = np.maximum(sheen, seg[None, :] * np.exp(-((yy - y0) / 1.8) ** 2))
     sheen *= yy < H - 16
     col = col * (1 - 0.6 * sheen[..., None]) + hexc(WASH_HI) * 0.6 * sheen[..., None]
-    # a soft wet shadow just ahead of the foam, on the screen it is running over
-    sh = blur(shift(foam, 0, -6 * s), 5 * s) * (1 - foam) * (1 - wet) * 0.28
-    img = tile_mid(c.out(drop=None, margin=0, under=(col * alpha[..., None] + hexc(INK) * sh[..., None], alpha + sh)), SW_TW)
+    # (the soft wet shadow ahead of it is the crest's: the crest is what lies on the screen)
+    img = tile_mid(c.out(drop=None, margin=0, under=(col * alpha[..., None], alpha)), SW_TW)
     img[-8:, :, :3] = (hexc(WASH) * 255).round().astype(np.uint8)
     img[-8:, :, 3] = int(round(WASH_A * 255))
     return Image.fromarray(img, 'RGBA')
 
 
-def swash_lace_frame():
-    """the high-water mark: a thin wavy line of foam where the water stopped, a lace hanging below it that
-    thins out towards the water, and a few stray bubbles"""
-    c = Fr(3 * LACE_TW, LACE_TH, up=SW_UP, seed=7700, line=3)
-    s, W3, H = c.s, 3 * SW_DW, LACE_TH * SW_UP
+def crest_edge(x):
+    return 56 + 9 * np.sin(TAU * x / SW_DW * 3 + 2.4) + 5 * np.sin(TAU * x / SW_DW * 7 + 0.9) + 3 * np.sin(TAU * x / SW_DW * 13 + 4.0)
+
+
+def crest_layout(seed=81):
+    r = np.random.default_rng(seed)
+    out, x = [], 0.0
+    while x < SW_DW:
+        rad = r.uniform(9, 16)
+        out.append((x, rad, r.uniform(-4, 4), r.uniform(0, 1)))
+        x += rad * r.uniform(1.1, 1.7)
+    return out
+
+
+def swash_crest_frame(f, n=6):
+    """a row of foam bubbles on a wavy line, inked along the top only and melting away below, with a soft wet
+    shadow just ahead of it on the screen it is running over"""
+    from gen_fx import _edge_runs
+    ph = f / n
+    c = Fr(3 * SW_TW, CREST_TH, up=SW_UP, seed=7800 + f, line=4)
+    s, W3, H = c.s, 3 * SW_DW, CREST_TH * SW_UP
     xs = np.arange(-20, W3 + 21, 2.0)
-    mark = lambda x: 22 + 0.6 * (swash_edge(x) - 54)                         # follows the foam's own edge
-    cols = np.arange(c.W) / s
+    below = lambda y: c.M(np.vstack([np.stack([xs, y], 1), [(W3 + 40, H + 40), (-40, H + 40)]]))
+    foam = below(crest_edge(xs) + 4)
+    for ox in (0, SW_DW, 2 * SW_DW):
+        for x0, rad, dy, p in crest_layout():
+            x, rr = x0 + ox, rad * (1 + 0.14 * np.sin(TAU * (ph + p)))
+            foam = np.maximum(foam, c.M(c.disc(x, crest_edge(x) + dy + 2 * np.sin(TAU * (ph + p + 0.3)), rr, rr * 0.82)))
     yy = np.arange(c.H, dtype=np.float32)[:, None] / s
-    top = mark(cols)[None, :]
-    F = lace_field(c.W, c.H, s, 0.0, 91, kmax=11, n=40)
-    depth = (yy - top) / (H - 24 - top)
-    dense = smoothstep(-0.02, 0.06, depth) * (1 - smoothstep(0.25, 0.95, depth))
-    width = 0.05 + 0.09 * (1 - smoothstep(0.0, 0.8, depth))
-    c.flat(smoothstep(0.4, 0.6, (1 - smoothstep(width * 0.55, width, np.abs(F))) * dense), IVORY, pts=False)
-    # the mark itself, broken here and there
-    r = np.random.default_rng(93)
-    x = -40.0
-    while x < W3:
-        ln = r.uniform(90, 260)
-        seg = xs[(xs >= x) & (xs <= x + ln)]
-        if len(seg) > 6:
-            c.paint_line(np.stack([seg, mark(seg) + 1.5 * np.sin(seg / 23)], 1), r.uniform(2.6, 3.8), IVORY, taper=(14, 22), jitter=0.4)
-        x += ln + r.uniform(16, 70)
-    for _ in range(22):
-        bx, rad = r.uniform(0, SW_DW), r.uniform(2.5, 5.5)
-        for ox in (0, SW_DW, 2 * SW_DW):
-            by = mark(bx + ox) + r.uniform(6, 60) if ox == 0 else by
-            c.flat(c.disc(bx + ox, by, rad, rad * 0.8), IVORY)
-    return Image.fromarray(tile_mid(c.out(drop=None, margin=0), LACE_TW), 'RGBA')
+    edge = crest_edge(np.arange(c.W) / s)[None, :]
+    fade = 1 - smoothstep(edge + 14, edge + 40, yy)
+    c.flat(foam * fade, IVORY, IVORY_D, off=(2.5, 4.0), pts=False)
+    c.flat(foam * fade * smoothstep(edge + 6, edge + 26, yy), FOAM_T, pts=False)
+    for run in _edge_runs(foam, c.W, c.H):
+        if np.ptp(run[:, 0]) + np.ptp(run[:, 1]) < 12 * s: continue       # a speck where two bubbles just touch
+        c.line(run, 3.0 * s, taper=None, smooth=False, jitter=0.5, press=0.06, rough=False)
+    sh = blur(shift(foam, 0, -6 * s), 4 * s) * (1 - foam) * 0.2
+    return Image.fromarray(tile_mid(c.out(drop=None, margin=0, under=(hexc(INK) * sh[..., None], sh)), SW_TW), 'RGBA')
 
 
-def swash_preview(front, lace, name):
-    """two tiles wide over the dark screen and over parchment, the app's water continuing below the front"""
-    W = SW_TW * 2
+def swash_ripple_frame(up=2):
+    """long thin wavy strokes of light, mostly across the tile, showing only in patches so they break off rather
+    than close into loops; every wave in it fits the tile a whole number of times across and down, so it repeats
+    both ways without a seam"""
+    W, H = RIP_TW * up, RIP_TH * up
+    r = np.random.default_rng(83)
+    xx = np.arange(W, dtype=np.float32)[None, :] / W
+    yy = np.arange(H, dtype=np.float32)[:, None] / H
+
+    def field(n, kx, ky):
+        F = np.zeros((H, W), np.float32)
+        for _ in range(n):
+            F += r.uniform(0.4, 1.0) * np.cos(TAU * (int(r.integers(-kx, kx + 1)) * xx + int(r.integers(1, ky + 1)) * yy) + r.uniform(0, TAU))
+        return F / np.sqrt(n / 2)
+
+    F = field(18, 2, 8)
+    gy, gx = np.gradient(F)
+    lines = 1 - smoothstep(0.6 * up, 1.3 * up, np.abs(F) / np.maximum(np.hypot(gx, gy), 1e-6))  # an even, thin pen
+    patches = smoothstep(0.0, 0.6, field(10, 2, 3))
+    img = np.zeros((H, W, 4), np.uint8)
+    img[..., :3] = (hexc(WASH_HI) * 255).round().astype(np.uint8)
+    img[..., 3] = np.rint(np.clip(lines * patches, 0, 1) * 255).astype(np.uint8)
+    return Image.fromarray(img, 'RGBA').resize((RIP_TW, RIP_TH), Image.BOX)
+
+
+def swash_preview(front, crest, ripple, name):
+    """two tiles wide over the dark screen and over parchment: the crest a little ahead of the front, the app's
+    water continuing below with the light on it"""
+    W, lead, body = SW_TW * 2, 10, RIP_TH // 2
     rows = []
     for bg in (SEA, PARCH):
-        im = Image.new('RGBA', (W, LACE_TH + SW_TH + 120), bg)
+        im = Image.new('RGBA', (W, 24 + SW_TH + body), bg)
+        water = Image.new('RGBA', (W, body), tuple(int(v) for v in (hexc(WASH) * 255).round()) + (int(round(WASH_A * 255)),))
+        im.alpha_composite(water, (0, 24 + SW_TH))
         for t in range(2):
-            im.alpha_composite(lace, (t * SW_TW, 0))
-            im.alpha_composite(front, (t * SW_TW, LACE_TH))
-        water = Image.new('RGBA', (W, 120), tuple(int(v) for v in (hexc(WASH) * 255).round()) + (int(round(WASH_A * 255)),))
-        im.alpha_composite(water, (0, LACE_TH + SW_TH))
+            rip = ripple.copy()
+            rip.putalpha(rip.getchannel('A').point(lambda a: int(a * 0.45)))
+            im.alpha_composite(rip.crop((0, 0, RIP_TW, body)), (t * RIP_TW, 24 + SW_TH))
+            im.alpha_composite(crest, (t * SW_TW, 24 - lead))
+            im.alpha_composite(front, (t * SW_TW, 24))
         rows.append(im)
     sheet = Image.new('RGBA', (W, sum(r.size[1] for r in rows)))
     y = 0
@@ -1504,10 +1543,12 @@ def swash_preview(front, lace, name):
 def swash():
     frames = [swash_front_frame(f) for f in range(6)]
     pack('swash-front', frames, fps=10, bleed=True, cols=2, meta={'waterFrom': SW_TH - 8})
-    lace = swash_lace_frame()
-    pack('swash-lace', [lace], fps=1, bleed=True)
+    crest = [swash_crest_frame(f) for f in range(6)]
+    pack('swash-crest', crest, fps=10, bleed=True, cols=2)
+    ripple = swash_ripple_frame()
+    pack('swash-ripple', [ripple], fps=1, bleed=True)
     if PREV:
-        swash_preview(frames[0], lace, 'swash.png')
+        swash_preview(frames[0], crest[0], ripple, 'swash.png')
 
 
 # =============================================================================================== wave-crest

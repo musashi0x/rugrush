@@ -3,8 +3,8 @@
  * beach, and drains back. One `tide` value drives all of it:
  *  - 0 to 1, the run-up: the line of foam along the top of the dock draws back, then the water
  *    shoots out and runs up the screen behind it, fast at first and slowing into its highest point;
- *  - 1 to 2, the backwash: the water slides back down to the dock, leaving a lace of foam and a
- *    wet sheen on the screen behind it, and its edge settles back where it lies at rest.
+ *  - 1 to 2, the backwash: the water slides back down to the dock, leaving a wet sheen on the
+ *    screen behind it, and its edge settles back where it lies at rest.
  * 0 and 2 are both rest, so a finished tide never has to be reset.
  *
  * These are worklets: the dock and the stage call them from their animated styles. A worklet may
@@ -20,7 +20,6 @@ const SETTLE = 5;
 /** Of the backwash: the water is home by BACK_END, the dock settles from SETTLE_FROM. */
 const BACK_END = 0.88;
 const SETTLE_FROM = 0.8;
-const LACE = 0.85;
 /** The run-up's fastest slope (runUpShape' at its peak), to scale the icon's stretch by. */
 const RUN_UP_TOP_SPEED = 1.5396;
 /** Of one idle lap: where the edge is highest. */
@@ -96,22 +95,15 @@ function drain(w: number): number {
 /**
  * Everything the tide shows at `tide` (0-2): `front`, how far up the screen the water has run
  * (0 at the top of the dock, 1 its highest); `dip`, dp its edge has drawn back below where it
- * lies at rest; `lace`, the opacity of the mark of foam the water leaves where it stopped, as it
- * drains away from it; `wet`, the opacity of the wet sheen just above the draining water.
+ * lies at rest; `wet`, the opacity of the wet sheen just above the draining water.
  */
-export function swash(tide: number): {
-  front: number;
-  dip: number;
-  lace: number;
-  wet: number;
-} {
+export function swash(tide: number): { front: number; dip: number; wet: number } {
   'worklet';
-  if (tide <= 0 || tide >= 2) return { front: 0, dip: 0, lace: 0, wet: 0 };
+  if (tide <= 0 || tide >= 2) return { front: 0, dip: 0, wet: 0 };
   if (tide <= 1) {
     return {
       front: runUp(tide),
       dip: tide < DRAW_END ? DIP * Math.sin((Math.PI * tide) / DRAW_END) : 0,
-      lace: 0,
       wet: 0,
     };
   }
@@ -119,9 +111,20 @@ export function swash(tide: number): {
   return {
     front: drain(w),
     dip: w > SETTLE_FROM ? SETTLE * Math.sin((Math.PI * (w - SETTLE_FROM)) / (1 - SETTLE_FROM)) : 0,
-    lace: LACE * smoothstep(0, 0.1, w) * (1 - smoothstep(0.35, 0.75, w)),
     wet: WET * smoothstep(0, 0.06, w) * (1 - smoothstep(0.3, 0.85, w)),
   };
+}
+
+/**
+ * How hard the water is running at `tide` (0-2), up the screen or back down it: 0 still, 1 the
+ * run-up at its fastest. It churns the foam and sets the water's surface flowing.
+ */
+export function surge(tide: number): number {
+  'worklet';
+  if (tide <= 0 || tide >= 2) return 0;
+  const h = 0.004;
+  const slope = Math.abs(swash(tide + h).front - swash(tide - h).front) / (2 * h);
+  return clamp01(slope / (RUN_UP_TOP_SPEED / (1 - UP_START)));
 }
 
 /**

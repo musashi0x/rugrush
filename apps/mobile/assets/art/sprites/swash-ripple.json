@@ -1,8 +1,8 @@
 {
-  "name": "swash-lace",
-  "file": "swash-lace.png",
+  "name": "swash-ripple",
+  "file": "swash-ripple.png",
   "frameWidth": 512,
-  "frameHeight": 112,
+  "frameHeight": 512,
   "columns": 1,
   "rows": 1,
   "frames": 1,

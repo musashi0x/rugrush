@@ -1,0 +1,12 @@
+{
+  "name": "swash-crest",
+  "file": "swash-crest.png",
+  "frameWidth": 512,
+  "frameHeight": 68,
+  "columns": 2,
+  "rows": 3,
+  "frames": 6,
+  "fps": 10,
+  "loop": true,
+  "loopFrom": 0
+}

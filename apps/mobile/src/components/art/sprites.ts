@@ -40,8 +40,9 @@ import shipRideSheet from '../../../assets/art/sprites/ship-ride.png';
 import spyglassScanSheet from '../../../assets/art/sprites/spyglass-scan.png';
 import stampDumpSheet from '../../../assets/art/sprites/stamp-dump.png';
 import stampPumpSheet from '../../../assets/art/sprites/stamp-pump.png';
+import swashCrestSheet from '../../../assets/art/sprites/swash-crest.png';
 import swashFrontSheet from '../../../assets/art/sprites/swash-front.png';
-import swashLaceSheet from '../../../assets/art/sprites/swash-lace.png';
+import swashRippleSheet from '../../../assets/art/sprites/swash-ripple.png';
 import tabArcadeSheet from '../../../assets/art/sprites/tab-arcade.png';
 import tabBlitzSheet from '../../../assets/art/sprites/tab-blitz.png';
 import tabBountiesSheet from '../../../assets/art/sprites/tab-bounties.png';
@@ -106,8 +107,9 @@ export const SPRITES = {
   spyglassScan: { source: spyglassScanSheet, frameWidth: 96, frameHeight: 96, columns: 3, rows: 3, frames: 8, fps: 8, loop: true, loopFrom: 0 },
   stampDump: { source: stampDumpSheet, frameWidth: 480, frameHeight: 240, columns: 2, rows: 4, frames: 8, fps: 24, loop: false, loopFrom: 0 },
   stampPump: { source: stampPumpSheet, frameWidth: 480, frameHeight: 240, columns: 2, rows: 4, frames: 8, fps: 24, loop: false, loopFrom: 0 },
+  swashCrest: { source: swashCrestSheet, frameWidth: 512, frameHeight: 68, columns: 2, rows: 3, frames: 6, fps: 10, loop: true, loopFrom: 0 },
   swashFront: { source: swashFrontSheet, frameWidth: 512, frameHeight: 128, columns: 2, rows: 3, frames: 6, fps: 10, loop: true, loopFrom: 0, meta: { waterFrom: 120 } },
-  swashLace: { source: swashLaceSheet, frameWidth: 512, frameHeight: 112, columns: 1, rows: 1, frames: 1, fps: 1, loop: true, loopFrom: 0 },
+  swashRipple: { source: swashRippleSheet, frameWidth: 512, frameHeight: 512, columns: 1, rows: 1, frames: 1, fps: 1, loop: true, loopFrom: 0 },
   tabArcade: { source: tabArcadeSheet, frameWidth: 120, frameHeight: 120, columns: 3, rows: 4, frames: 10, fps: 15, loop: false, loopFrom: 0 },
   tabBlitz: { source: tabBlitzSheet, frameWidth: 120, frameHeight: 120, columns: 3, rows: 4, frames: 10, fps: 15, loop: false, loopFrom: 0 },
   tabBounties: { source: tabBountiesSheet, frameWidth: 120, frameHeight: 120, columns: 3, rows: 4, frames: 10, fps: 15, loop: false, loopFrom: 0 },
