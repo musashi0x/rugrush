@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { arcadeRoutes } from './routes/arcade';
 import { authRoutes, purgeExpiredNonces } from './routes/auth';
 import { blitzRoutes, reconcilePayouts, settleExpiredBets } from './routes/blitz';
+import { ticketRoutes } from './routes/tickets';
 import { leaderboardRoutes } from './routes/leaderboard';
 import { siteRoutes } from './routes/site';
 import type { AppEnv, Bindings } from './types';
@@ -23,6 +24,7 @@ app.get('/health', (c) => {
 });
 
 app.route('/api/auth', authRoutes);
+app.route('/api/blitz/tickets', ticketRoutes);
 app.route('/api/blitz', blitzRoutes);
 app.route('/api/arcade', arcadeRoutes);
 app.route('/api/leaderboard', leaderboardRoutes);

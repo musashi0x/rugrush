@@ -107,6 +107,15 @@ class SqliteD1PreparedStatement {
     success: boolean;
     meta: { changes: number; last_row_id: number };
   }> {
+    return this.runSync();
+  }
+
+  /** Used by `batch`, which must not yield between statements (D1 runs a batch as one unit). */
+  runSync(): {
+    results: unknown[];
+    success: boolean;
+    meta: { changes: number; last_row_id: number };
+  } {
     const stmt = this.db.prepare(this.sql);
     const info = stmt.run(...(this.params as any[]));
     return {
@@ -140,7 +149,7 @@ export class SqliteD1Database {
     this.sqlite.exec('BEGIN');
     try {
       const results = [];
-      for (const statement of statements) results.push(await statement.run());
+      for (const statement of statements) results.push(statement.runSync());
       this.sqlite.exec('COMMIT');
       return results;
     } catch (err) {
