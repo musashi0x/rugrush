@@ -31,3 +31,10 @@ export function truncateMiddle(value: string, head = 6, tail = 6): string {
   if (value.length <= head + tail + 3) return value;
   return `${value.slice(0, head)}...${value.slice(-tail)}`;
 }
+
+/** Formats integer bounty points with thousands separators (e.g. 12450 -> "12,450"). */
+export function formatPoints(points: number): string {
+  if (!Number.isFinite(points)) return '0';
+  return Math.round(points).toLocaleString('en-US');
+}
+

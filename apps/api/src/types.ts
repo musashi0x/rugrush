@@ -26,8 +26,16 @@ export interface AppEnv {
 
 export type Direction = 'PUMP' | 'DUMP';
 export type BlitzStatus = 'ACTIVE' | 'WON' | 'LOST' | 'TIE';
+export type BlitzDurationSeconds = 15 | 30 | 60;
 export type PayoutState = 'SENT' | 'CONFIRMED';
 export type ArcadeTimeframe = '1m' | '15m';
+export type ArcadeOverdriveTier =
+  | 'NORMAL'
+  | 'WARM'
+  | 'HEATING_UP'
+  | 'FEVER'
+  | 'OVERDRIVE'
+  | 'RUG_GOD';
 
 export interface JwtClaims {
   sub: string;
@@ -38,6 +46,7 @@ export interface JwtClaims {
 
 export interface UserProfile {
   wallet_address: string;
+  captain_name: string | null;
   has_seeker_sgt: 0 | 1;
   current_streak: number;
   best_streak: number;
@@ -90,6 +99,7 @@ export interface OhlcvPayload {
 export interface LeaderboardEntry {
   rank: number;
   wallet_address: string;
+  captain_name: string | null;
   has_seeker_sgt: 0 | 1;
   total_points: number;
   current_streak: number;
@@ -100,6 +110,7 @@ export interface LeaderboardEntry {
 
 export interface UserRow {
   wallet_address: string;
+  captain_name?: string | null;
   has_seeker_sgt: number;
   current_streak: number;
   best_streak: number;
@@ -126,6 +137,8 @@ export interface BlitzBetRow {
   points_awarded: number;
   created_at: number;
   expires_at: number;
+  duration_seconds?: number;
+  rug_hunter_bonus?: number;
   payout_state: PayoutState | null;
   payout_lamports: number | null;
   payout_raw_tx: string | null;
@@ -148,4 +161,9 @@ export interface ArcadeRoundRow {
   resolved_at: number | null;
   session_id: string | null;
   deadline_at: number | null;
+  guess_seconds?: number | null;
+  started_at?: number | null;
+  streak_multiplier?: number | null;
+  speed_bonus?: number | null;
+  points_awarded?: number | null;
 }

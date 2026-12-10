@@ -1,12 +1,19 @@
 import { Hono, type Context } from 'hono';
 import { optionalAuth } from '../middleware/auth';
+import {
+  ARCADE_SNAP_CALL_SECONDS,
+  computeArcadeRoundScore,
+  getArcadeOverdriveConfig,
+} from '../services/arcadeOverdrive';
 import { ARCADE_WINDOW, getArcadeOhlcv } from '../services/coingecko';
 import type { AppEnv, ArcadeRoundRow, CandleTuple, Direction, UserRow } from '../types';
 
-/** Time the player sees on the clock. */
+/** Default base time the player sees on the clock at streak 0. */
 export const ARCADE_GUESS_SECONDS = 10;
 /** Extra time allowed for the request round trips before a guess is rejected as late. */
 const ARCADE_GUESS_GRACE_MS = 5_000;
+/** Maximum shelf-life of an unstarted prefetched round before it expires. */
+const ARCADE_PREFETCH_TTL_MS = 120_000;
 const ARCADE_RATE_WINDOW_SECONDS = 600;
 const ARCADE_RATE_MAX_ROUNDS = 60;
 const SESSION_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,6 +39,38 @@ async function allowRound(c: Context<AppEnv>, walletAddress: string | null): Pro
     expirationTtl: ARCADE_RATE_WINDOW_SECONDS * 2,
   });
   return true;
+}
+
+/**
+ * Counts a guest session's active winning streak from its most recent resolved or expired rounds.
+ * Unstarted prefetched rounds (deadline_at IS NULL AND resolved_at IS NULL) are ignored.
+ */
+async function getGuestCurrentStreak(
+  db: D1Database,
+  sessionId: string,
+  now: number
+): Promise<number> {
+  const recent = await db
+    .prepare(
+      `SELECT is_correct, user_guess, resolved_at, deadline_at
+       FROM arcade_rounds
+       WHERE session_id = ?
+         AND (resolved_at IS NOT NULL OR (deadline_at IS NOT NULL AND deadline_at < ?))
+       ORDER BY created_at DESC
+       LIMIT 20`
+    )
+    .bind(sessionId, now)
+    .all<Pick<ArcadeRoundRow, 'is_correct' | 'user_guess' | 'resolved_at' | 'deadline_at'>>();
+
+  let streak = 0;
+  for (const row of recent.results ?? []) {
+    if (row.resolved_at !== null && row.user_guess !== null && row.is_correct === 1) {
+      streak += 1;
+    } else {
+      break;
+    }
+  }
+  return streak;
 }
 
 /**
@@ -68,10 +107,26 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
     sessionId = SESSION_ID_REGEX.test(requested) ? requested.toLowerCase() : crypto.randomUUID();
   }
 
+  const prefetch = c.req.query('prefetch') === '1' || c.req.query('prefetch') === 'true';
+
   const source = await getArcadeOhlcv(c.env);
   if (source.candles.length < ARCADE_WINDOW) {
     return c.json({ error: 'Insufficient historical candle data' }, 502);
   }
+
+  const now = Date.now();
+  let activeStreak = 0;
+  if (walletAddress) {
+    const user = await c.env.DB.prepare('SELECT current_streak FROM users WHERE wallet_address = ?')
+      .bind(walletAddress)
+      .first<{ current_streak: number }>();
+    activeStreak = Number(user?.current_streak ?? 0);
+  } else if (sessionId) {
+    activeStreak = await getGuestCurrentStreak(c.env.DB, sessionId, now);
+  }
+
+  const overdrive = getArcadeOverdriveConfig(activeStreak);
+  const guessSeconds = overdrive.guessSeconds;
 
   const window = source.candles.slice(0, ARCADE_WINDOW);
   const entryClosePrice = Number(window[ARCADE_WINDOW - 2][4]);
@@ -79,14 +134,15 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
   const anonymizedCandles = anonymizeCandles(window.slice(0, ARCADE_WINDOW - 1));
 
   const roundId = crypto.randomUUID();
-  const now = Date.now();
-  const deadlineAt = now + ARCADE_GUESS_SECONDS * 1000 + ARCADE_GUESS_GRACE_MS;
+  const startedAt = prefetch ? null : now;
+  const deadlineAt = prefetch ? null : now + guessSeconds * 1000 + ARCADE_GUESS_GRACE_MS;
 
   await c.env.DB.prepare(
     `INSERT INTO arcade_rounds (
        id, wallet_address, token_address, token_symbol, token_name,
-       entry_close_price, next_close_price, credited, created_at, session_id, deadline_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
+       entry_close_price, next_close_price, credited, created_at, session_id,
+       deadline_at, guess_seconds, started_at, streak_multiplier, speed_bonus, points_awarded
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 0)`
   )
     .bind(
       roundId,
@@ -98,7 +154,10 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
       nextClosePrice,
       now,
       sessionId,
-      deadlineAt
+      deadlineAt,
+      guessSeconds,
+      startedAt,
+      overdrive.multiplier
     )
     .run();
 
@@ -107,10 +166,136 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
     timeframe: source.timeframe,
     candles: anonymizedCandles,
     session_id: sessionId,
-    guess_seconds: ARCADE_GUESS_SECONDS,
+    guess_seconds: guessSeconds,
     deadline_at: deadlineAt,
     server_time: now,
+    prefetched: prefetch,
+    overdrive_tier: overdrive.tier,
+    streak_multiplier: overdrive.multiplier,
+    snap_bonus_seconds: ARCADE_SNAP_CALL_SECONDS,
+    active_streak: activeStreak,
   });
+});
+
+/**
+ * Activates a prefetched round the moment it lands on screen so its countdown timer and Snap Call
+ * window start at full duration without losing latency during the previous round's reveal.
+ */
+arcadeRoutes.post('/start', optionalAuth, async (c) => {
+  const walletAddress = c.get('walletAddress') ?? null;
+
+  let body: { round_id?: unknown };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body' }, 400);
+  }
+
+  const roundId = typeof body?.round_id === 'string' ? body.round_id.trim() : '';
+  if (!roundId) {
+    return c.json({ error: 'round_id is required' }, 400);
+  }
+
+  const round = await c.env.DB.prepare('SELECT * FROM arcade_rounds WHERE id = ?')
+    .bind(roundId)
+    .first<ArcadeRoundRow>();
+
+  if (!round) {
+    return c.json({ error: 'Arcade round not found' }, 404);
+  }
+
+  if (round.wallet_address !== null && round.wallet_address !== walletAddress) {
+    return c.json({ error: 'Arcade round belongs to another wallet' }, 403);
+  }
+
+  if (round.resolved_at !== null) {
+    return c.json({ error: 'Arcade round already resolved' }, 409);
+  }
+
+  const now = Date.now();
+  const guessSeconds = Number(round.guess_seconds ?? ARCADE_GUESS_SECONDS);
+
+  if (round.started_at !== null && round.deadline_at !== null) {
+    return c.json({
+      round_id: roundId,
+      started_at: round.started_at,
+      deadline_at: round.deadline_at,
+      guess_seconds: guessSeconds,
+      server_time: now,
+    });
+  }
+
+  if (now - Number(round.created_at) > ARCADE_PREFETCH_TTL_MS) {
+    return c.json({ error: 'Prefetched chart expired', expired: true }, 410);
+  }
+
+  const deadlineAt = now + guessSeconds * 1000 + ARCADE_GUESS_GRACE_MS;
+  await c.env.DB.prepare(
+    `UPDATE arcade_rounds
+     SET started_at = ?, deadline_at = ?
+     WHERE id = ? AND started_at IS NULL AND resolved_at IS NULL`
+  )
+    .bind(now, deadlineAt, roundId)
+    .run();
+
+  return c.json({
+    round_id: roundId,
+    started_at: now,
+    deadline_at: deadlineAt,
+    guess_seconds: guessSeconds,
+    server_time: now,
+  });
+});
+
+/**
+ * Records a client-side timeout when the FuseTimer burns to zero, closing the round unanswered and
+ * resetting the active Overdrive streak back to 0.
+ */
+arcadeRoutes.post('/timeout', optionalAuth, async (c) => {
+  const walletAddress = c.get('walletAddress') ?? null;
+
+  let body: { round_id?: unknown };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body' }, 400);
+  }
+
+  const roundId = typeof body?.round_id === 'string' ? body.round_id.trim() : '';
+  if (!roundId) {
+    return c.json({ error: 'round_id is required' }, 400);
+  }
+
+  const round = await c.env.DB.prepare('SELECT * FROM arcade_rounds WHERE id = ?')
+    .bind(roundId)
+    .first<ArcadeRoundRow>();
+
+  if (!round) {
+    return c.json({ error: 'Arcade round not found' }, 404);
+  }
+
+  if (round.wallet_address !== null && round.wallet_address !== walletAddress) {
+    return c.json({ error: 'Arcade round belongs to another wallet' }, 403);
+  }
+
+  const now = Date.now();
+  await c.env.DB.prepare(
+    `UPDATE arcade_rounds
+     SET resolved_at = ?, is_correct = 0
+     WHERE id = ? AND resolved_at IS NULL`
+  )
+    .bind(now, roundId)
+    .run();
+
+  if (walletAddress) {
+    await c.env.DB.prepare(
+      `UPDATE users SET current_streak = 0, updated_at = ? WHERE wallet_address = ?`
+    )
+      .bind(now, walletAddress)
+      .run();
+  }
+
+  return c.json({ ok: true, current_streak: 0, server_time: now });
 });
 
 arcadeRoutes.post('/guess', optionalAuth, async (c) => {
@@ -150,7 +335,7 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
 
   const now = Date.now();
 
-  // The 10-second timer is enforced here, not only on the device. A late round is closed
+  // The dynamic countdown timer is enforced here, not only on the device. A late round is closed
   // unanswered: no points, and it does not count as a win or a loss.
   if (round.deadline_at !== null && now > round.deadline_at) {
     await c.env.DB.prepare(
@@ -179,48 +364,77 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
   const isAuthenticated = walletAddress !== null;
   const creditedInt = isAuthenticated ? 1 : 0;
 
+  let user: UserRow | null = null;
+  let streakBeforeRound = 0;
+  let hasSgt = false;
+
+  if (isAuthenticated && walletAddress) {
+    user = await c.env.DB.prepare('SELECT * FROM users WHERE wallet_address = ?')
+      .bind(walletAddress)
+      .first<UserRow>();
+    streakBeforeRound = Number(user?.current_streak ?? 0);
+    hasSgt =
+      user?.has_seeker_sgt === 1 ||
+      (c.env.ENVIRONMENT === 'development' && debugSgt === true);
+  } else if (round.session_id) {
+    streakBeforeRound = await getGuestCurrentStreak(c.env.DB, round.session_id, now);
+  }
+
+  const effectiveStart = Number(round.started_at ?? round.created_at);
+  const elapsedMs = Math.max(0, now - effectiveStart);
+  const tierBefore = getArcadeOverdriveConfig(streakBeforeRound);
+  const score = computeArcadeRoundScore({
+    isCorrect,
+    streakBeforeRound,
+    elapsedMs,
+    hasSgt,
+  });
+
   const updateRes = await c.env.DB.prepare(
     `UPDATE arcade_rounds
      SET user_guess = ?,
          is_correct = ?,
          resolved_at = ?,
          wallet_address = COALESCE(wallet_address, ?),
-         credited = ?
+         credited = ?,
+         started_at = COALESCE(started_at, ?),
+         streak_multiplier = ?,
+         speed_bonus = ?,
+         points_awarded = ?
      WHERE id = ? AND resolved_at IS NULL`
   )
-    .bind(direction as Direction, isCorrect ? 1 : 0, now, walletAddress, creditedInt, roundId)
+    .bind(
+      direction as Direction,
+      isCorrect ? 1 : 0,
+      now,
+      walletAddress,
+      creditedInt,
+      effectiveStart,
+      score.streakMultiplier,
+      score.snapCall ? 1 : 0,
+      score.preSgtPoints,
+      roundId
+    )
     .run();
 
   if (Number(updateRes.meta?.changes ?? 0) !== 1) {
     return c.json({ error: 'Arcade round already resolved' }, 409);
   }
 
-  let pointsAwarded = isCorrect ? 50 : 0;
-  let currentStreak = 0;
+  const currentStreak = isCorrect ? streakBeforeRound + 1 : 0;
+  const nextTier = getArcadeOverdriveConfig(currentStreak);
 
   if (isAuthenticated && walletAddress) {
-    const user = await c.env.DB.prepare('SELECT * FROM users WHERE wallet_address = ?')
-      .bind(walletAddress)
-      .first<UserRow>();
-
-    const hasSgt =
-      user?.has_seeker_sgt === 1 ||
-      (c.env.ENVIRONMENT === 'development' && debugSgt === true);
-    const multiplier = hasSgt ? 2 : 1;
-    pointsAwarded = isCorrect ? 50 * multiplier : 0;
-
     if (isCorrect) {
-      currentStreak = Number(user?.current_streak ?? 0) + 1;
       const newBest = Math.max(Number(user?.best_streak ?? 0), currentStreak);
       await c.env.DB.prepare(
         `UPDATE users
          SET current_streak = ?, best_streak = ?, total_points = total_points + ?, wins = wins + 1, updated_at = ?
          WHERE wallet_address = ?`
       )
-        .bind(currentStreak, newBest, pointsAwarded, now, walletAddress)
+        .bind(currentStreak, newBest, score.pointsAwarded, now, walletAddress)
         .run();
     } else {
-      currentStreak = 0;
       await c.env.DB.prepare(
         `UPDATE users
          SET current_streak = 0, losses = losses + 1, updated_at = ?
@@ -250,10 +464,17 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
       name: round.token_name,
       address: round.token_address,
     },
-    points_awarded: pointsAwarded,
+    points_awarded: score.pointsAwarded,
     current_streak: currentStreak,
     credited: isAuthenticated,
     total_points: totalRow ? Number(totalRow.total_points ?? 0) : null,
     session_id: round.session_id,
+    streak_multiplier: score.streakMultiplier,
+    overdrive_tier: tierBefore.tier,
+    snap_call: score.snapCall,
+    elapsed_ms: elapsedMs,
+    next_overdrive_tier: nextTier.tier,
+    next_streak_multiplier: nextTier.multiplier,
+    next_guess_seconds: nextTier.guessSeconds,
   });
 });

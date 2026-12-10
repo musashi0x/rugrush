@@ -19,6 +19,7 @@ export interface Candle {
   high: number;
   low: number;
   close: number;
+  volume?: number;
 }
 
 export function buildSparklineChartData(
@@ -88,12 +89,13 @@ export function buildCandlestickChartData(candles: ArcadeCandle[]): Candle[] {
         Number.isFinite(c[3]) &&
         Number.isFinite(c[4]),
     )
-    .map(([timestamp, open, high, low, close]) => ({
+    .map(([timestamp, open, high, low, close, volume]) => ({
       timestamp,
       open,
       high,
       low,
       close,
+      volume: Number.isFinite(volume) ? volume : 0,
     }));
 }
 

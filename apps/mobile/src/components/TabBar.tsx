@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { pirateTheme } from '../theme/pirateTheme';
 import { Sprite, spriteHeight } from './art/Sprite';
 import { SPRITES, type SpriteName, type SpriteSheet } from './art/sprites';
@@ -56,36 +57,40 @@ export function TabBar<T extends string>({
         style={[styles.dock, { paddingBottom: Math.max(bottomInset, 6) }]}
         accessibilityRole="tablist"
       >
-        {tabs.map((tab) => {
-          const active = tab.id === selected;
-          return (
-            <Pressable
-              key={tab.id}
-              style={styles.tab}
-              onPress={() => {
-                if (active) return;
-                setPlaySeq((n) => n + 1);
-                onSelect(tab.id);
-              }}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={tab.label}
-              android_ripple={{ color: 'rgba(255,255,255,0.06)', borderless: true, radius: 44 }}
-            >
-              <View style={[styles.iconBox, active && styles.iconBoxActive]}>
-                {active ? (
-                  <Sprite name={tab.sprite} width={38} playKey={playSeq} />
-                ) : (
-                  <Sprite name={tab.sprite} width={30} frame={0} style={styles.iconIdle} />
-                )}
-                {badge && badge.tab === tab.id ? (
-                  <View style={[styles.badge, { backgroundColor: badge.color }]} />
-                ) : null}
-              </View>
-              <Text style={[styles.label, active && styles.labelActive]}>{tab.label}</Text>
-            </Pressable>
-          );
-        })}
+        <View style={styles.dockInner}>
+          {tabs.map((tab) => {
+            const active = tab.id === selected;
+            return (
+              <Pressable
+                key={tab.id}
+                style={styles.tab}
+                onPress={() => {
+                  if (active) return;
+                  void Haptics.selectionAsync().catch(() => {});
+                  setPlaySeq((n) => n + 1);
+                  onSelect(tab.id);
+                }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={tab.label}
+                android_ripple={{ color: 'rgba(255,255,255,0.06)', borderless: true, radius: 44 }}
+              >
+                <View style={[styles.iconBox, active && styles.iconBoxActive]}>
+                  {active ? (
+                    <Sprite name={tab.sprite} width={38} playKey={playSeq} />
+                  ) : (
+                    <Sprite name={tab.sprite} width={30} frame={0} style={styles.iconIdle} />
+                  )}
+                  {badge && badge.tab === tab.id ? (
+                    <View style={[styles.badge, { backgroundColor: badge.color }]} />
+                  ) : null}
+                </View>
+                <Text style={[styles.label, active && styles.labelActive]}>{tab.label}</Text>
+                <View style={[styles.keel, active && styles.keelActive]} />
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
     </View>
   );
@@ -93,16 +98,21 @@ export function TabBar<T extends string>({
 
 const styles = StyleSheet.create({
   dock: {
-    flexDirection: 'row',
     backgroundColor: colors.pirateHull,
     paddingTop: 2,
+    alignItems: 'center',
+  },
+  dockInner: {
+    flexDirection: 'row',
+    width: '100%',
+    maxWidth: 540,
   },
   tab: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 1,
-    paddingBottom: 4,
+    gap: 2,
+    paddingBottom: 3,
   },
   iconBox: {
     height: 40,
@@ -114,7 +124,7 @@ const styles = StyleSheet.create({
     transform: [{ translateY: -6 }],
   },
   iconIdle: {
-    opacity: 0.5,
+    opacity: 0.52,
   },
   badge: {
     position: 'absolute',
@@ -134,5 +144,15 @@ const styles = StyleSheet.create({
   },
   labelActive: {
     color: colors.treasureGold,
+  },
+  keel: {
+    width: 22,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: 'transparent',
+    marginTop: 1,
+  },
+  keelActive: {
+    backgroundColor: colors.treasureGold,
   },
 });

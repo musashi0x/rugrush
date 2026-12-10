@@ -98,6 +98,12 @@ export interface BlitzWantedPosterProps {
   truncateAddr: (address: string) => string;
   showPin?: boolean;
   dimmed?: boolean;
+  /** Dev-only 0-SOL practice mode label for the bounty line. */
+  practiceMode?: boolean;
+  /** Highlights that calling DUMP on this flagged token earns +50% Rug Hunter Bonus points. */
+  rugHunterEligible?: boolean;
+  /** Selected round duration displayed in the classic Marine fine print. */
+  durationSeconds?: number;
   /** Kept for compatibility; layout scales fluidly from actual rendered poster dimensions. */
   compact?: boolean;
 }
@@ -117,8 +123,12 @@ export function BlitzWantedPoster({
   truncateAddr,
   showPin = true,
   dimmed = false,
+  practiceMode = false,
+  rugHunterEligible = false,
+  durationSeconds = 60,
 }: BlitzWantedPosterProps) {
   const positive5m = token.price_change_5m >= 0;
+  const highWhaleRisk = token.top_10_holders_pct > 50;
   const cardNumber = `${String(index + 1).padStart(2, '0')}/${String(total).padStart(2, '0')}`;
 
   return (
@@ -147,7 +157,11 @@ export function BlitzWantedPoster({
             </View>
 
             {/* 2. Generous framed One Piece portrait photograph (only rectangular box on the poster) */}
-            <MugshotFrame token={token} marginBottom={gap + 1} />
+            <MugshotFrame
+              token={token}
+              marginBottom={gap + 1}
+              rugHunterEligible={rugHunterEligible}
+            />
 
             {/* 3. Classic Roman-serif DEAD OR ALIVE cadence -> PUMP OR DUMP */}
             <View style={[styles.subWrap, { marginBottom: Math.max(1, gap - 2) }]}>
@@ -192,7 +206,7 @@ export function BlitzWantedPoster({
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                0.095 SOL —
+                {practiceMode ? '0 SOL DEMO —' : '0.095 SOL —'}
               </Text>
             </View>
 
@@ -222,8 +236,14 @@ export function BlitzWantedPoster({
                   5M {token.buys_5m}B/{token.sells_5m}S
                 </Text>
                 <Text style={styles.intelDot}>·</Text>
-                <Text style={styles.intelStat} numberOfLines={1}>
-                  T10 {token.top_10_holders_pct.toFixed(0)}%
+                <Text
+                  style={[
+                    styles.intelStat,
+                    highWhaleRisk && { color: VINTAGE_CRIMSON },
+                  ]}
+                  numberOfLines={1}
+                >
+                  T10 {token.top_10_holders_pct.toFixed(0)}%{highWhaleRisk ? ' !' : ''}
                 </Text>
                 <Text style={styles.intelDot}>·</Text>
                 <VintageAuthMark label="MINT" revoked={token.mint_authority_revoked} />
@@ -235,7 +255,7 @@ export function BlitzWantedPoster({
             <View style={styles.marineFooter}>
               <View style={styles.finePrintCol}>
                 <Text style={styles.marineFinePrint} numberOfLines={1}>
-                  KONO BOUNTY WA SOLANA DEVNET 60S CALL DESU.
+                  KONO BOUNTY WA SOLANA DEVNET {durationSeconds}S CALL DESU.
                 </Text>
                 <Text style={styles.marineFinePrint} numberOfLines={1}>
                   SETTLED ON-CHAIN · PLAY RESPONSIBLY ON GRAND LINE.
@@ -258,7 +278,15 @@ export function BlitzWantedPoster({
 /**
  * Framed Grand Line portrait photograph — the focal centerpiece of a One Piece wanted poster.
  */
-function MugshotFrame({ token, marginBottom }: { token: BlitzToken; marginBottom: number }) {
+function MugshotFrame({
+  token,
+  marginBottom,
+  rugHunterEligible = false,
+}: {
+  token: BlitzToken;
+  marginBottom: number;
+  rugHunterEligible?: boolean;
+}) {
   const [innerHeight, setInnerHeight] = useState(130);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const showImage = Boolean(token.image_url) && failedUrl !== token.image_url;
@@ -311,6 +339,13 @@ function MugshotFrame({ token, marginBottom }: { token: BlitzToken; marginBottom
             </Text>
           )}
         </View>
+        {rugHunterEligible ? (
+          <View pointerEvents="none" style={styles.rugHunterStamp}>
+            <Text style={styles.rugHunterStampText} numberOfLines={1}>
+              RUG HUNTER · DUMP +50% PTS
+            </Text>
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -486,6 +521,25 @@ const styles = StyleSheet.create({
   mugshotInitial: {
     fontFamily: fonts.display,
     color: ONE_PIECE_INK,
+    includeFontPadding: false,
+  },
+  rugHunterStamp: {
+    position: 'absolute',
+    bottom: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    borderColor: VINTAGE_CRIMSON,
+    backgroundColor: 'rgba(244, 226, 184, 0.92)',
+    transform: [{ rotate: '-2deg' }],
+  },
+  rugHunterStampText: {
+    fontFamily: fonts.hudBold,
+    fontSize: 10,
+    lineHeight: 13,
+    letterSpacing: 0.7,
+    color: VINTAGE_CRIMSON,
     includeFontPadding: false,
   },
 

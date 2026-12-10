@@ -24,15 +24,32 @@ import {
   computeArcadeRevealSummary,
 } from '../src/screens/ArcadeScreen';
 import {
+  assessTokenRugRisk,
+  computeBuySellRatio,
   evaluateBlitzCountdownTick,
   formatSignedPct,
   formatUsdCompact,
+  getLiveRoundStanding,
   settlePracticeBlitzRound,
 } from '../src/screens/BlitzScreen';
-import { truncateLeaderboardWallet } from '../src/screens/LeaderboardScreen';
+import {
+  formatWinRate,
+  truncateLeaderboardWallet,
+} from '../src/screens/LeaderboardScreen';
+import {
+  formatBlitzWinShareText,
+  formatCaptainShareText,
+} from '../src/services/posterShare';
 import { pirateTheme } from '../src/theme/pirateTheme';
 import { SPRITES } from '../src/components/art/sprites';
-import type { ArcadeCandle } from '../src/types/api';
+import { computeExpectedPoints, getArcadeOverdrive } from '../src/utils/arcadeOverdrive';
+import { formatPoints } from '../src/utils/format';
+import {
+  derivePirateAlias,
+  getPirateRank,
+  resolveCaptainIdentity,
+} from '../src/utils/pirateIdentity';
+import type { ArcadeCandle, BlitzToken } from '../src/types/api';
 
 const linkingMock = vi.hoisted(() => ({
   openURL: vi.fn(async () => true),
@@ -55,7 +72,9 @@ vi.mock('react-native', () => ({
   Modal: 'Modal',
   ActivityIndicator: 'ActivityIndicator',
   RefreshControl: 'RefreshControl',
+  Share: { share: vi.fn(), dismissedAction: 'dismissedAction' },
   Switch: 'Switch',
+  TextInput: 'TextInput',
 }));
 
 vi.mock('react-native-svg', () => ({
@@ -74,13 +93,26 @@ vi.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: {
     View: 'AnimatedView',
+    Text: 'AnimatedText',
+    Image: 'AnimatedImage',
     createAnimatedComponent: (c: unknown) => c,
   },
+  Easing: {
+    linear: (v: number) => v,
+    out: (fn: unknown) => fn,
+    in: (fn: unknown) => fn,
+    inOut: (fn: unknown) => fn,
+    quad: (v: number) => v,
+    cubic: (v: number) => v,
+  },
   Extrapolation: { CLAMP: 'clamp' },
+  cancelAnimation: () => {},
   interpolate: (v: number) => v,
   runOnJS: (fn: unknown) => fn,
   useAnimatedStyle: () => ({}),
-  useSharedValue: (init: unknown) => ({ value: init }),
+  useReducedMotion: () => false,
+  useSharedValue: (init: unknown) => ({ value: init, get: () => init, set: () => {} }),
+  withSequence: (...vals: unknown[]) => vals[vals.length - 1],
   withSpring: (v: unknown) => v,
   withTiming: (v: unknown) => v,
 }));
@@ -115,6 +147,19 @@ vi.mock('expo-sensors', () => ({
     setUpdateInterval: vi.fn(),
     addListener: vi.fn(() => ({ remove: vi.fn() })),
   },
+}));
+
+vi.mock('expo-audio', () => ({
+  createAudioPlayer: vi.fn(() => ({
+    play: vi.fn(),
+    pause: vi.fn(),
+    seekTo: vi.fn(async () => undefined),
+    remove: vi.fn(),
+    volume: 1,
+    playbackRate: 1,
+    shouldCorrectPitch: false,
+  })),
+  setAudioModeAsync: vi.fn(async () => undefined),
 }));
 
 vi.mock('expo-haptics', () => ({
@@ -234,6 +279,7 @@ describe('LiveChart data guards & formatting', () => {
       high: 1.05,
       low: 0.95,
       close: 1.02,
+      volume: 5000,
     });
 
     const domain = computeSafeCandleDomain(mapped);
@@ -393,5 +439,120 @@ describe('Arcade uncredited rounds, reveal delta, Blitz & Leaderboard helpers', 
     });
     expect(tie.status).toBe('TIE');
     expect(tie.points_awarded).toBe(0);
+
+    const rugHunterWin = settlePracticeBlitzRound({
+      betId: 'practice-4',
+      entryPrice: 1.0,
+      exitPrice: 0.85,
+      direction: 'DUMP',
+      seekerMultiplier: 2,
+      rugHunterBonus: true,
+    });
+    expect(rugHunterWin.status).toBe('WON');
+    expect(rugHunterWin.rug_hunter_bonus).toBe(true);
+    expect(rugHunterWin.points_awarded).toBe(300);
+  });
+
+  it('derives deterministic pirate identity, bounty ranks, and share card copy', () => {
+    expect(getPirateRank(0).title).toBe('Cabin Boy');
+    expect(getPirateRank(150).title).toBe('Rookie');
+    expect(getPirateRank(600).title).toBe('Supernova');
+    expect(getPirateRank(2000).title).toBe('Warlord');
+    expect(getPirateRank(5000).title).toBe('Yonko');
+    expect(getPirateRank(5000).nextTitle).toBeNull();
+
+    const wallet = 'So11111111111111111111111111111111111111112';
+    const aliasA = derivePirateAlias(wallet);
+    const aliasB = derivePirateAlias(wallet);
+    expect(aliasA).toBe(aliasB);
+    expect(aliasA.split(' ')).toHaveLength(2);
+
+    expect(resolveCaptainIdentity(wallet, null)).toEqual({
+      displayName: aliasA,
+      isCustom: false,
+      isDomain: false,
+    });
+    expect(resolveCaptainIdentity(wallet, 'luffy.sol')).toEqual({
+      displayName: 'luffy.sol',
+      isCustom: true,
+      isDomain: true,
+    });
+
+    expect(
+      formatCaptainShareText({
+        displayName: 'luffy.sol',
+        rankTitle: 'Yonko',
+        totalPoints: 4200,
+        bestStreak: 9,
+        hasSeekerSgt: true,
+      }),
+    ).toContain('WANTED: luffy.sol (Yonko · Seeker 2x)');
+
+    expect(
+      formatBlitzWinShareText({
+        symbol: 'BONK',
+        direction: 'DUMP',
+        movePctText: '-12.40%',
+        pointsAwarded: 300,
+        rugHunterBonus: true,
+        isPractice: false,
+      }),
+    ).toContain('[RUG HUNTER +50% BONUS]');
+  });
+
+  it('assesses token rug risk, order flow ratio, live standing, win rate, and formatted points', () => {
+    const baseToken: BlitzToken = {
+      token_address: 'So11111111111111111111111111111111111111112',
+      pool_address: 'Pool111111111111111111111111111111111111111',
+      symbol: 'BONK',
+      name: 'Bonk',
+      image_url: null,
+      price_usd: 0.000025,
+      price_change_5m: 4.2,
+      liquidity_usd: 150_000,
+      buys_5m: 30,
+      sells_5m: 10,
+      top_10_holders_pct: 24,
+      mint_authority_revoked: true,
+      freeze_authority_revoked: true,
+    };
+
+    expect(assessTokenRugRisk(baseToken).level).toBe('LOW');
+    expect(assessTokenRugRisk({ ...baseToken, top_10_holders_pct: 55 }).level).toBe('MEDIUM');
+    expect(
+      assessTokenRugRisk({
+        ...baseToken,
+        mint_authority_revoked: false,
+        top_10_holders_pct: 62,
+      }).level,
+    ).toBe('HIGH');
+
+    expect(computeBuySellRatio(30, 10)).toEqual({ buyPct: 75, sellPct: 25, total: 40 });
+    expect(computeBuySellRatio(0, 0)).toEqual({ buyPct: 50, sellPct: 50, total: 0 });
+
+    expect(getLiveRoundStanding(1.05, 1.0, 'PUMP').state).toBe('WINNING');
+    expect(getLiveRoundStanding(0.95, 1.0, 'PUMP').state).toBe('LOSING');
+    expect(getLiveRoundStanding(0.95, 1.0, 'DUMP').state).toBe('WINNING');
+    expect(getLiveRoundStanding(1.0, 1.0, 'PUMP').state).toBe('EVEN');
+
+    expect(formatWinRate(7, 3)).toBe('70% WR');
+    expect(formatWinRate(0, 0)).toBeNull();
+
+    expect(formatPoints(12450)).toBe('12,450');
+    expect(formatPoints(0)).toBe('0');
+  });
+
+  it('computes Arcade Overdrive tiers, compressed timers, and Snap Call points', () => {
+    expect(getArcadeOverdrive(0)).toMatchObject({ tier: 'NORMAL', multiplier: 1, guessSeconds: 10, isFever: false });
+    expect(getArcadeOverdrive(1)).toMatchObject({ tier: 'WARM', multiplier: 1.25, guessSeconds: 9, isFever: false });
+    expect(getArcadeOverdrive(2)).toMatchObject({ tier: 'HEATING_UP', multiplier: 1.5, guessSeconds: 8, isFever: false });
+    expect(getArcadeOverdrive(3)).toMatchObject({ tier: 'FEVER', multiplier: 2, guessSeconds: 7, isFever: true });
+    expect(getArcadeOverdrive(5)).toMatchObject({ tier: 'OVERDRIVE', multiplier: 3, guessSeconds: 6, isFever: true, isOverdrive: true });
+    expect(getArcadeOverdrive(8)).toMatchObject({ tier: 'RUG_GOD', multiplier: 5, guessSeconds: 5, isFever: true, isOverdrive: true });
+
+    expect(computeExpectedPoints({ streak: 0, hasSeekerSgt: false, snapActive: false })).toBe(50);
+    expect(computeExpectedPoints({ streak: 0, hasSeekerSgt: false, snapActive: true })).toBe(63);
+    expect(computeExpectedPoints({ streak: 3, hasSeekerSgt: true, snapActive: true })).toBe(250);
+    expect(computeExpectedPoints({ streak: 8, hasSeekerSgt: false, snapActive: true })).toBe(313);
   });
 });
