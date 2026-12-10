@@ -338,8 +338,8 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
             title="Seeker perks"
             detail={
               isSeekerDevice()
-                ? 'Seeker detected. Genesis Token holders earn double points and a free X-ray each session.'
-                : 'Genesis Token holders earn double points and a free X-ray each session.'
+                ? 'Seeker detected. Genesis Token holders earn double bounty points.'
+                : 'Genesis Token holders earn double bounty points.'
             }
             trailing={
               <View style={[styles.statusPill, hasSeekerSgt && styles.statusPillOn]}>

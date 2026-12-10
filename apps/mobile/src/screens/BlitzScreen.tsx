@@ -332,6 +332,13 @@ export function formatBetBusyLabel(params: {
   return null;
 }
 
+export type XRayAccessState = 'ready' | 'connect_required';
+
+/** Spyglass X-Ray is unlimited for every signed-in wallet; guests are prompted to connect first. */
+export function getXRayAccessState(params: { isConnected: boolean }): XRayAccessState {
+  return params.isConnected ? 'ready' : 'connect_required';
+}
+
 const WAGER_ESCAPE_HATCH_SECONDS = 6;
 
 function BlitzScreenContent({
@@ -452,12 +459,8 @@ function BlitzScreenContent({
   const latestPriceRef = useRef<number | null>(null);
   const insets = useSafeAreaInsets();
 
-  // SGT Spyglass X-Ray state (unlocked once per session)
+  // Spyglass X-Ray bottom sheet state (unlimited for connected wallets)
   const [xRayOpen, setXRayOpen] = useState(false);
-  const [xRayUsedTokenAddress, setXRayUsedTokenAddress] = useState<string | null>(
-    null,
-  );
-  const [xRayNotice, setXRayNotice] = useState<string | null>(null);
   // The flare / splash that marks the round going live
   const [burst, setBurst] = useState<{ direction: Direction; seq: number } | null>(null);
 
@@ -577,7 +580,6 @@ function BlitzScreenContent({
   const handleRefreshFeed = useCallback(() => {
     if (isRefreshingFeedRef.current || activeRoundRef.current) return;
     setActionBanner(null);
-    setXRayNotice(null);
     void fetchFeed({ silent: true });
   }, [fetchFeed]);
 
@@ -714,7 +716,6 @@ function BlitzScreenContent({
     setSkipPulse((n) => n + 1);
     setActionBanner(null);
     setShowFaucetCta(false);
-    setXRayNotice(null);
 
     // If the player taps Skip rapidly mid-gust, finish the previous card immediately so it stays snappy
     if (skippingRef.current) {
@@ -767,28 +768,12 @@ function BlitzScreenContent({
 
   const handleOpenSpyglassXRay = useCallback(() => {
     if (!currentToken) return;
-    setXRayNotice(null);
-
-    if (!hasSeekerSgt) {
-      setXRayOpen(true);
-      return;
-    }
-
-    if (
-      xRayUsedTokenAddress !== null &&
-      xRayUsedTokenAddress !== currentToken.token_address
-    ) {
-      setXRayNotice(
-        'Complimentary session Spyglass X-Ray was already used on another token.',
-      );
-      return;
-    }
-
-    setXRayUsedTokenAddress(currentToken.token_address);
     setXRayOpen(true);
-    playArcadeSfx('tick', { pitchRatio: 1.25 });
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-  }, [currentToken, hasSeekerSgt, xRayUsedTokenAddress]);
+    if (isConnected) {
+      playArcadeSfx('tick', { pitchRatio: 1.25 });
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
+  }, [currentToken, isConnected]);
 
   const executeSettle = useCallback(
     async (round: ActiveBlitzRound) => {
@@ -1388,20 +1373,12 @@ function BlitzScreenContent({
   const balanceLow =
     solBalanceLamports !== null &&
     solBalanceLamports < SOLANA_CONSTANTS.BLITZ_MIN_BALANCE_LAMPORTS;
-  const xRayActive =
-    hasSeekerSgt && currentToken && xRayUsedTokenAddress === currentToken.token_address;
-  const xRayUsedElsewhere =
-    hasSeekerSgt &&
-    xRayUsedTokenAddress !== null &&
-    currentToken !== null &&
-    xRayUsedTokenAddress !== currentToken.token_address;
-  const xRayStatusColor = !hasSeekerSgt
-    ? pirateTheme.colors.seekerHakiViolet
-    : xRayActive
+  const xRayUnlocked = getXRayAccessState({ isConnected }) === 'ready';
+  const xRayStatusColor = !xRayUnlocked
+    ? pirateTheme.colors.slate
+    : xRayOpen
       ? pirateTheme.colors.treasureGold
-      : xRayUsedElsewhere
-        ? pirateTheme.colors.slate
-        : pirateTheme.colors.seaDevilEmerald;
+      : pirateTheme.colors.seaDevilEmerald;
   const seekerMultiplier: 1 | 2 = hasSeekerSgt ? 2 : 1;
   const settlementMovePct = settlementResult
     ? pctChange(settlementResult.entry_price, settlementResult.exit_price)
@@ -1778,20 +1755,6 @@ function BlitzScreenContent({
                   />
                 ) : null}
               </View>
-            ) : xRayNotice ? (
-              <View style={[styles.notice, styles.noticeFloating]}>
-                <View style={styles.noticeHeaderRow}>
-                  <Text style={[styles.noticeText, styles.noticeGrow]}>{xRayNotice}</Text>
-                  <Pressable
-                    onPress={() => setXRayNotice(null)}
-                    hitSlop={10}
-                    accessibilityRole="button"
-                    accessibilityLabel="Dismiss X-ray notice"
-                  >
-                    <Text style={styles.noticeDismiss}>✕</Text>
-                  </Pressable>
-                </View>
-              </View>
             ) : null}
           </View>
 
@@ -1848,29 +1811,23 @@ function BlitzScreenContent({
             </View>
             <View style={styles.utilitySlot}>
               <ChunkyButton
-                // Gold while this token's scan is open; faded once the session's scan is spent
-                tone={xRayActive ? 'gold' : 'hull'}
+                tone={xRayUnlocked && xRayOpen ? 'gold' : 'hull'}
                 compact
                 onPress={handleOpenSpyglassXRay}
                 label="X-RAY"
-                style={xRayUsedElsewhere ? styles.utilityBtnSpent : undefined}
                 faceStyle={[styles.utilityBtnFace, narrowUtility && styles.utilityBtnFaceNarrow]}
                 labelStyle={[styles.utilityBtnLabel, narrowUtility && styles.utilityBtnLabelNarrow]}
                 accessibilityLabel={
-                  !hasSeekerSgt
-                    ? 'Spyglass X-ray security scan (Seeker perk)'
-                    : xRayActive
-                      ? 'Open active Spyglass X-ray security scan'
-                      : xRayUsedElsewhere
-                        ? 'Spyglass X-ray already used this session'
-                        : 'Open Spyglass X-ray security scan (ready)'
+                  xRayUnlocked
+                    ? 'Open Spyglass X-ray security scan'
+                    : 'Spyglass X-ray security scan (connect wallet)'
                 }
-                // The lens keeps scanning while a free scan is on offer
+                // The lens keeps scanning while X-Ray is ready
                 icon={
                   <Sprite
                     name="iconXray"
                     width={utilityIconSize}
-                    playing={Boolean(hasSeekerSgt) && !xRayUsedElsewhere}
+                    playing={xRayUnlocked}
                   />
                 }
               />
@@ -1973,16 +1930,17 @@ function BlitzScreenContent({
               contentContainerStyle={styles.sheetBodyScroll}
             >
 
-            {!hasSeekerSgt ? (
+            {!xRayUnlocked ? (
               <>
-                <Text style={styles.sheetLead}>A Seeker perk</Text>
+                <Text style={styles.sheetLead}>Connect your wallet</Text>
                 <Text style={styles.sheetBody}>
-                  Seeker Genesis Token holders get one free security scan per session and 2×
-                  bounty points. On Devnet you can switch the perk on from the Crew tab.
+                  Sign in with your Solana wallet to unlock unlimited Spyglass X-ray scans —
+                  inspect 5-minute buy/sell flow, top-holder concentration, pool liquidity, and
+                  mint/freeze authority before you call PUMP or DUMP.
                 </Text>
                 {onNavigateToConnect ? (
                   <ChunkyButton
-                    label="Open Crew"
+                    label="Connect wallet"
                     onPress={() => {
                       setXRayOpen(false);
                       onNavigateToConnect();
@@ -2377,9 +2335,6 @@ const styles = StyleSheet.create({
     width: 64,
     height: 44,
     paddingHorizontal: 0,
-  },
-  utilityBtnSpent: {
-    opacity: 0.65,
   },
   xRayStatusDot: {
     position: 'absolute',
