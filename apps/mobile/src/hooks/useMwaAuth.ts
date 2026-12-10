@@ -30,6 +30,10 @@ const MWA_AUTH_TOKEN_KEY = 'rugrush_mwa_auth_token';
 const MWA_ADDRESS_B64_KEY = 'rugrush_mwa_address_b64';
 const USER_PROFILE_KEY = 'rugrush_user_profile';
 const DEBUG_SGT_KEY = 'rugrush_debug_sgt';
+const PRACTICE_BLITZ_KEY = 'rugrush_practice_blitz';
+
+export const IS_DEV_BUILD =
+  typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
 
 /** How long the wallet app may take to approve before the sign-in attempt is abandoned. */
 export const WALLET_APPROVAL_TIMEOUT_MS = 90_000;
@@ -59,6 +63,8 @@ export interface UseMwaAuthReturn {
   isTogglingSgt: boolean;
   hasSeekerSgt: boolean;
   debugSgtEnabled: boolean;
+  /** Dev-only: allows playing full 60s Blitz rounds locally with 0 SOL and no wallet signing. */
+  practiceBlitzEnabled: boolean;
   error: string | null;
   /** Devnet SOL balance of the connected wallet in lamports; null until first loaded. */
   solBalanceLamports: number | null;
@@ -67,6 +73,7 @@ export interface UseMwaAuthReturn {
   /** Stops waiting on a sign-in attempt that is stuck in the wallet. */
   cancelConnect: () => void;
   toggleDebugSgt: (enabled: boolean) => Promise<void>;
+  togglePracticeBlitz: (enabled: boolean) => Promise<void>;
   refreshBalance: () => Promise<number | null>;
   /** Opens the official Solana faucet in the browser (the RPC airdrop method is closed). */
   openFaucet: () => Promise<void>;
@@ -177,6 +184,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
   const [mwaAuthToken, setMwaAuthToken] = useState<string | null>(null);
   const [mwaAddressB64, setMwaAddressB64] = useState<string | null>(null);
   const [debugSgtEnabled, setDebugSgtEnabled] = useState<boolean>(false);
+  const [practiceBlitzEnabled, setPracticeBlitzEnabled] = useState<boolean>(false);
   const [isRestoring, setIsRestoring] = useState<boolean>(true);
   const [connectPhase, setConnectPhase] = useState<ConnectPhase>('idle');
   const [isTogglingSgt, setIsTogglingSgt] = useState<boolean>(false);
@@ -206,19 +214,29 @@ export function useMwaAuth(): UseMwaAuthReturn {
 
     async function restore() {
       try {
-        const [storedJwt, storedMwaToken, storedAddrB64, storedProfile, storedDebugSgt] =
-          await Promise.all([
-            apiClient.getToken(),
-            safeGetStore(MWA_AUTH_TOKEN_KEY),
-            safeGetStore(MWA_ADDRESS_B64_KEY),
-            safeGetStore(USER_PROFILE_KEY),
-            safeGetStore(DEBUG_SGT_KEY),
-          ]);
+        const [
+          storedJwt,
+          storedMwaToken,
+          storedAddrB64,
+          storedProfile,
+          storedDebugSgt,
+          storedPracticeBlitz,
+        ] = await Promise.all([
+          apiClient.getToken(),
+          safeGetStore(MWA_AUTH_TOKEN_KEY),
+          safeGetStore(MWA_ADDRESS_B64_KEY),
+          safeGetStore(USER_PROFILE_KEY),
+          safeGetStore(DEBUG_SGT_KEY),
+          safeGetStore(PRACTICE_BLITZ_KEY),
+        ]);
 
         if (!active) return;
 
         if (storedDebugSgt === '1') {
           setDebugSgtEnabled(true);
+        }
+        if (IS_DEV_BUILD && storedPracticeBlitz === '1') {
+          setPracticeBlitzEnabled(true);
         }
 
         if (storedJwt && storedProfile) {
@@ -386,6 +404,12 @@ export function useMwaAuth(): UseMwaAuthReturn {
     [debugSgtEnabled, token],
   );
 
+  const togglePracticeBlitz = useCallback(async (enabled: boolean) => {
+    const next = IS_DEV_BUILD ? enabled : false;
+    setPracticeBlitzEnabled(next);
+    await safeSetStore(PRACTICE_BLITZ_KEY, next ? '1' : '0');
+  }, []);
+
   const refreshBalance = useCallback(async (): Promise<number | null> => {
     if (!walletAddress) {
       setSolBalanceLamports(null);
@@ -507,12 +531,14 @@ export function useMwaAuth(): UseMwaAuthReturn {
       isTogglingSgt,
       hasSeekerSgt,
       debugSgtEnabled,
+      practiceBlitzEnabled: IS_DEV_BUILD && practiceBlitzEnabled,
       error,
       solBalanceLamports,
       isRefreshingBalance,
       connectAndSignIn,
       cancelConnect,
       toggleDebugSgt,
+      togglePracticeBlitz,
       refreshBalance,
       openFaucet,
       signLeaderboardSubmission,
@@ -534,12 +560,14 @@ export function useMwaAuth(): UseMwaAuthReturn {
       isTogglingSgt,
       mwaAuthToken,
       openFaucet,
+      practiceBlitzEnabled,
       refreshBalance,
       refreshProfile,
       signLeaderboardSubmission,
       signOut,
       solBalanceLamports,
       toggleDebugSgt,
+      togglePracticeBlitz,
       token,
       user,
       walletAddress,

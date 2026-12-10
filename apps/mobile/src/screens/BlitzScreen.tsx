@@ -39,6 +39,7 @@ import {
   type PlacedBlitzBet,
 } from '../hooks/useBlitzBet';
 import {
+  IS_DEV_BUILD,
   useMwaAuth,
   useOptionalMwaAuthContext,
   type UseMwaAuthReturn,
@@ -85,6 +86,41 @@ export interface ActiveBlitzRound {
   seekerMultiplier: 1 | 2;
   direction: Direction;
   token: BlitzToken;
+  /** Dev-only 0-SOL practice round: settled locally without touching the Vault or user totals. */
+  isPractice?: boolean;
+}
+
+export function settlePracticeBlitzRound(params: {
+  betId: string;
+  entryPrice: number;
+  exitPrice: number;
+  direction: Direction;
+  seekerMultiplier: 1 | 2;
+}): BlitzSettleResponse {
+  const { betId, entryPrice, exitPrice, direction, seekerMultiplier } = params;
+  const status: BlitzSettleResponse['status'] =
+    exitPrice === entryPrice
+      ? 'TIE'
+      : direction === 'PUMP'
+        ? exitPrice > entryPrice
+          ? 'WON'
+          : 'LOST'
+        : exitPrice < entryPrice
+          ? 'WON'
+          : 'LOST';
+  return {
+    bet_id: betId,
+    status,
+    entry_price: entryPrice,
+    exit_price: exitPrice,
+    payout_tx_sig: null,
+    payout_state: null,
+    points_awarded: status === 'WON' ? 100 * seekerMultiplier : 0,
+    current_streak: status === 'WON' ? 1 : 0,
+    best_streak: status === 'WON' ? 1 : 0,
+    total_points: 0,
+    server_time: serverNow(),
+  };
 }
 
 export interface BlitzScreenProps {
@@ -156,10 +192,12 @@ function BlitzScreenContent({
     isConnected,
     hasSeekerSgt,
     debugSgtEnabled,
+    practiceBlitzEnabled,
     solBalanceLamports,
     refreshBalance,
     openFaucet,
     refreshProfile,
+    togglePracticeBlitz,
   } = auth;
 
   const {
@@ -199,6 +237,9 @@ function BlitzScreenContent({
   const [settleError, setSettleError] = useState<string | null>(null);
   const [settlementResult, setSettlementResult] =
     useState<BlitzSettleResponse | null>(null);
+  const [settlementIsPractice, setSettlementIsPractice] = useState(false);
+  const [isStartingPractice, setIsStartingPractice] = useState(false);
+  const latestPriceRef = useRef<number | null>(null);
 
   // SGT Spyglass X-Ray state (unlocked once per session)
   const [xRayOpen, setXRayOpen] = useState(false);
@@ -405,6 +446,7 @@ function BlitzScreenContent({
       tokens.length > 1 &&
       !activeRound &&
       !isPlacingBet &&
+      !isStartingPractice &&
       !isSettling &&
       !pendingWager &&
       !settlementResult &&
@@ -443,6 +485,39 @@ function BlitzScreenContent({
       setIsSettling(true);
       setSettleError(null);
 
+      if (round.isPractice) {
+        let exitPrice = latestPriceRef.current ?? round.entryPrice;
+        try {
+          const live = await apiClient.getBlitzPrice(round.token.token_address);
+          if (Number.isFinite(live.price_usd) && live.price_usd > 0) {
+            exitPrice = live.price_usd;
+          }
+        } catch {
+          // Keep the last polled live price if CoinGecko is briefly unreachable
+        }
+        const settled = settlePracticeBlitzRound({
+          betId: round.betId,
+          entryPrice: round.entryPrice,
+          exitPrice,
+          direction: round.direction,
+          seekerMultiplier: round.seekerMultiplier,
+        });
+        setSettlementIsPractice(true);
+        setSettlementResult(settled);
+        setActiveRound(null);
+        setIsSettling(false);
+        settleStartedRef.current = false;
+
+        if (settled.status === 'WON') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        } else if (settled.status === 'TIE') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+        } else {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+        }
+        return;
+      }
+
       let lastErr: unknown = null;
       for (let attempt = 0; attempt < SETTLE_MAX_ATTEMPTS; attempt += 1) {
         try {
@@ -450,6 +525,7 @@ function BlitzScreenContent({
             debug_sgt: debugSgtEnabled || undefined,
           });
           await clearStoredRound();
+          setSettlementIsPractice(false);
           setSettlementResult(settled);
           setActiveRound(null);
           setIsSettling(false);
@@ -716,11 +792,51 @@ function BlitzScreenContent({
 
   const handleSwipeDecision = useCallback(
     async (direction: Direction) => {
-      if (!currentToken || activeRound || isPlacingBet) return;
+      if (!currentToken || activeRound || isPlacingBet || isStartingPractice) return;
 
       clearBetError();
       setActionBanner(null);
       setShowFaucetCta(false);
+
+      // Dev-only 0-SOL Practice Blitz: runs the full 60s chart, fuse, and ScrollCard settlement
+      // locally with live CoinGecko prices and zero wallet signing or SOL transfers.
+      if (practiceBlitzEnabled) {
+        setIsStartingPractice(true);
+        try {
+          let entryPrice = currentToken.price_usd;
+          try {
+            const live = await apiClient.getBlitzPrice(currentToken.token_address);
+            if (Number.isFinite(live.price_usd) && live.price_usd > 0) {
+              entryPrice = live.price_usd;
+            }
+          } catch {
+            // Fall back to the feed snapshot price if the instant price poll fails
+          }
+
+          const nowMs = serverNow();
+          const practiceRound: ActiveBlitzRound = {
+            betId: `practice-${nowMs}`,
+            entryPrice,
+            expiresAt: nowMs + BLITZ_DURATION_SECONDS * 1000,
+            seekerMultiplier: hasSeekerSgt ? 2 : 1,
+            direction,
+            token: currentToken,
+            isPractice: true,
+          };
+          setSettlementResult(null);
+          setSettlementIsPractice(false);
+          setSettleError(null);
+          setRemainingSeconds(BLITZ_DURATION_SECONDS);
+          setPriceSamples([{ timestamp: nowMs, price: entryPrice }]);
+          latestPriceRef.current = entryPrice;
+          setActiveRound(practiceRound);
+          setBurst((prev) => ({ direction, seq: (prev?.seq ?? 0) + 1 }));
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        } finally {
+          setIsStartingPractice(false);
+        }
+        return;
+      }
 
       if (!isConnected || !walletAddress) {
         setActionBanner(
@@ -782,11 +898,14 @@ function BlitzScreenContent({
       currentToken,
       debugSgtEnabled,
       handleRetryPendingWager,
+      hasSeekerSgt,
       isConnected,
       isPlacingBet,
+      isStartingPractice,
       mwaAuthToken,
       pendingWager,
       placeBet,
+      practiceBlitzEnabled,
       refreshBalance,
       solBalanceLamports,
       startRound,
@@ -796,14 +915,22 @@ function BlitzScreenContent({
 
   const handleCloseSettlement = useCallback(() => {
     setSettlementResult(null);
+    setSettlementIsPractice(false);
     setSettleError(null);
     setPriceSamples([]);
+    latestPriceRef.current = null;
     if (tokens.length > 0) {
       setDeckIndex((prev) => (prev + 1) % tokens.length);
     }
     setInstantResetKey((prev) => prev + 1);
     setSlamSeq((n) => n + 1);
   }, [tokens.length]);
+
+  const handleEnablePracticeMode = useCallback(async () => {
+    await togglePracticeBlitz(true);
+    setActionBanner(null);
+    setShowFaucetCta(false);
+  }, [togglePracticeBlitz]);
 
   const handleCardLaunch = useCallback((direction: Direction) => {
     const side: 1 | -1 = direction === 'PUMP' ? 1 : -1;
@@ -813,7 +940,14 @@ function BlitzScreenContent({
 
   const handleButtonDecision = useCallback(
     (direction: Direction) => {
-      if (!currentToken || activeRound || isPlacingBet || pendingWager || skippingRef.current) {
+      if (
+        !currentToken ||
+        activeRound ||
+        isPlacingBet ||
+        isStartingPractice ||
+        pendingWager ||
+        skippingRef.current
+      ) {
         return;
       }
       if (swipeCardRef.current) {
@@ -822,18 +956,19 @@ function BlitzScreenContent({
         void handleSwipeDecision(direction);
       }
     },
-    [activeRound, currentToken, handleSwipeDecision, isPlacingBet, pendingWager],
+    [activeRound, currentToken, handleSwipeDecision, isPlacingBet, isStartingPractice, pendingWager],
   );
 
-  const betButtonSuffix =
-    betPhase === 'signing'
+  const betButtonSuffix = isStartingPractice
+    ? 'STARTING PRACTICE...'
+    : betPhase === 'signing'
       ? 'SIGN IN WALLET...'
       : betPhase === 'confirming'
         ? 'CONFIRMING...'
         : betPhase === 'registering'
           ? 'LOCKING PRICE...'
           : null;
-  const deckLocked = isPlacingBet || Boolean(pendingWager);
+  const deckLocked = isPlacingBet || isStartingPractice || Boolean(pendingWager);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const scrollWidth = Math.min(windowWidth - 24, 430);
   // Phones use full poster width; tablets & desktop web keep vertical One Piece proportions
@@ -849,6 +984,9 @@ function BlitzScreenContent({
     priceSamples.length > 0
       ? priceSamples[priceSamples.length - 1].price
       : activeRound?.entryPrice;
+  useEffect(() => {
+    latestPriceRef.current = latestPrice ?? null;
+  }, [latestPrice]);
   const liveColor = activeRound
     ? getSparklineTrendColor(latestPrice, activeRound.entryPrice, activeRound.direction)
     : pirateTheme.colors.ivory;
@@ -861,13 +999,18 @@ function BlitzScreenContent({
   return (
     <View style={styles.root}>
       <ScreenHeader title="Blitz">
+        {practiceBlitzEnabled ? <Text style={styles.practiceBadge}>0 SOL · DEMO</Text> : null}
         {hasSeekerSgt ? <Text style={styles.multiplier}>2× PTS</Text> : null}
         {isConnected ? (
           <HudStat
             sprite="coinSpin"
             value={solBalanceLamports === null ? '—' : formatSol(solBalanceLamports)}
             unit="SOL"
-            color={balanceLow ? pirateTheme.colors.krakenCrimson : pirateTheme.colors.ivory}
+            color={
+              balanceLow && !practiceBlitzEnabled
+                ? pirateTheme.colors.krakenCrimson
+                : pirateTheme.colors.ivory
+            }
             accessibilityLabel="Wallet Devnet SOL balance"
           />
         ) : null}
@@ -937,9 +1080,24 @@ function BlitzScreenContent({
             </View>
           </View>
           <Text style={styles.stakeLine}>
-            Entry {formatChartPrice(activeRound.entryPrice)} · win pays 0.095 SOL
-            {activeRound.seekerMultiplier === 2 ? ' · 2× bounty' : ''}
+            {activeRound.isPractice
+              ? `Practice round · Entry ${formatChartPrice(activeRound.entryPrice)} · 0 SOL wager`
+              : `Entry ${formatChartPrice(activeRound.entryPrice)} · win pays 0.095 SOL${
+                  activeRound.seekerMultiplier === 2 ? ' · 2× bounty' : ''
+                }`}
           </Text>
+
+          {activeRound.isPractice && !isSettling ? (
+            <View style={styles.practiceControls}>
+              <GhostButton
+                onPress={() => void executeSettle(activeRound)}
+                label="Settle now ⏭"
+                accessibilityLabel="Finish practice round immediately and view settlement"
+              >
+                {null}
+              </GhostButton>
+            </View>
+          ) : null}
 
           <Burst shot={burst} />
 
@@ -1062,6 +1220,13 @@ function BlitzScreenContent({
                 {!isConnected && onNavigateToConnect ? (
                   <ChunkyButton label="Connect wallet" compact onPress={onNavigateToConnect} />
                 ) : null}
+                {IS_DEV_BUILD && !practiceBlitzEnabled ? (
+                  <ChunkyButton
+                    label="Try Practice mode (0 SOL)"
+                    compact
+                    onPress={() => void handleEnablePracticeMode()}
+                  />
+                ) : null}
               </View>
             ) : xRayNotice ? (
               <View style={[styles.notice, styles.noticeFloating]}>
@@ -1094,7 +1259,7 @@ function BlitzScreenContent({
               onDump={() => handleButtonDecision('DUMP')}
               disabled={deckLocked}
               busyLabel={betButtonSuffix}
-              note="0.05 SOL"
+              note={practiceBlitzEnabled ? '0 SOL · PRACTICE' : '0.05 SOL'}
             />
           </View>
         </View>
@@ -1266,11 +1431,17 @@ function BlitzScreenContent({
                     : 'Walk the plank'}
               </Text>
               <Text style={styles.resultPayout}>
-                {settlementResult.status === 'WON'
-                  ? '+0.095 SOL'
-                  : settlementResult.status === 'TIE'
-                    ? '0.05 SOL refunded'
-                    : '−0.05 SOL'}
+                {settlementIsPractice
+                  ? settlementResult.status === 'WON'
+                    ? 'Practice win · 0 SOL'
+                    : settlementResult.status === 'TIE'
+                      ? 'Practice tie · 0 SOL'
+                      : 'Practice loss · 0 SOL'
+                  : settlementResult.status === 'WON'
+                    ? '+0.095 SOL'
+                    : settlementResult.status === 'TIE'
+                      ? '0.05 SOL refunded'
+                      : '−0.05 SOL'}
               </Text>
 
               <View style={styles.resultLedger}>
@@ -1282,11 +1453,21 @@ function BlitzScreenContent({
                     pctChange(settlementResult.entry_price, settlementResult.exit_price),
                   )}
                 />
-                <LedgerRow label="Bounty" value={`+${settlementResult.points_awarded} pts`} />
-                <LedgerRow label="Streak" value={`${settlementResult.current_streak}`} />
+                {!settlementIsPractice ? (
+                  <>
+                    <LedgerRow label="Bounty" value={`+${settlementResult.points_awarded} pts`} />
+                    <LedgerRow label="Streak" value={`${settlementResult.current_streak}`} />
+                  </>
+                ) : null}
               </View>
 
-              {settlementResult.status !== 'LOST' ? (
+              {settlementIsPractice ? (
+                <View style={styles.payoutRow}>
+                  <Text style={styles.payoutText}>
+                    Practice mode · no SOL left or entered your wallet
+                  </Text>
+                </View>
+              ) : settlementResult.status !== 'LOST' ? (
                 <View style={styles.payoutRow}>
                   {settlementResult.payout_state === 'CONFIRMED' ? (
                     <Text style={styles.payoutText}>✓ Payout confirmed on Devnet</Text>
@@ -1367,6 +1548,22 @@ const styles = StyleSheet.create({
     color: colors.seekerHakiViolet,
     fontFamily: fonts.hudBold,
     fontSize: 15,
+  },
+  practiceBadge: {
+    ...type.label,
+    color: colors.seaDevilEmerald,
+    fontFamily: fonts.hudBold,
+    fontSize: 13,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: colors.seaDevilEmerald,
+    backgroundColor: 'rgba(0, 229, 160, 0.12)',
+  },
+  practiceControls: {
+    alignItems: 'center',
+    marginTop: 10,
   },
 
   // ---- deck
