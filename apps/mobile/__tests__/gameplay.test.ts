@@ -537,6 +537,21 @@ describe('Arcade uncredited rounds, reveal delta, Blitz & Leaderboard helpers', 
         isPractice: false,
       }),
     ).toContain('[RUG HUNTER +50% BONUS]');
+
+    const win = {
+      symbol: 'BONK',
+      direction: 'PUMP' as const,
+      movePctText: '+1.20%',
+      pointsAwarded: 100,
+      rugHunterBonus: false,
+      isPractice: false,
+    };
+    // A ticket win unless the card says otherwise
+    expect(formatBlitzWinShareText(win)).toContain('-> +0.00475 SOL ·');
+    expect(formatBlitzWinShareText({ ...win, payoutLabel: '+0.095 SOL' })).toContain(
+      '-> +0.095 SOL ·',
+    );
+    expect(formatBlitzWinShareText({ ...win, isPractice: true })).toContain('-> Practice Blitz ·');
   });
 
   it('assesses token rug risk, order flow ratio, live standing, win rate, and formatted points', () => {

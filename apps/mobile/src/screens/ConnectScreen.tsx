@@ -24,17 +24,20 @@ import {
   type UseMwaAuthReturn,
 } from '../hooks/useMwaAuth';
 import { loadPendingWager } from '../services/blitzSession';
+import { maxAffordableTickets } from '../services/blitzTickets';
 import { FAUCET_URL } from '../services/errors';
 import { formatCaptainShareText, shareWantedPoster } from '../services/posterShare';
 import { pirateTheme } from '../theme/pirateTheme';
 import { isSeekerDevice } from '../utils/device';
-import { formatPoints, formatSol, truncateAddress } from '../utils/format';
+import { formatPoints, formatSol, formatSolAmount, truncateAddress } from '../utils/format';
 import { getPirateRank, resolveCaptainIdentity } from '../utils/pirateIdentity';
 import { ENV, SOLANA_CONSTANTS } from '../config/env';
 
 export interface ConnectScreenProps {
   auth?: UseMwaAuthReturn;
 }
+
+const TICKET_PRICE_SOL = formatSolAmount(SOLANA_CONSTANTS.BLITZ_TICKET_LAMPORTS);
 
 function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
   const {
@@ -90,9 +93,8 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
     if (isConnected) void refreshBalance();
   }, [isConnected, refreshBalance]);
 
-  const lowOnSol =
-    solBalanceLamports !== null &&
-    solBalanceLamports < SOLANA_CONSTANTS.BLITZ_MIN_BALANCE_LAMPORTS;
+  // "Low" now means the wallet cannot pay for a single Blitz ticket
+  const lowOnSol = maxAffordableTickets(solBalanceLamports) < 1;
 
   const confirmSignOut = useCallback(() => {
     Alert.alert(
@@ -225,7 +227,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                     accessibilityLabel="Low Devnet SOL balance. Open Solana faucet"
                   >
                     <Text style={styles.lowSolPillText}>
-                      LOW SOL FOR 0.05 WAGER · GET FREE DEVNET SOL ↗
+                      LOW SOL FOR A BLITZ TICKET · GET FREE DEVNET SOL ↗
                     </Text>
                   </Pressable>
                 ) : null}
@@ -397,8 +399,8 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
             title="Get Devnet SOL"
             detail={
               lowOnSol
-                ? 'Your balance is below one 0.05 SOL wager. The faucet is free.'
-                : `Free from ${FAUCET_URL.replace('https://', '')}. A Blitz wager costs 0.05 SOL.`
+                ? `Your balance is below one ${TICKET_PRICE_SOL} SOL Blitz ticket. The faucet is free.`
+                : `Free from ${FAUCET_URL.replace('https://', '')}. A Blitz ticket costs ${TICKET_PRICE_SOL} SOL.`
             }
             detailTone={lowOnSol ? 'warn' : 'muted'}
             last={!isConnected}

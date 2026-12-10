@@ -87,11 +87,7 @@ export function clampTicketQuantity(quantity: number, max: number): number {
   return Math.max(1, Math.min(Math.floor(quantity), Math.max(1, max)));
 }
 
-/** Lamports as SOL without trailing zeros: 4_750_000 -> "0.00475". */
-export function formatSolAmount(lamports: number): string {
-  const text = (lamports / 1_000_000_000).toFixed(9);
-  return text.replace(/0+$/, '').replace(/\.$/, '');
-}
+export { formatSolAmount } from '../utils/format';
 
 // ---------------------------------------------------------------------------------------------
 // The saved purchase

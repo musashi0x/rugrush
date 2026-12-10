@@ -31,6 +31,8 @@ export interface StoredRound {
   seekerMultiplier: 1 | 2;
   direction: Direction;
   token: BlitzToken;
+  /** What the round cost. Absent: a 0.05 SOL wager signed with an earlier version of the app. */
+  stakeLamports?: number;
 }
 
 /**

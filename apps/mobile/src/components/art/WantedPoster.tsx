@@ -9,7 +9,9 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { formatChartPrice } from '../charts/chartData';
+import { SOLANA_CONSTANTS } from '../../config/env';
 import { pirateTheme } from '../../theme/pirateTheme';
+import { formatSolAmount } from '../../utils/format';
 import type { BlitzToken } from '../../types/api';
 import { ART_WANTED } from './assets';
 import { Sprite } from './Sprite';
@@ -30,6 +32,9 @@ export interface WantedPosterFrameProps {
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
 }
+
+/** What a winning call pays: the bounty printed on every poster. */
+const TICKET_WIN_SOL = formatSolAmount(SOLANA_CONSTANTS.BLITZ_TICKET_WIN_PAYOUT_LAMPORTS);
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -275,7 +280,7 @@ export function BlitzWantedPoster({
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
-                {practiceMode ? `+${practicePoints} PTS —` : '0.095 SOL —'}
+                {practiceMode ? `+${practicePoints} PTS —` : `${TICKET_WIN_SOL} SOL —`}
               </Text>
             </View>
 

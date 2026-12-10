@@ -1,5 +1,7 @@
 import type { ComponentRef, RefObject } from 'react';
 import { Platform, Share, type View } from 'react-native';
+import { SOLANA_CONSTANTS } from '../config/env';
+import { formatSolAmount } from '../utils/format';
 
 export type PosterViewRef = RefObject<ComponentRef<typeof View> | null>;
 
@@ -95,8 +97,13 @@ export function formatBlitzWinShareText(params: {
   pointsAwarded: number;
   rugHunterBonus: boolean;
   isPractice: boolean;
+  /** What the win paid, as shown on the result card. Defaults to a ticket win. */
+  payoutLabel?: string;
 }): string {
   const hunter = params.rugHunterBonus ? ' [RUG HUNTER +50% BONUS]' : '';
-  const stake = params.isPractice ? 'Practice Blitz' : '+0.095 SOL';
+  const stake = params.isPractice
+    ? 'Practice Blitz'
+    : (params.payoutLabel ??
+      `+${formatSolAmount(SOLANA_CONSTANTS.BLITZ_TICKET_WIN_PAYOUT_LAMPORTS)} SOL`);
   return `BOUNTY CLAIMED on RugRush!${hunter} Called ${params.direction} on $${params.symbol} (${params.movePctText}) -> ${stake} · +${params.pointsAwarded} PTS. Swipe memecoins, dodge rugs on Solana Mobile.`;
 }

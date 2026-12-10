@@ -17,6 +17,12 @@ export function pctChange(from: number, to: number): number {
   return ((to - from) / from) * 100;
 }
 
+/** Lamports as SOL without trailing zeros: 4_750_000 -> "0.00475". */
+export function formatSolAmount(lamports: number): string {
+  const text = (lamports / 1_000_000_000).toFixed(9);
+  return text.replace(/0+$/, '').replace(/\.$/, '');
+}
+
 export function formatSol(lamports: number, maxDecimals = 3): string {
   if (!Number.isFinite(lamports)) return '0';
   const sol = lamports / 1_000_000_000;

@@ -73,6 +73,26 @@ export class NoTicketsError extends Error {
 }
 
 /**
+ * The wallet already has a ticket round running that this swipe did not start (another device,
+ * or a session whose saved round is gone). Nothing was spent; that round settles by itself.
+ */
+export class RoundInProgressError extends Error {
+  /** Server time (ms) the running round ends, when the server said. */
+  public readonly expiresAt: number | null;
+  public readonly ticketsLeft: number | null;
+
+  constructor(expiresAt: number | null, ticketsLeft: number | null) {
+    super(
+      'A Blitz round is already running on this wallet. No ticket was spent — call again when it ends.',
+    );
+    this.name = 'RoundInProgressError';
+    this.expiresAt = expiresAt;
+    this.ticketsLeft = ticketsLeft;
+    Object.setPrototypeOf(this, RoundInProgressError.prototype);
+  }
+}
+
+/**
  * How long after the swipe a bet may still be created. Past this (or after a restart) the app
  * only asks whether that swipe's round exists: a stale swipe never opens a round at a new price.
  */
@@ -144,10 +164,13 @@ export async function placeTicketBetWithRetry(
       if (code === 'no_tickets') throw new NoTicketsError();
       if (code === 'bet_not_found') return null;
       if (code === 'round_in_progress') {
-        // A round is already running for this wallet: play that one out
+        // That round belongs to another swipe (other token, other direction): never show it
+        // as this one. It settles on the server; this swipe spent nothing.
         const live = (err as ApiError).details as { bet?: BlitzBetResponse } | undefined;
-        if (live?.bet?.bet_id) return live.bet;
-        throw err;
+        throw new RoundInProgressError(
+          live?.bet?.expires_at ?? null,
+          live?.bet?.tickets_left ?? null,
+        );
       }
       if (!isRetryableBetError(err) || attempt === backoff.length) break;
       lastReason = describeRetryReason(err);
@@ -228,7 +251,7 @@ export function buildBlitzWagerTransaction(params: {
 
 /** Whether `POST /api/blitz/bet` is worth sending again for the same signature. */
 export function isRetryableBetError(err: unknown): boolean {
-  if (err instanceof RequestAbortedError) return false;
+  if (err instanceof RequestAbortedError || err instanceof RoundInProgressError) return false;
   if (!(err instanceof ApiError)) return true;
   if (
     err.code === 'tx_not_indexed' ||
@@ -365,7 +388,8 @@ export function describeBetError(err: unknown): string {
     err instanceof TimeoutError ||
     err instanceof WalletAccountMismatchError ||
     err instanceof VaultUnavailableError ||
-    err instanceof NoTicketsError
+    err instanceof NoTicketsError ||
+    err instanceof RoundInProgressError
   ) {
     return err.message;
   }

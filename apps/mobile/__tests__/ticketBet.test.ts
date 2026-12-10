@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NoTicketsError,
+  RoundInProgressError,
   TICKET_BET_FRESH_MS,
   describeBetError,
+  isRetryableBetError,
   placeTicketBetWithRetry,
 } from '../src/hooks/useBlitzBet';
 import { ApiError } from '../src/services/apiClient';
@@ -118,17 +120,24 @@ describe('placeTicketBetWithRetry', () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
-  it('resumes the round the server says is already running', async () => {
-    const live = placed({ bet_id: 'bet-live', status: 'ACTIVE', replayed: true });
+  it('refuses to show another swipe\'s round as this one: no ticket spent, says when it ends', async () => {
+    const live = placed({ bet_id: 'bet-live', status: 'ACTIVE', replayed: true, tickets_left: 7 });
     const post = vi.fn(async () => {
       throw new ApiError(409, 'A Blitz round is already running', {
         code: 'round_in_progress',
         bet: live,
       });
     });
-    expect(
-      await placeTicketBetWithRetry(pending(), { post, wait: noWait, now: () => NOW }),
-    ).toEqual(live);
+    const attempt = placeTicketBetWithRetry(pending(), { post, wait: noWait, now: () => NOW });
+    await expect(attempt).rejects.toBeInstanceOf(RoundInProgressError);
+    await expect(attempt).rejects.toMatchObject({
+      expiresAt: live.expires_at,
+      ticketsLeft: 7,
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(isRetryableBetError(new RoundInProgressError(null, null))).toBe(false);
+    expect(describeBetError(new RoundInProgressError(null, null))).toMatch(/already running/i);
+    expect(describeBetError(new RoundInProgressError(null, null))).toMatch(/no ticket was spent/i);
   });
 
   it('only looks an old swipe up: it must never open a round at a new price', async () => {

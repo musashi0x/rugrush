@@ -23,6 +23,7 @@ import { Burst } from '../components/art/Burst';
 import { ScrollCard } from '../components/art/ScrollCard';
 import { Sprite } from '../components/art/Sprite';
 import { BlitzWantedPoster, WantedDeckFx } from '../components/art/WantedPoster';
+import { TicketSheet } from '../components/blitz/TicketSheet';
 import { PriceVoyage } from '../components/charts/PriceVoyage';
 import { CoinGeckoAttribution } from '../components/CoinGeckoAttribution';
 import { FuseTimer } from '../components/FuseTimer';
@@ -46,12 +47,15 @@ import {
   WalletIcon,
 } from '../components/ui/PirateIcons';
 import {
+  NoTicketsError,
   PendingWagerError,
+  RoundInProgressError,
   describeBetError,
   useBlitzBet,
   type BlitzBetPhase,
   type PlacedBlitzBet,
 } from '../hooks/useBlitzBet';
+import { useBlitzTickets } from '../hooks/useBlitzTickets';
 import {
   IS_DEV_BUILD,
   useMwaAuth,
@@ -79,6 +83,7 @@ import {
   prepareBlitzDeck,
   saveStoredRound,
 } from '../services/blitzSession';
+import { maxAffordableTickets } from '../services/blitzTickets';
 import { describeError } from '../services/errors';
 import {
   formatBlitzWinShareText,
@@ -86,10 +91,12 @@ import {
 } from '../services/posterShare';
 import { msUntilServerTime, serverNow } from '../services/serverClock';
 import { pirateTheme } from '../theme/pirateTheme';
+import { isTicketStake, settlementAmountLabel, stakeLabel } from '../utils/blitzStake';
 import {
   formatMovePct,
   formatPoints,
   formatSol,
+  formatSolAmount,
   pctChange,
   truncateAddress,
   truncateMiddle,
@@ -122,6 +129,8 @@ export interface ActiveBlitzRound {
   seekerMultiplier: 1 | 2;
   direction: Direction;
   token: BlitzToken;
+  /** What the round cost. Absent: a 0.05 SOL wager signed with an earlier version of the app. */
+  stakeLamports?: number;
   /** Dev-only 0-SOL practice round: settled locally without touching the Vault or user totals. */
   isPractice?: boolean;
 }
@@ -340,6 +349,8 @@ export function getXRayAccessState(params: { isConnected: boolean }): XRayAccess
 }
 
 const WAGER_ESCAPE_HATCH_SECONDS = 6;
+/** What a winning ticket call pays, as text. */
+const TICKET_WIN_SOL = formatSolAmount(SOLANA_CONSTANTS.BLITZ_TICKET_WIN_PAYOUT_LAMPORTS);
 
 function BlitzScreenContent({
   auth,
@@ -351,6 +362,8 @@ function BlitzScreenContent({
   const {
     user,
     walletAddress,
+    walletSession,
+    rememberWalletSession,
     isConnected,
     hasSeekerSgt,
     debugSgtEnabled,
@@ -371,11 +384,32 @@ function BlitzScreenContent({
     phaseStartedAt: betPhaseStartedAt,
     pendingWager,
     placeBet,
+    resumePendingTicketBet,
     resumePendingWager,
     pausePendingWager,
     discardPendingWager,
     clearError: clearBetError,
   } = useBlitzBet();
+
+  // Prepaid tickets: the wallet opens once for the purchase, then every call spends a ticket
+  const {
+    tickets,
+    pendingRefund: pendingTicketRefund,
+    phase: ticketPhase,
+    pendingPurchase,
+    notice: ticketNotice,
+    error: ticketError,
+    refresh: refreshTickets,
+    setTickets,
+    buy: buyTickets,
+    retryPending: retryPendingPurchase,
+    restore: restoreTickets,
+    cashOut: cashOutTickets,
+    clearMessages: clearTicketMessages,
+  } = useBlitzTickets(isConnected ? walletAddress : null);
+  const [ticketSheetOpen, setTicketSheetOpen] = useState(false);
+  /** `createdAt` of the unfinished purchase whose banner the player hid. */
+  const [hiddenPurchaseAt, setHiddenPurchaseAt] = useState<number | null>(null);
 
   const [wagerWaitNow, setWagerWaitNow] = useState(0);
   const [sfxMuted, setSfxMutedState] = useState(() => isSfxMuted());
@@ -603,6 +637,9 @@ function BlitzScreenContent({
       seekerMultiplier: placed.bet.seeker_multiplier,
       direction: placed.direction,
       token: placed.token,
+      // Only a ticket bet reports a ticket balance; a resumed 0.05 SOL wager does not
+      stakeLamports:
+        placed.bet.tickets_left !== undefined ? SOLANA_CONSTANTS.BLITZ_TICKET_LAMPORTS : undefined,
     };
     markBlitzTokenSeen(round.token.token_address);
     setSettlementResult(null);
@@ -648,6 +685,7 @@ function BlitzScreenContent({
           seekerMultiplier: stored.seekerMultiplier,
           direction: stored.direction,
           token: stored.token,
+          stakeLamports: stored.stakeLamports,
         });
         return;
       }
@@ -655,16 +693,34 @@ function BlitzScreenContent({
         const placed = await resumePendingWager(walletAddress, {
           debugSgt: debugSgtEnabled,
         });
-        if (!cancelled && placed) startRound(placed, walletAddress);
+        if (cancelled) return;
+        if (placed) {
+          startRound(placed, walletAddress);
+          return;
+        }
       } catch {
         // Still unregistered: the recovery banner offers a manual retry
       }
+      // A ticket call whose answer never arrived: show its round if the server started one
+      const ticketRound = await resumePendingTicketBet(walletAddress, {
+        debugSgt: debugSgtEnabled,
+      });
+      if (cancelled || !ticketRound) return;
+      startRound(ticketRound, walletAddress);
+      if (ticketRound.bet.tickets_left !== undefined) setTickets(ticketRound.bet.tickets_left);
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [debugSgtEnabled, resumePendingWager, startRound, walletAddress]);
+  }, [
+    debugSgtEnabled,
+    resumePendingTicketBet,
+    resumePendingWager,
+    setTickets,
+    startRound,
+    walletAddress,
+  ]);
 
   const advanceDeck = useCallback(
     (seenAddress?: string | null) => {
@@ -834,6 +890,8 @@ function BlitzScreenContent({
             direction: round.direction,
           });
           setSettlementResult(settled);
+          // A tie hands the ticket back, so the server's count is the one to show
+          if (typeof settled.tickets === 'number') setTickets(settled.tickets);
           setActiveRound(null);
           setIsSettling(false);
 
@@ -916,7 +974,7 @@ function BlitzScreenContent({
         ),
       );
     },
-    [debugSgtEnabled, refreshBalance, refreshProfile, user],
+    [debugSgtEnabled, refreshBalance, refreshProfile, setTickets, user],
   );
 
   const executeSettleRef = useRef(executeSettle);
@@ -1111,6 +1169,70 @@ function BlitzScreenContent({
     );
   }, [discardPendingWager]);
 
+  const openTicketSheet = useCallback(() => {
+    clearTicketMessages();
+    setTicketSheetOpen(true);
+    void refreshTickets();
+    void refreshBalance();
+  }, [clearTicketMessages, refreshBalance, refreshTickets]);
+
+  /** The one wallet prompt of a Blitz session: a single transfer for `quantity` tickets. */
+  const handleBuyTickets = useCallback(
+    async (quantity: number) => {
+      if (!walletAddress) return;
+      try {
+        const step = await buyTickets({
+          walletAddress,
+          walletSession,
+          tickets: quantity,
+          onSessionUpdated: (session) => void rememberWalletSession(session),
+        });
+        if (step.kind === 'credited') {
+          playArcadeSfx('tick', { pitchRatio: 1.25 });
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          // Straight back to the deck: the tickets are in the header
+          setTicketSheetOpen(false);
+        }
+      } catch {
+        // The sheet shows what went wrong; a purchase that may have been sent stays saved
+      } finally {
+        void refreshBalance();
+      }
+    },
+    [buyTickets, refreshBalance, rememberWalletSession, walletAddress, walletSession],
+  );
+
+  const handleRetryPurchase = useCallback(async () => {
+    try {
+      const step = await retryPendingPurchase();
+      if (step?.kind === 'credited') void refreshBalance();
+    } catch {
+      // Still unknown: the purchase stays saved and the banner stays up
+    }
+  }, [refreshBalance, retryPendingPurchase]);
+
+  const handleRestoreTickets = useCallback(async () => {
+    try {
+      await restoreTickets();
+    } catch {
+      // The sheet shows the error
+    }
+  }, [restoreTickets]);
+
+  const handleCashOutTickets = useCallback(async () => {
+    try {
+      return await cashOutTickets();
+    } catch {
+      return null;
+    }
+  }, [cashOutTickets]);
+
+  // A cash-out lands a few seconds after it is requested: re-read the wallet when it has
+  const pendingRefundId = pendingTicketRefund?.refund_id ?? null;
+  useEffect(() => {
+    if (pendingRefundId === null) void refreshBalance();
+  }, [pendingRefundId, refreshBalance]);
+
   const handleSwipeDecision = useCallback(
     async (direction: Direction) => {
       if (!currentToken || activeRound || isPlacingBet || isStartingPractice) return;
@@ -1166,9 +1288,7 @@ function BlitzScreenContent({
       }
 
       if (!isConnected || !walletAddress) {
-        setActionBanner(
-          'Connect your Solana wallet before placing a 0.05 SOL Blitz wager.',
-        );
+        setActionBanner('Connect your Solana wallet to buy Blitz tickets and make a call.');
         setCardResetKey((prev) => prev + 1);
         return;
       }
@@ -1180,26 +1300,22 @@ function BlitzScreenContent({
         return;
       }
 
-      if (
-        solBalanceLamports !== null &&
-        solBalanceLamports < SOLANA_CONSTANTS.BLITZ_MIN_BALANCE_LAMPORTS
-      ) {
-        setActionBanner(
-          `You have ${formatSol(solBalanceLamports)} SOL — a wager needs 0.05 SOL plus a small fee. Devnet SOL is free at the Solana faucet.`,
-        );
-        setShowFaucetCta(true);
+      if (tickets === 0) {
+        // Out of tickets: nothing to call with. The counter is one tap from more.
         setCardResetKey((prev) => prev + 1);
-        void refreshBalance();
+        openTicketSheet();
         return;
       }
 
       try {
+        // No wallet prompt here: the call spends one prepaid ticket
         const placed = await placeBet({
           token: currentToken,
           direction,
           walletAddress,
           durationSeconds: blitzDuration,
           debugSgt: debugSgtEnabled,
+          onTicketsChanged: setTickets,
         });
 
         playArcadeSfx('tick', { pitchRatio: 1.25 });
@@ -1208,11 +1324,22 @@ function BlitzScreenContent({
         ).catch(() => {});
 
         startRound(placed, walletAddress);
-        void refreshBalance();
       } catch (err) {
-        // Wallet cancellation or tx error: snap the card back. A wager that DID leave the
-        // wallet is handled by the recovery banner instead of an error message.
-        if (!(err instanceof PendingWagerError)) {
+        // The call did not start: snap the card back. A 0.05 SOL wager that DID leave the
+        // wallet earlier is handled by the recovery banner instead of an error message.
+        if (err instanceof NoTicketsError) {
+          setTickets(0);
+          openTicketSheet();
+        } else if (err instanceof RoundInProgressError) {
+          if (err.ticketsLeft !== null) setTickets(err.ticketsLeft);
+          const endsIn =
+            err.expiresAt !== null
+              ? Math.max(1, Math.ceil(msUntilServerTime(err.expiresAt) / 1000))
+              : null;
+          setActionBanner(
+            endsIn !== null ? `${err.message} It ends in about ${endsIn}s.` : err.message,
+          );
+        } else if (!(err instanceof PendingWagerError)) {
           const message = describeBetError(err);
           setActionBanner(message);
           setShowFaucetCta(message.includes('faucet'));
@@ -1231,12 +1358,13 @@ function BlitzScreenContent({
       isConnected,
       isPlacingBet,
       isStartingPractice,
+      openTicketSheet,
       pendingWager,
       placeBet,
       practiceBlitzEnabled,
-      refreshBalance,
-      solBalanceLamports,
+      setTickets,
       startRound,
+      tickets,
       walletAddress,
     ],
   );
@@ -1269,6 +1397,11 @@ function BlitzScreenContent({
         pointsAwarded: settlementResult.points_awarded,
         rugHunterBonus: Boolean(settlementResult.rug_hunter_bonus),
         isPractice: settlementIsPractice,
+        payoutLabel: settlementAmountLabel({
+          status: 'WON',
+          stakeLamports: settlementResult.stake_lamports,
+          payoutLamports: settlementResult.payout_lamports,
+        }),
       }),
       dialogTitle: `Share $${settledMeta.symbol} RugRush Bounty`,
     });
@@ -1364,9 +1497,13 @@ function BlitzScreenContent({
   const xRayFlow = currentToken
     ? computeBuySellRatio(currentToken.buys_5m, currentToken.sells_5m)
     : null;
+  // Only a problem when there is nothing to play with: no tickets and no SOL for one
   const balanceLow =
     solBalanceLamports !== null &&
-    solBalanceLamports < SOLANA_CONSTANTS.BLITZ_MIN_BALANCE_LAMPORTS;
+    maxAffordableTickets(solBalanceLamports) < 1 &&
+    (tickets ?? 0) === 0;
+  const showPurchaseBanner =
+    pendingPurchase !== null && pendingPurchase.createdAt !== hiddenPurchaseAt && !ticketSheetOpen;
   const xRayUnlocked = getXRayAccessState({ isConnected }) === 'ready';
   const xRayStatusColor = !xRayUnlocked
     ? pirateTheme.colors.slate
@@ -1424,6 +1561,18 @@ function BlitzScreenContent({
             <Text style={styles.multiplier}>2× PTS</Text>
           </View>
         ) : null}
+        {isConnected && !practiceBlitzEnabled ? (
+          <HudStat
+            compact
+            // Capped so a very large stack cannot push the header off a narrow screen
+            value={`🎟 ${tickets === null ? '—' : tickets > 999 ? '999+' : tickets}`}
+            color={
+              tickets === 0 ? pirateTheme.colors.treasureGold : pirateTheme.colors.ivory
+            }
+            onPress={openTicketSheet}
+            accessibilityLabel={`${tickets ?? 0} Blitz tickets. Tap to buy tickets or cash out.`}
+          />
+        ) : null}
         {isConnected ? (
           <HudStat
             compact
@@ -1442,7 +1591,7 @@ function BlitzScreenContent({
           <GhostButton
             onPress={onNavigateToConnect}
             active
-            accessibilityLabel="Connect wallet to place Blitz wagers"
+            accessibilityLabel="Connect wallet to buy Blitz tickets"
           >
             <WalletIcon size={22} />
           </GhostButton>
@@ -1547,7 +1696,9 @@ function BlitzScreenContent({
               <Text style={styles.stakeLine} numberOfLines={1}>
                 {activeRound.isPractice
                   ? `Practice · Entry ${formatChartPrice(activeRound.entryPrice)} · 0 SOL wager`
-                  : `Entry ${formatChartPrice(activeRound.entryPrice)} · Win pays 0.095 SOL${
+                  : `Entry ${formatChartPrice(activeRound.entryPrice)} · Win pays ${
+                      isTicketStake(activeRound.stakeLamports) ? TICKET_WIN_SOL : '0.095'
+                    } SOL${
                       activeRound.seekerMultiplier === 2 ? ' · 2× bounty' : ''
                     }`}
               </Text>
@@ -1714,6 +1865,33 @@ function BlitzScreenContent({
                   </Pressable>
                 </View>
               </View>
+            ) : showPurchaseBanner && pendingPurchase ? (
+              <View style={[styles.notice, styles.noticeFloating, styles.noticeWarn]}>
+                <Text style={styles.noticeTitle}>Ticket purchase not in your stack yet</Text>
+                <Text style={styles.noticeText}>
+                  {pendingPurchase.tickets} ticket{pendingPurchase.tickets === 1 ? '' : 's'}
+                  {pendingPurchase.txSignature
+                    ? ` (tx ${truncateMiddle(pendingPurchase.txSignature, 6, 6)})`
+                    : ''}
+                  . {pendingPurchase.lastError ?? 'Still being checked on Solana.'}
+                </Text>
+                <View style={styles.noticeActions}>
+                  <ChunkyButton
+                    label="Retry now"
+                    compact
+                    busy={ticketPhase !== 'idle'}
+                    onPress={() => void handleRetryPurchase()}
+                    style={styles.noticeGrow}
+                  />
+                  <Pressable
+                    onPress={() => setHiddenPurchaseAt(pendingPurchase.createdAt)}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.noticeLink}>Hide</Text>
+                  </Pressable>
+                </View>
+              </View>
             ) : actionBanner ? (
               <View style={[styles.notice, styles.noticeFloating, styles.noticeWarn]}>
                 <View style={styles.noticeHeaderRow}>
@@ -1842,13 +2020,13 @@ function BlitzScreenContent({
               note={
                 practiceBlitzEnabled
                   ? `+${100 * seekerMultiplier} pts`
-                  : '0.05 SOL'
+                  : stakeLabel(true)
               }
               dumpNote={
                 currentRugHunterEligible
                   ? practiceBlitzEnabled
                     ? `+${Math.round(100 * seekerMultiplier * 1.5)} pts`
-                    : '0.05 SOL · +50%'
+                    : `${stakeLabel(true)} · +50%`
                   : undefined
               }
             />
@@ -2053,6 +2231,25 @@ function BlitzScreenContent({
         </View>
       </Modal>
 
+      <TicketSheet
+        visible={ticketSheetOpen}
+        onClose={() => setTicketSheetOpen(false)}
+        tickets={tickets}
+        solBalanceLamports={solBalanceLamports}
+        phase={ticketPhase}
+        notice={ticketNotice}
+        error={ticketError}
+        pendingPurchase={pendingPurchase}
+        pendingRefund={pendingTicketRefund}
+        onBuy={(quantity) => void handleBuyTickets(quantity)}
+        onRetryPending={() => void handleRetryPurchase()}
+        onRestore={() => void handleRestoreTickets()}
+        onCashOut={handleCashOutTickets}
+        onOpenFaucet={() => void openFaucet()}
+        maxHeight={Math.round(windowHeight * 0.85)}
+        bottomInset={insets.bottom}
+      />
+
       {/* Settlement: the result scroll unrolls over the stage */}
       <Modal
         visible={settlementResult !== null}
@@ -2124,11 +2321,11 @@ function BlitzScreenContent({
                         : settlementResult.status === 'TIE'
                           ? 'Practice tie · 0 SOL'
                           : 'Practice loss · 0 SOL'
-                      : settlementResult.status === 'WON'
-                        ? '+0.095 SOL'
-                        : settlementResult.status === 'TIE'
-                          ? '0.05 SOL refunded'
-                          : '−0.05 SOL'}
+                      : settlementAmountLabel({
+                          status: settlementResult.status,
+                          stakeLamports: settlementResult.stake_lamports,
+                          payoutLamports: settlementResult.payout_lamports,
+                        })}
                   </Text>
 
                   <View style={styles.resultLedger}>
@@ -2158,6 +2355,9 @@ function BlitzScreenContent({
                           }
                         />
                         <LedgerRow label="Streak" value={`${settlementResult.current_streak}`} />
+                        {typeof settlementResult.tickets === 'number' ? (
+                          <LedgerRow label="Tickets left" value={`${settlementResult.tickets}`} />
+                        ) : null}
                       </>
                     ) : settlementResult.status === 'WON' ? (
                       <LedgerRow
@@ -2172,6 +2372,13 @@ function BlitzScreenContent({
                     <View style={styles.payoutRow}>
                       <Text style={styles.payoutText}>
                         Practice mode · no SOL left or entered your wallet
+                      </Text>
+                    </View>
+                  ) : settlementResult.status === 'TIE' &&
+                    isTicketStake(settlementResult.stake_lamports) ? (
+                    <View style={styles.payoutRow}>
+                      <Text style={styles.payoutText}>
+                        Your ticket is back in your stack · nothing left your wallet
                       </Text>
                     </View>
                   ) : settlementResult.status !== 'LOST' ? (
