@@ -1,0 +1,12 @@
+{
+  "name": "fx-poster-slam",
+  "file": "fx-poster-slam.png",
+  "frameWidth": 420,
+  "frameHeight": 260,
+  "columns": 2,
+  "rows": 4,
+  "frames": 8,
+  "fps": 22,
+  "loop": false,
+  "loopFrom": 0
+}
