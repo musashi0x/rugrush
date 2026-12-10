@@ -6,7 +6,7 @@ import { Sprite, spriteHeight } from './art/Sprite';
 import { SPRITES, type SpriteName, type SpriteSheet } from './art/sprites';
 
 const { colors, type } = pirateTheme;
-const WAVE_TILE = 240;
+const WAVE_TILE = 180;
 
 export interface TabSpec<T extends string> {
   id: T;
@@ -54,7 +54,7 @@ export function TabBar<T extends string>({
         style={{ marginBottom: -overlap }}
       />
       <View
-        style={[styles.dock, { paddingBottom: Math.max(bottomInset, 6) }]}
+        style={[styles.dock, { paddingBottom: Math.max(bottomInset - 2, 4) }]}
         accessibilityRole="tablist"
       >
         <View style={styles.dockInner}>
@@ -77,9 +77,9 @@ export function TabBar<T extends string>({
               >
                 <View style={[styles.iconBox, active && styles.iconBoxActive]}>
                   {active ? (
-                    <Sprite name={tab.sprite} width={38} playKey={playSeq} />
+                    <Sprite name={tab.sprite} width={30} playKey={playSeq} />
                   ) : (
-                    <Sprite name={tab.sprite} width={30} frame={0} style={styles.iconIdle} />
+                    <Sprite name={tab.sprite} width={24} frame={0} style={styles.iconIdle} />
                   )}
                   {badge && badge.tab === tab.id ? (
                     <View style={[styles.badge, { backgroundColor: badge.color }]} />
@@ -99,7 +99,7 @@ export function TabBar<T extends string>({
 const styles = StyleSheet.create({
   dock: {
     backgroundColor: colors.pirateHull,
-    paddingTop: 2,
+    paddingTop: 0,
     alignItems: 'center',
   },
   dockInner: {
@@ -111,43 +111,43 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 2,
-    paddingBottom: 3,
+    gap: 1,
+    paddingBottom: 1,
   },
   iconBox: {
-    height: 40,
+    height: 30,
     alignItems: 'center',
     justifyContent: 'flex-end',
   },
   // The chosen icon rides a little higher, up into the waves
   iconBoxActive: {
-    transform: [{ translateY: -6 }],
+    transform: [{ translateY: -4 }],
   },
   iconIdle: {
     opacity: 0.52,
   },
   badge: {
     position: 'absolute',
-    top: 4,
-    right: -6,
-    width: 9,
-    height: 9,
-    borderRadius: 5,
+    top: 2,
+    right: -5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     borderWidth: 1.5,
     borderColor: colors.ink,
   },
   label: {
     ...type.label,
-    fontSize: 12,
-    lineHeight: 15,
+    fontSize: 10.5,
+    lineHeight: 13,
     color: colors.slate,
   },
   labelActive: {
     color: colors.treasureGold,
   },
   keel: {
-    width: 22,
-    height: 3,
+    width: 20,
+    height: 2.5,
     borderRadius: 2,
     backgroundColor: 'transparent',
     marginTop: 1,

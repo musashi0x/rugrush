@@ -137,7 +137,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(11, 26, 51, 0.55)',
   },
   header: {
-    minHeight: 50,
+    minHeight: 44,
     width: '100%',
     maxWidth: 560,
     alignSelf: 'center',
@@ -145,7 +145,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingVertical: 4,
     gap: 8,
   },
   title: {

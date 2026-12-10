@@ -1271,7 +1271,7 @@ function ArcadeScreenContent({
               style={styles.postPeekSummaryBtn}
             />
             <ChunkyButton
-              label="RUN IT BACK"
+              label="PLAY AGAIN"
               icon={<NextArrowIcon size={22} />}
               accessibilityLabel="Play another run"
               tone="gold"
@@ -1461,7 +1461,7 @@ function ArcadeScreenContent({
 
               <View style={styles.modalActions}>
                 <ChunkyButton
-                  label={phase === 'ERROR' ? 'TRY AGAIN' : 'RUN IT BACK'}
+                  label={phase === 'ERROR' ? 'TRY AGAIN' : 'PLAY AGAIN'}
                   icon={phase === 'ERROR' ? <RefreshIcon size={24} /> : <NextArrowIcon size={24} />}
                   accessibilityLabel={phase === 'ERROR' ? 'Try again' : 'Play another run'}
                   tone="gold"

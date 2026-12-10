@@ -38,8 +38,8 @@ import type {
 const VOLATILITY_ALERT_THRESHOLD_PCT = 15;
 const VOLATILITY_COOLDOWN_SECONDS = 300;
 const SETTLE_LOCK_TTL_SECONDS = 60;
-const ALLOWED_BLITZ_DURATIONS = new Set<number>([15, 30, 60]);
-const DEFAULT_BLITZ_DURATION_SECONDS: BlitzDurationSeconds = 60;
+const ALLOWED_BLITZ_DURATIONS = new Set<number>([3, 5, 15, 30, 60]);
+const DEFAULT_BLITZ_DURATION_SECONDS: BlitzDurationSeconds = 5;
 const RUG_HUNTER_MULTIPLIER = 1.5;
 const CLAIM_PREFIX = 'PENDING:';
 /** A claim older than this belongs to a settle attempt that died; it is safe to take over. */
@@ -686,7 +686,7 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
   if (body?.duration_seconds !== undefined) {
     const rawDuration = Number(body.duration_seconds);
     if (!Number.isInteger(rawDuration) || !ALLOWED_BLITZ_DURATIONS.has(rawDuration)) {
-      return c.json({ error: 'duration_seconds must be 15, 30, or 60' }, 400);
+      return c.json({ error: 'duration_seconds must be 3, 5, 15, 30, or 60' }, 400);
     }
     durationSeconds = rawDuration as BlitzDurationSeconds;
   }

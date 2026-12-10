@@ -85,14 +85,15 @@ import type {
   Direction,
 } from '../types/api';
 
-export const BLITZ_DURATION_OPTIONS: readonly BlitzDurationSeconds[] = [15, 30, 60];
-const DEFAULT_BLITZ_DURATION_SECONDS: BlitzDurationSeconds = 30;
+export const BLITZ_DURATION_OPTIONS: readonly BlitzDurationSeconds[] = [3, 5, 15];
+const DEFAULT_BLITZ_DURATION_SECONDS: BlitzDurationSeconds = 3;
 
 /** When a round opened, on the server clock (rounds run a fixed length up to `expires_at`). */
 function roundStartAt(expiresAt: number, durationSeconds: number): number {
   return expiresAt - durationSeconds * 1000;
 }
-const BLITZ_POLL_INTERVAL_MS = 3000;
+const BLITZ_FAST_POLL_INTERVAL_MS = 900;
+const BLITZ_POLL_INTERVAL_MS = 2000;
 /** ~18s of patience for the server to settle before offering a manual retry. */
 const SETTLE_MAX_ATTEMPTS = 12;
 const PAYOUT_POLL_INTERVAL_MS = 2500;
@@ -715,15 +716,15 @@ function BlitzScreenContent({
           }
 
           // "Round has not expired" carries the real expiry: wait for exactly that long
-          let waitMs = 1500;
+          let waitMs = 600;
           if (err instanceof ApiError && status === 409) {
             const expiresAt = Number(
               (err.details as { expires_at?: unknown } | null)?.expires_at,
             );
             if (Number.isFinite(expiresAt) && expiresAt > 0) {
               waitMs = Math.min(
-                5000,
-                Math.max(500, msUntilServerTime(expiresAt) + 300),
+                2000,
+                Math.max(150, msUntilServerTime(expiresAt) + 80),
               );
             }
           }
@@ -789,7 +790,7 @@ function BlitzScreenContent({
       }
     };
 
-    timer = setInterval(updateTick, 500);
+    timer = setInterval(updateTick, 100);
     const firstTick = setTimeout(updateTick, 0);
 
     return () => {
@@ -823,9 +824,13 @@ function BlitzScreenContent({
       }
     };
 
+    const pollMs =
+      activeRound.durationSeconds <= 5
+        ? BLITZ_FAST_POLL_INTERVAL_MS
+        : BLITZ_POLL_INTERVAL_MS;
     const interval = setInterval(() => {
       void pollPrice();
-    }, BLITZ_POLL_INTERVAL_MS);
+    }, pollMs);
 
     return () => {
       cancelled = true;
@@ -1244,6 +1249,7 @@ function BlitzScreenContent({
             deadlineAt={activeRound.expiresAt}
             totalMs={activeRound.durationSeconds * 1000}
             secondsLeft={remainingSeconds}
+            urgentThreshold={activeRound.durationSeconds <= 5 ? 2 : 5}
           />
 
           <View style={styles.callRow}>
@@ -1301,6 +1307,7 @@ function BlitzScreenContent({
               direction={activeRound.direction}
               startAt={roundStartAt(activeRound.expiresAt, activeRound.durationSeconds)}
               windowMs={activeRound.durationSeconds * 1000}
+              deadlineAt={activeRound.expiresAt}
             />
           </View>
 
@@ -1529,7 +1536,7 @@ function BlitzScreenContent({
               style={styles.utilityBtn}
               accessibilityLabel="Skip to the next token. You can also shake the phone."
             >
-              <SkipIcon size={18} />
+              <SkipIcon size={16} />
             </GhostButton>
             <View style={styles.durationPicker} accessibilityRole="radiogroup">
               {BLITZ_DURATION_OPTIONS.map((secs) => {
@@ -1582,7 +1589,7 @@ function BlitzScreenContent({
             >
               <Sprite
                 name="spyglassScan"
-                width={20}
+                width={18}
                 playing={Boolean(hasSeekerSgt) && !xRayUsedElsewhere}
               />
             </GhostButton>
@@ -1590,16 +1597,20 @@ function BlitzScreenContent({
 
           <View style={styles.actionDock}>
             <DuelBar
+              compact
               onPump={() => handleButtonDecision('PUMP')}
               onDump={() => handleButtonDecision('DUMP')}
               disabled={deckLocked}
               busyLabel={betButtonSuffix}
-              showSwipeHints
-              note={practiceBlitzEnabled ? undefined : '0.05 SOL'}
+              note={
+                practiceBlitzEnabled
+                  ? `+${100 * seekerMultiplier} pts`
+                  : '0.05 SOL'
+              }
               dumpNote={
                 currentRugHunterEligible
                   ? practiceBlitzEnabled
-                    ? '+50% PTS'
+                    ? `+${Math.round(100 * seekerMultiplier * 1.5)} pts`
                     : '0.05 SOL · +50%'
                   : undefined
               }
@@ -2077,8 +2088,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 0,
   },
   utilityBtn: {
-    minHeight: 38,
-    paddingHorizontal: 11,
+    height: 34,
+    minHeight: 34,
+    paddingHorizontal: 10,
     gap: 5,
     borderWidth: 2,
     borderColor: colors.ink,
@@ -2093,7 +2105,7 @@ const styles = StyleSheet.create({
     opacity: 0.65,
   },
   attributionCompact: {
-    paddingVertical: 3,
+    paddingVertical: 2,
   },
   centeredIconCta: {
     minWidth: 140,
@@ -2104,8 +2116,8 @@ const styles = StyleSheet.create({
   deck: {
     flex: 1,
     alignSelf: 'center',
-    marginTop: 8,
-    marginBottom: 8,
+    marginTop: 6,
+    marginBottom: 6,
   },
   posterBackSheet: {
     width: '100%',
@@ -2128,22 +2140,22 @@ const styles = StyleSheet.create({
     maxWidth: 460,
     alignSelf: 'center',
     paddingHorizontal: 14,
-    marginBottom: 8,
+    marginBottom: 5,
   },
   durationPicker: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 3,
+    padding: 2,
     borderRadius: 999,
     backgroundColor: colors.pirateHull,
-    borderWidth: 2.5,
+    borderWidth: 2,
     borderColor: colors.ink,
     gap: 2,
     ...pirateTheme.celShadow(0, 2, colors.ink),
   },
   durationChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
     borderRadius: 999,
     borderWidth: 1.5,
     borderColor: 'transparent',
@@ -2155,8 +2167,8 @@ const styles = StyleSheet.create({
   durationChipText: {
     ...type.label,
     fontFamily: fonts.hudBold,
-    fontSize: 12,
-    lineHeight: 14,
+    fontSize: 11.5,
+    lineHeight: 13.5,
     letterSpacing: 0.6,
     color: colors.slate,
   },

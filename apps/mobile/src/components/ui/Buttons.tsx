@@ -168,11 +168,14 @@ export interface DuelBarProps {
   /** Optional per-side override (e.g. highlighting Rug Hunter Bonus on DUMP). */
   dumpNote?: string
   pumpNote?: string
+  /** Lower-profile height so the card stage above has extra vertical breathing room. */
+  compact?: boolean
   /** Shows subtle directional arrows (← / →) hinting that the card above can also be swiped. */
   showSwipeHints?: boolean
 }
 
 const DUEL_HEIGHT = 66
+const DUEL_COMPACT_HEIGHT = 52
 const DUEL_TILT = '14deg'
 
 /**
@@ -187,10 +190,13 @@ export function DuelBar({
   note,
   dumpNote,
   pumpNote,
+  compact = false,
   showSwipeHints = false,
 }: DuelBarProps) {
   const resolvedDumpNote = dumpNote ?? note
   const resolvedPumpNote = pumpNote ?? note
+  const barHeight = compact ? DUEL_COMPACT_HEIGHT : DUEL_HEIGHT
+  const spriteWidth = compact ? 30 : 36
   const [width, setWidth] = useState(0)
   const [pressedSide, setPressedSide] = useState<'pump' | 'dump' | null>(null)
   const busy = Boolean(busyLabel)
@@ -206,13 +212,27 @@ export function DuelBar({
   const onLayout = (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)
 
   return (
-    <View style={[styles.ledgeBox, disabled && !busy && styles.dimmed]} onLayout={onLayout}>
-      <View style={styles.ledge} />
-      <View style={[styles.duelFace, pressedSide && styles.facePressed]}>
+    <View
+      style={[
+        styles.ledgeBox,
+        compact && styles.ledgeBoxCompact,
+        disabled && !busy && styles.dimmed,
+      ]}
+      onLayout={onLayout}
+    >
+      <View style={[styles.ledge, compact && styles.ledgeCompact]} />
+      <View
+        style={[
+          styles.duelFace,
+          { height: barHeight },
+          compact && styles.duelFaceCompact,
+          pressedSide && (compact ? styles.facePressedCompact : styles.facePressed),
+        ]}
+      >
         {busy ? (
           <View style={styles.duelBusy}>
-            <Sprite name="helmSpin" width={30} />
-            <Text style={styles.duelBusyLabel} numberOfLines={1}>
+            <Sprite name="helmSpin" width={compact ? 24 : 30} />
+            <Text style={[styles.duelBusyLabel, compact && styles.duelBusyLabelCompact]} numberOfLines={1}>
               {busyLabel}
             </Text>
           </View>
@@ -222,17 +242,34 @@ export function DuelBar({
               <>
                 <View
                   pointerEvents="none"
-                  style={[styles.duelPumpPanel, { left: width / 2, width, transform: [{ rotate: DUEL_TILT }] }]}
+                  style={[
+                    styles.duelPumpPanel,
+                    {
+                      top: -barHeight,
+                      height: barHeight * 3,
+                      left: width / 2,
+                      width,
+                      transform: [{ rotate: DUEL_TILT }],
+                    },
+                  ]}
                 />
                 <View
                   pointerEvents="none"
-                  style={[styles.duelSeam, { left: width / 2 - 2.5, transform: [{ rotate: DUEL_TILT }] }]}
+                  style={[
+                    styles.duelSeam,
+                    {
+                      top: -barHeight,
+                      height: barHeight * 3,
+                      left: width / 2 - 2.5,
+                      transform: [{ rotate: DUEL_TILT }],
+                    },
+                  ]}
                 />
               </>
             ) : null}
             <View pointerEvents="none" style={styles.duelSheen} />
             <Pressable
-              style={styles.duelSide}
+              style={[styles.duelSide, compact && styles.duelSideCompact]}
               onPress={onDump}
               onPressIn={() => {
                 setPressedSide('dump')
@@ -243,16 +280,24 @@ export function DuelBar({
               accessibilityRole="button"
               accessibilityLabel={resolvedDumpNote ? `Dump, ${resolvedDumpNote}` : 'Dump'}
             >
-              <Sprite name="dumpAnchor" width={36} playing={!blocked} />
+              <Sprite name="dumpAnchor" width={spriteWidth} playing={!blocked} />
               <View pointerEvents="none" style={styles.duelTextCol}>
                 <View style={styles.duelLabelRow}>
                   {showSwipeHints ? <Text style={styles.duelArrow}>←</Text> : null}
-                  <Text style={styles.duelLabel} numberOfLines={1} adjustsFontSizeToFit>
+                  <Text
+                    style={[styles.duelLabel, compact && styles.duelLabelCompact]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
                     DUMP
                   </Text>
                 </View>
                 {resolvedDumpNote ? (
-                  <Text style={styles.duelNote} numberOfLines={1} adjustsFontSizeToFit>
+                  <Text
+                    style={[styles.duelNote, compact && styles.duelNoteCompact]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
                     {resolvedDumpNote}
                   </Text>
                 ) : null}
@@ -260,7 +305,11 @@ export function DuelBar({
               {pressedSide === 'dump' ? <View pointerEvents="none" style={styles.duelShade} /> : null}
             </Pressable>
             <Pressable
-              style={[styles.duelSide, styles.duelSideRight]}
+              style={[
+                styles.duelSide,
+                styles.duelSideRight,
+                compact && styles.duelSideRightCompact,
+              ]}
               onPress={onPump}
               onPressIn={() => {
                 setPressedSide('pump')
@@ -273,18 +322,26 @@ export function DuelBar({
             >
               <View pointerEvents="none" style={[styles.duelTextCol, styles.duelTextRight]}>
                 <View style={styles.duelLabelRow}>
-                  <Text style={styles.duelLabel} numberOfLines={1} adjustsFontSizeToFit>
+                  <Text
+                    style={[styles.duelLabel, compact && styles.duelLabelCompact]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
                     PUMP
                   </Text>
                   {showSwipeHints ? <Text style={styles.duelArrow}>→</Text> : null}
                 </View>
                 {resolvedPumpNote ? (
-                  <Text style={styles.duelNote} numberOfLines={1} adjustsFontSizeToFit>
+                  <Text
+                    style={[styles.duelNote, compact && styles.duelNoteCompact]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
                     {resolvedPumpNote}
                   </Text>
                 ) : null}
               </View>
-              <Sprite name="pumpFlare" width={36} playing={!blocked} />
+              <Sprite name="pumpFlare" width={spriteWidth} playing={!blocked} />
               {pressedSide === 'pump' ? <View pointerEvents="none" style={styles.duelShade} /> : null}
             </Pressable>
           </>
@@ -298,6 +355,9 @@ const styles = StyleSheet.create({
   ledgeBox: {
     paddingBottom: LEDGE,
   },
+  ledgeBoxCompact: {
+    paddingBottom: 4,
+  },
   ledge: {
     position: 'absolute',
     left: 0,
@@ -306,6 +366,10 @@ const styles = StyleSheet.create({
     bottom: 0,
     borderRadius: 16,
     backgroundColor: colors.ink,
+  },
+  ledgeCompact: {
+    top: 4,
+    borderRadius: 15,
   },
   face: {
     minHeight: 56,
@@ -341,6 +405,9 @@ const styles = StyleSheet.create({
   },
   facePressed: {
     transform: [{ translateY: LEDGE - 1 }],
+  },
+  facePressedCompact: {
+    transform: [{ translateY: 3 }],
   },
   labelColumn: {
     alignItems: 'center',
@@ -414,6 +481,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.krakenCrimson,
     overflow: 'hidden',
   },
+  duelFaceCompact: {
+    borderRadius: 15,
+    borderWidth: 2.5,
+  },
   duelSheen: {
     position: 'absolute',
     top: 0,
@@ -425,15 +496,11 @@ const styles = StyleSheet.create({
   },
   duelPumpPanel: {
     position: 'absolute',
-    top: -DUEL_HEIGHT,
-    height: DUEL_HEIGHT * 3,
     backgroundColor: colors.seaDevilEmerald,
     transformOrigin: 'left center',
   },
   duelSeam: {
     position: 'absolute',
-    top: -DUEL_HEIGHT,
-    height: DUEL_HEIGHT * 3,
     width: 5,
     backgroundColor: colors.ink,
   },
@@ -445,10 +512,19 @@ const styles = StyleSheet.create({
     paddingLeft: 14,
     paddingRight: 10,
   },
+  duelSideCompact: {
+    gap: 7,
+    paddingLeft: 12,
+    paddingRight: 8,
+  },
   duelSideRight: {
     justifyContent: 'flex-end',
     paddingLeft: 10,
     paddingRight: 14,
+  },
+  duelSideRightCompact: {
+    paddingLeft: 8,
+    paddingRight: 12,
   },
   duelTextCol: {
     flexShrink: 1,
@@ -475,12 +551,22 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
     color: colors.ink,
   },
+  duelLabelCompact: {
+    fontSize: 19,
+    lineHeight: 21,
+  },
   duelNote: {
     ...type.label,
-    fontSize: 12,
-    lineHeight: 14,
+    fontFamily: pirateTheme.fonts.hudBold,
+    fontSize: 12.5,
+    lineHeight: 14.5,
+    letterSpacing: 0.9,
     color: colors.ink,
-    opacity: 0.78,
+    opacity: 1,
+  },
+  duelNoteCompact: {
+    fontSize: 11.5,
+    lineHeight: 13.5,
   },
   duelShade: {
     ...StyleSheet.absoluteFill,
@@ -498,5 +584,8 @@ const styles = StyleSheet.create({
     ...type.button,
     fontSize: 18,
     color: colors.ivory,
+  },
+  duelBusyLabelCompact: {
+    fontSize: 16,
   },
 })

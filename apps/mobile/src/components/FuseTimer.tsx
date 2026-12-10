@@ -130,7 +130,7 @@ export function FuseTimer({
         </Animated.View>
         {!expired && !paused && trackWidth > 0 ? (
           <Animated.View style={[styles.spark, sparkStyle]}>
-            <Sprite name="fuseSpark" width={SPARK} fps={urgent ? 24 : 15} />
+            <Sprite name="fuseSpark" width={SPARK} fps={urgent ? 30 : totalMs <= 5000 ? 24 : 18} />
           </Animated.View>
         ) : null}
       </View>
@@ -138,7 +138,12 @@ export function FuseTimer({
         {expired ? (
           <Sprite name="kegBoom" width={KEG * 2} style={styles.boom} />
         ) : (
-          <Sprite name="keg" width={KEG} fps={urgent ? 16 : 8} playing={!paused} />
+          <Sprite
+            name="keg"
+            width={KEG}
+            fps={urgent ? 20 : totalMs <= 5000 ? 14 : 10}
+            playing={!paused}
+          />
         )}
       </View>
       <View style={[styles.secondsBox, urgent && styles.secondsBoxUrgent]}>
