@@ -4,19 +4,19 @@
 
 RugRush is a native Android crypto prediction arcade built for **Solana Mobile / Seeker** (`apps/mobile`) backed by an edge **Cloudflare Workers + Hono + D1 + KV** API (`apps/api`) and **CoinGecko Pro On-Chain** market telemetry.
 
-**Call PUMP or DUMP on a trending Solana token, stake 0.05 Devnet SOL from your wallet, and get paid on-chain 60 seconds later.**
+**Call PUMP or DUMP on a trending Solana token, stake 0.05 Devnet SOL from your wallet, and get paid on-chain 5, 15 or 30 seconds later.**
 
 **Download the APK:** <https://github.com/musashi0x/rugrush/releases/latest> (published with the first release) · built for the *Long Tail: Seeker Mobile Apps with CoinGecko Data* hackathon
 
 | Blind Chart Arcade | Blitz: the wanted poster | Blitz: a live round | Settlement |
 |---|---|---|---|
-| ![Arcade: thirty candles and a fogged candle 31](docs/screenshots/arcade.png) | ![Blitz poster with CoinGecko on-chain data](docs/screenshots/blitz-poster.png) | ![A live 60-second Blitz round](docs/screenshots/blitz-round.png) | ![Settlement scroll with the payout confirmed on Devnet](docs/screenshots/settlement.png) |
+| ![Arcade: thirty candles and a fogged candle 31](docs/screenshots/arcade.png) | ![Blitz poster with CoinGecko on-chain data](docs/screenshots/blitz-poster.png) | ![A live Blitz round](docs/screenshots/blitz-round.png) | ![Settlement scroll with the payout confirmed on Devnet](docs/screenshots/settlement.png) |
 
 ### Try it in two minutes (judges)
 
 1. Install the APK on an Android phone or emulator. On a Seeker, sign-in goes through Seeker Connect; anywhere else install any Mobile Wallet Adapter wallet set to **Devnet** (on an emulator, the Solana Mobile *Fake Wallet*).
 2. **Arcade needs nothing:** open the app and call candle 31. No wallet, no SOL.
-3. **Blitz needs 0.05 Devnet SOL per round:** tap *Crew*, connect, copy your address into <https://faucet.solana.com>, then swipe a poster. The result and the payout arrive after 60 seconds.
+3. **Blitz needs 0.05 Devnet SOL per round:** tap *Crew*, connect, copy your address into <https://faucet.solana.com>, pick a 5s, 15s or 30s round and swipe a poster. The result and the payout arrive when the round ends.
 
 ### Built during Long Tail
 
@@ -46,11 +46,11 @@ RugRush is an anime pirate crypto prediction arcade built for **Solana Mobile / 
 
 > Editable diagram source: [`docs/diagrams/how-to-play.excalidraw`](docs/diagrams/how-to-play.excalidraw)
 
-### Mode A — Live 60s Blitz (`BlitzScreen`)
+### Mode A — Live Blitz: 5s, 15s or 30s (`BlitzScreen`)
 - Swipe a wanted-poster token card **RIGHT (`PUMP`)** or **LEFT (`DUMP`)** (or tap quick action buttons) to stake **0.05 SOL** (`50_000_000` lamports) on Solana Devnet via Mobile Wallet Adapter (MWA).
 - Tap **Spyglass X-Ray** before swiping to inspect CoinGecko on-chain rug-safety telemetry: live USD price, 5m `%` change, pool liquidity, 5m buys vs. sells, Top-10 holder concentration, and Solana Mint / Freeze authority revocation badges.
 - **Shake-to-Skip**: Shake the phone to cycle to the next trending token without placing a wager.
-- Watch the live sparkline chart update every **3s** during the 60-second countdown (synced to server time) with final-5s heartbeat haptics.
+- Watch the live sparkline chart update every **3s** during the 5s / 15s / 30s countdown you picked (synced to server time) with final-5s heartbeat haptics.
 - When time runs out, the server settles automatically against live CoinGecko spot pricing — no extra tap needed. Pending wagers survive network drops or app restarts via `expo-secure-store`, so a confirmed stake is never lost.
 
 <table>

@@ -374,7 +374,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           {IS_DEV_BUILD ? (
             <SettingRow
               title="Practice Blitz (0 SOL)"
-              detail="Play 15s–60s Blitz rounds locally without Devnet SOL or wallet signing."
+              detail="Play 5s–30s Blitz rounds locally without Devnet SOL or wallet signing."
               trailing={
                 <Switch
                   value={practiceBlitzEnabled}

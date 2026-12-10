@@ -57,6 +57,10 @@ import {
 } from '../hooks/useMwaAuth';
 import { useShakeToSkip } from '../hooks/useShakeToSkip';
 import { SOLANA_CONSTANTS } from '../config/env';
+import {
+  BLITZ_DURATION_OPTIONS,
+  DEFAULT_BLITZ_DURATION_SECONDS,
+} from '../config/blitzDurations';
 import { ApiError, apiClient } from '../services/apiClient';
 import {
   clearStoredRound,
@@ -85,8 +89,6 @@ import type {
   Direction,
 } from '../types/api';
 
-export const BLITZ_DURATION_OPTIONS: readonly BlitzDurationSeconds[] = [3, 5, 15];
-const DEFAULT_BLITZ_DURATION_SECONDS: BlitzDurationSeconds = 3;
 
 /** When a round opened, on the server clock (rounds run a fixed length up to `expires_at`). */
 function roundStartAt(expiresAt: number, durationSeconds: number): number {
