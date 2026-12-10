@@ -4,7 +4,7 @@
 
 RugRush is a native Android crypto prediction arcade built for **Solana Mobile / Seeker** (`apps/mobile`) backed by an edge **Cloudflare Workers + Hono + D1 + KV** API (`apps/api`) and **CoinGecko Pro On-Chain** market telemetry.
 
-**Call PUMP or DUMP on a trending Solana token, stake 0.05 Devnet SOL from your wallet, and get paid on-chain 5, 15 or 30 seconds later.**
+**Buy a stack of Blitz tickets with one wallet approval (0.0025 Devnet SOL each), call PUMP or DUMP on a trending Solana token with a swipe, and get paid on-chain 5, 15 or 30 seconds later.**
 
 **Download the APK:** <https://github.com/musashi0x/rugrush/releases/latest> (published with the first release) · built for the *Long Tail: Seeker Mobile Apps with CoinGecko Data* hackathon
 
@@ -16,7 +16,7 @@ RugRush is a native Android crypto prediction arcade built for **Solana Mobile /
 
 1. Install the APK on an Android phone or emulator. On a Seeker, sign-in goes through Seeker Connect; anywhere else install any Mobile Wallet Adapter wallet set to **Devnet** (on an emulator, the Solana Mobile *Fake Wallet*).
 2. **Arcade needs nothing:** open the app and call candle 31. No wallet, no SOL.
-3. **Blitz needs 0.05 Devnet SOL per round:** tap *Crew*, connect, copy your address into <https://faucet.solana.com>, pick a 5s, 15s or 30s round and swipe a poster. The result and the payout arrive when the round ends.
+3. **Blitz runs on tickets (0.0025 Devnet SOL each):** tap *Crew*, connect, and copy your address into <https://faucet.solana.com>. Open *Blitz*, tap the ticket counter (🎟) in the header and buy a stack: that purchase is the only wallet approval. Then pick a 5s, 15s or 30s round and swipe posters; every call spends one ticket and never opens the wallet. A win pays 0.00475 SOL to your wallet when the round ends, a flat price returns the ticket, and unspent tickets cash out at full price from the same sheet.
 
 ### Built during Long Tail
 
@@ -47,30 +47,32 @@ RugRush is an anime pirate crypto prediction arcade built for **Solana Mobile / 
 > Editable diagram source: [`docs/diagrams/how-to-play.excalidraw`](docs/diagrams/how-to-play.excalidraw)
 
 ### Mode A — Live Blitz: 5s, 15s or 30s (`BlitzScreen`)
-- Swipe a wanted-poster token card **RIGHT (`PUMP`)** or **LEFT (`DUMP`)** (or tap quick action buttons) to stake **0.05 SOL** (`50_000_000` lamports) on Solana Devnet via Mobile Wallet Adapter (MWA).
+- Buy **Blitz tickets** first: any number from 1 to 1000 at **0.0025 SOL** (`2_500_000` lamports) each, paid in **one** Solana Devnet transaction signed through Seeker Connect or Mobile Wallet Adapter (MWA). Tap the 🎟 counter in the header to open the ticket sheet.
+- Swipe a wanted-poster token card **RIGHT (`PUMP`)** or **LEFT (`DUMP`)** (or tap the quick action buttons) to spend **one ticket** on a call. No wallet prompt, no waiting for a confirmation: the round starts as soon as the server locks the entry price.
 - Tap **Spyglass X-Ray** before swiping to inspect CoinGecko on-chain rug-safety telemetry: live USD price, 5m `%` change, pool liquidity, 5m buys vs. sells, Top-10 holder concentration, and Solana Mint / Freeze authority revocation badges.
-- **Shake-to-Skip**: Shake the phone to cycle to the next trending token without placing a wager.
+- **Shake-to-Skip**: Shake the phone to cycle to the next trending token without spending a ticket.
 - Watch the live sparkline chart update every **3s** during the 5s / 15s / 30s countdown you picked (synced to server time) with final-5s heartbeat haptics.
-- When time runs out, the server settles automatically against live CoinGecko spot pricing — no extra tap needed. Pending wagers survive network drops or app restarts via `expo-secure-store`, so a confirmed stake is never lost.
+- When time runs out, the server settles automatically against live CoinGecko spot pricing — no extra tap needed. A purchase or a call whose answer was lost (network drop, app killed while the wallet was open) is saved in `expo-secure-store` and finished on the next launch, so paid tickets are never lost.
+- **Cash out** any time: the ticket sheet returns every unspent ticket at the price paid, in one transfer from the vault to your wallet.
 
 <table>
   <tr>
     <td align="center" width="33%">
       <img src="apps/mobile/assets/art/modal-win.png" alt="Blitz Win Treasure Chest" width="240" /><br />
       <strong>WIN</strong><br />
-      Vault auto-sends <strong>0.095 SOL</strong><br />
+      Vault auto-sends <strong>0.00475 SOL</strong> (1.9×)<br />
       + <code>100 × multiplier</code> pts &amp; streak +1
     </td>
     <td align="center" width="33%">
       <img src="apps/mobile/assets/art/modal-tie.png" alt="Blitz Tie Horizon" width="240" /><br />
       <strong>TIE</strong><br />
-      Vault refunds <strong>0.05 SOL</strong><br />
+      Ticket returns to your stack<br />
       Streak stays unchanged
     </td>
     <td align="center" width="33%">
       <img src="apps/mobile/assets/art/modal-loss.png" alt="Blitz Loss Shipwreck" width="240" /><br />
       <strong>LOSS</strong><br />
-      Round forfeited<br />
+      Ticket spent<br />
       Streak resets to <code>0</code>
     </td>
   </tr>
@@ -95,7 +97,7 @@ RugRush is an anime pirate crypto prediction arcade built for **Solana Mobile / 
 
 This monorepo is split into two packages:
 - **`apps/mobile`** — Native Android / Solana Seeker app (Expo React Native + TypeScript) handling swipe physics, haptics, shake-to-skip, and MWA wallet signing.
-- **`apps/api`** — Cloudflare Workers + Hono backend acting as the fair referee: serves cached CoinGecko market data, enforces round timers, settles wagers automatically via Durable Objects, triggers Solana Vault payouts, and sends Expo push alerts.
+- **`apps/api`** — Cloudflare Workers + Hono backend acting as the fair referee: serves cached CoinGecko market data, enforces round timers, sells and refunds Blitz tickets, settles rounds automatically via Durable Objects, triggers Solana Vault payouts, and sends Expo push alerts.
 
 ---
 
@@ -158,28 +160,33 @@ Mounted on **`BlitzScreen`**, **`ArcadeScreen`**, and inside the **Spyglass X-Ra
   - `POST /api/auth/verify` checks the signed message with `verifySignIn` from `@solana/wallet-standard-util`: the signature, that the message is the one this server issued (domain `SIWS_DOMAIN`, nonce, statement), and that it has not expired. The nonce is consumed and an `HS256` JWT is returned and kept in `expo-secure-store`.
   - The wallet step has a 90s timeout and a cancel link, so an unanswered prompt cannot hang the sign-in.
 - **Seeker Connect on a Seeker, Mobile Wallet Adapter everywhere else (`services/wallet/transport.ts`)**:
-  - At start the app asks `SeekerConnect.walletAvailability()`. On a certified device (`'certified'`) sign-in, message signing and wager signing go through the **Seeker Connect** native SDK and the sign-in screen shows the official `SeekerConnectButton`; on any other device, or if the check fails, the same calls go through **MWA**. Both sit behind one `WalletTransport` interface, so the game code does not know which one it is talking to.
-  - **The authorization is remembered**: the wallet's `auth_token` is stored in `expo-secure-store` and reused, so a wager opens straight on *Sign → Send* with no second authorize prompt. If the wallet comes back with a different account than the one signed in, the wager is refused before anything is signed.
+  - At start the app asks `SeekerConnect.walletAvailability()`. On a certified device (`'certified'`) sign-in, message signing and ticket purchases go through the **Seeker Connect** native SDK and the sign-in screen shows the official `SeekerConnectButton`; on any other device, or if the check fails, the same calls go through **MWA**. Both sit behind one `WalletTransport` interface, so the game code does not know which one it is talking to.
+  - **The authorization is remembered**: the wallet's `auth_token` is stored in `expo-secure-store` and reused, so a ticket purchase opens straight on *Sign → Send* with no second authorize prompt. If the wallet comes back with a different account than the one signed in, the purchase is refused before anything is signed.
 - **`.skr` names (`services/skrName.ts`)**: at sign-in the server resolves the wallet's primary `.skr` name with `@solana-mobile/skr-domain` (cached `6h` in KV, 2s budget so a slow RPC never delays sign-in). It is shown as the player's name on the Crew poster and the bounty board, with the wallet address still printed underneath: a name is a label, not proof of who someone is.
-- **On-Chain Devnet Wager & SPL Memo (`useBlitzBet.ts`, `services/solana.ts`)**:
-  - Builds a Solana transaction containing `SystemProgram.transfer` (`50_000_000` lamports = `0.05 SOL` to `VAULT_PUBLIC_KEY`) + an SPL Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) instruction with UTF-8 payload `` `blitz:${token_address}:${direction}` ``.
-  - Signs & broadcasts via MWA `signAndSendTransactions`, stores the signature in `expo-secure-store`, waits for confirmation by **HTTP polling** `getSignatureStatuses` (no WebSocket), then `POST /api/blitz/bet` verifies the confirmed transaction on Devnet RPC (`getParsedTransaction` with `maxSupportedTransactionVersion: 0`).
-  - `POST /api/blitz/bet` is **idempotent** on `bet_tx_sig`: a retry from the same wallet returns the existing bet (`200`, `replayed: true`); the same signature from another wallet is rejected (`409`).
+- **Blitz tickets: one signed purchase, many calls (`useBlitzTickets.ts`, `useBlitzBet.ts`, `routes/tickets.ts`, `services/tickets.ts`)**:
+  - **Why tickets**: signing every call meant a wallet prompt plus three network waits per round. A ticket stack keeps the wallet where it matters (sign-in and the purchase) and makes a call as fast as a swipe.
+  - **The purchase** is one transaction built in the app and sent through the wallet's `signAndSendTransactions`: `SystemProgram.transfer` of `N × 2_500_000` lamports to `VAULT_PUBLIC_KEY` plus an SPL Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) with the UTF-8 payload `` `blitz-tickets:${N}` `` (`N` from 1 to 1000). The app waits for confirmation by **HTTP polling** `getSignatureStatuses` (no WebSocket), then `POST /api/blitz/tickets/purchase` reads the confirmed transaction from Devnet RPC and credits `N` tickets only if it holds exactly that transfer and that memo.
+  - **A purchase is credited once**: the call is idempotent on the transaction signature (a retry returns the balance with `credited: 0`), and a signature already used as a wager, or by another wallet, is refused with `409`.
+  - **A paid purchase is never lost**: the app saves the purchase before the wallet opens and adds the signature as soon as the wallet returns it. If the answer never arrives, the next launch finishes it, and *Restore purchases* finds `blitz-tickets:` memos in the wallet's own history.
+  - **A call** is `POST /api/blitz/bet` with a `client_bet_id` (a UUID naming one swipe): the server takes one ticket and opens the round in a single D1 transaction, so two fast swipes can never spend the last ticket twice, and a repeated request returns the round it already opened. One ticket round runs per wallet at a time.
+  - **Outcomes**: a win pays `4_750_000` lamports (1.9×) from the vault with the memo `` `blitz-win:${bet_id}` ``; a flat price puts the ticket back in the stack with no transaction; a miss spends it.
+  - **Cash-out**: `POST /api/blitz/tickets/refund` sets the stack to zero and sends every unspent ticket back at `2_500_000` lamports each in one vault transfer with the memo `` `blitz-refund:${refund_id}` ``, signed and stored before it is broadcast, like a payout.
+  - **Wagers signed with the first APK still work**: `POST /api/blitz/bet` keeps accepting the earlier `0.05 SOL` transfer (`bet_tx_sig`, memo `` `blitz:${token_address}:${direction}` ``) with its `0.095 SOL` win and `0.05 SOL` tie refund, so an older install is not broken by the server update.
 - **Automated Vault Settlement (`routes/blitz.ts`, `index.ts`)**:
   - Each bet schedules a `BetSettler` Durable Object alarm for its `expires_at`, so settlement happens within a few seconds of expiry even if the app is closed. `POST /api/blitz/settle/:betId` returns the stored result (or `409` with `expires_at` / `server_time` while the round is still running).
   - **Exactly-once payout**: the payout transaction is signed, then its signature, raw bytes and `lastValidBlockHeight` are written to D1 together with the outcome in a single `UPDATE … WHERE status = 'ACTIVE'`, and only then broadcast. A crash or RPC timeout after that point re-broadcasts the *same* signed bytes; a new transaction is signed only once the first one has provably expired or failed.
-  - The cron trigger (`* * * * *`) is the fallback: it settles anything the alarm missed, reconciles `SENT` payouts to `CONFIRMED`, and purges expired nonces.
+  - The cron trigger (`* * * * *`) is the fallback: it settles anything the alarm missed, reconciles `SENT` payouts and ticket cash-outs to `CONFIRMED`, and purges expired nonces.
 - **Seeker Genesis Token (SGT / SKR) Perks**:
   - Backend inspects both `TOKEN_PROGRAM_ID` (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`) and `TOKEN_2022_PROGRAM_ID` (`TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`) including `tokenGroupMember` extensions.
   - Grants **2x bounty points** across Blitz & Arcade. (Unlimited **Spyglass X-Ray** token security scans are available to every connected wallet.)
   - **One token, one player (`services/seekerClaims.ts`, table `sgt_claims`)**: each Genesis Token mint is recorded against the first wallet that signs in holding it, so passing one token between wallets does not multiply the perk. The check reads mainnet through `SGT_RPC_URL`; without it no perk is granted on-chain.
   - Includes a **Devnet SGT Debug Override** switch on `ConnectScreen` backed by `POST /api/auth/debug-sgt` (strictly disabled with `403` when `ENVIRONMENT === 'production'`).
 - **Your data, deletable (`ConnectScreen` → *Delete my data*)**:
-  - `DELETE /api/auth/account` removes the wallet's rows from `users`, `blitz_bets`, `arcade_rounds` and `sgt_claims` in one D1 transaction, clears the cached board, and signs the player out. It answers `409` while a round is `ACTIVE` or a payout is still `SENT`.
-  - Only the signatures of the deleted wagers are kept (`spent_wager_sigs`, no wallet or outcome beside them), because `bet_tx_sig` uniqueness is what stops a settled wager from being registered and paid again.
+  - `DELETE /api/auth/account` removes the wallet's rows from `users`, `blitz_bets`, `arcade_rounds` and `sgt_claims` in one D1 transaction, clears the cached board, and signs the player out. It answers `409` while a round is `ACTIVE`, a payout is still `SENT`, the wallet still holds tickets, or a cash-out has not confirmed: cash out first, then delete.
+  - Only the signatures of the deleted wagers and ticket purchases are kept (`spent_wager_sigs`, no wallet or outcome beside them), because signature uniqueness is what stops a settled wager from being paid again and a purchase from being credited twice.
   - The Worker serves the public pages a store listing needs: `/` (landing), `/privacy` (exactly what is stored and how to delete it) and `/terms`. The support link on them comes from the optional `SUPPORT_CONTACT` variable.
 - **Devnet Balance & Faucet**:
-  - `ConnectScreen` and the Blitz header show the wallet's Devnet SOL balance. `requestAirdrop` on the public RPC is almost always rate-limited, so the app links to the official faucet (`https://faucet.solana.com`) instead, and Blitz offers the same link when the balance cannot cover a wager.
+  - `ConnectScreen` and the Blitz header show the wallet's Devnet SOL balance. `requestAirdrop` on the public RPC is almost always rate-limited, so the app links to the official faucet (`https://faucet.solana.com`) instead, and the ticket sheet offers the same link when the balance cannot cover one ticket.
 - **Native Feedback & Push Notifications**:
   - **Differentiated Haptics** (`expo-haptics`): medium impact when crossing the swipe threshold, heavy heartbeat every second during the final 5s of Blitz, and success/warning/error notification feedback on settlement/reveal.
   - **Shake-to-Skip** (`useShakeToSkip.ts`): `expo-sensors` accelerometer listener with `1.75g` X/Y magnitude / `1.25g` delta threshold and `1000ms` debounce.
@@ -254,7 +261,7 @@ EXPO_PUBLIC_SOLANA_RPC_URL=https://api.devnet.solana.com
 EXPO_PUBLIC_VAULT_PUBLIC_KEY=your_devnet_vault_public_key
 ```
 
-`EXPO_PUBLIC_VAULT_PUBLIC_KEY` has no default: without it the app refuses to build a wager instead of sending SOL to a placeholder address. (The phone talks to the public Devnet RPC directly, which is fine — the `403` above only affects Workers.)
+`EXPO_PUBLIC_VAULT_PUBLIC_KEY` has no default: without it the app refuses to sell tickets instead of sending SOL to a placeholder address. (The phone talks to the public Devnet RPC directly, which is fine — the `403` above only affects Workers.)
 
 Start the Metro bundler when developing with Expo:
 
@@ -272,6 +279,14 @@ npm run dev:mobile
 cd apps/api && npm test
 cd apps/api && npx tsc --noEmit && npx wrangler d1 migrations apply rugrush-db --local && npx wrangler deploy --dry-run --outdir dist
 ```
+
+**Rolling out Blitz tickets to a deployed server.** Order matters:
+
+1. Apply the migration that adds the ticket tables: `cd apps/api && npx wrangler d1 migrations apply rugrush-db --remote` (`0006_blitz_tickets.sql`).
+2. Deploy the Worker. It answers both kinds of call, so the first APK (a `0.05 SOL` transfer per round) keeps working.
+3. Only then ship the ticket APK. Before any purchase the app asks `GET /api/blitz/vault` whether the server sells tickets at the price it expects; against an older server it refuses and nothing leaves the wallet.
+
+Wins and cash-outs are paid from the vault, so keep it funded: a transfer the vault cannot cover waits in the queue until it is topped up.
 
 ### 2. Mobile Typecheck, Lint & Unit Tests
 
@@ -316,7 +331,7 @@ adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 Verify end-to-end on device:
 1. **Connect tab (`Crew`)**: Connect Wallet via MWA SIWS, toggle **Devnet SGT Debug Override**, check the Devnet balance, and fund the wallet through **Open Solana Faucet** if it is empty.
 2. **Arcade tab (`Arcade`)**: Predict Candle 31 within the 10-second timer, verify the wanted-poster identity & `%` delta reveal, and test MWA-signed leaderboard reconciliation for guest rounds.
-3. **Blitz tab (`Blitz`)**: Open the **Spyglass X-Ray** drawer (available once your wallet is connected), test shake-to-skip, swipe **PUMP** / **DUMP** to send the `0.05 SOL` + SPL Memo Devnet wager (in Fake Wallet: **Authorize**, then **Send transaction to cluster**), observe 3s sparkline updates + final-5s heartbeat haptics, and verify automated Vault settlement (`0.095 SOL` win / `0.05 SOL` tie refund) ending in *Payout confirmed on Devnet*.
+3. **Blitz tab (`Blitz`)**: Tap the 🎟 counter, pick a quantity and buy tickets: the single `N × 0.0025 SOL` + SPL Memo Devnet transaction (in Fake Wallet: **Authorize**, then **Send transaction to cluster**). Open the **Spyglass X-Ray** drawer, test shake-to-skip, then swipe **PUMP** / **DUMP**: the round starts with no wallet prompt and the counter drops by one. Observe 3s sparkline updates + final-5s heartbeat haptics, and verify settlement (`0.00475 SOL` win ending in *Payout confirmed on Devnet*, ticket returned on a tie, ticket spent on a miss). Finish with **Cash out** in the ticket sheet and check the refund arrives in the wallet.
 4. **Bounties tab (`Bounties`)**: Confirm Top-50 ranking, Seeker `SGT 2X` badge, and pinned caller rank card.
 
 Fake Wallet notes:
@@ -333,4 +348,5 @@ Fake Wallet notes:
 - **Push notifications** need Firebase credentials (`google-services.json`); without them registration is skipped and the rest of the app is unaffected.
 - **Seeker Connect has not run on a physical Seeker.** The path is covered by unit tests and the native module builds, but the only devices used so far were emulators, where the app correctly falls back to Mobile Wallet Adapter.
 - **A transferred Genesis Token gives nobody the perk.** The token stays claimed by the first wallet that presented it, so its new owner does not get the 2x multiplier, and the first wallet loses it at its next sign-in because it no longer holds the token.
-- **Devnet only.** Wagers and payouts use Devnet SOL, which has no monetary value.
+- **Devnet only.** Ticket purchases, payouts and cash-outs use Devnet SOL, which has no monetary value.
+- **Tickets live on the server.** The purchase, every payout and every cash-out are Solana transactions anyone can check by their memo, but the ticket count itself is a number in the game's database, not an on-chain token. The vault has to hold enough SOL to pay wins and cash-outs.

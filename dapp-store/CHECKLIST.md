@@ -32,7 +32,7 @@ What is ready in this repository, and what only the publisher can do.
 
 Two points are not settled by the public guidelines. Ask in the Solana Mobile Discord (dApp Store channel) first, so the review does not bounce on them:
 
-- **Is a Devnet-only app accepted?** RugRush wagers and pays out Devnet SOL only.
+- **Is a Devnet-only app accepted?** RugRush sells tickets and pays out in Devnet SOL only.
 - **Is a wagering game allowed** when the stake has no monetary value? If real-value wagering is ever added, the gambling rules of the publisher policy and local law apply.
 
 ## Later

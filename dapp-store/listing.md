@@ -24,7 +24,7 @@ Replace it everywhere below once the API is deployed, then run `python3 dapp-sto
 
 RugRush is a fast prediction game for people who watch Solana tokens move.
 
-**Blitz.** A trending token comes up as a wanted poster: live price, 5-minute change, liquidity, buys against sells, top-holder share, and whether mint and freeze authority are revoked. Swipe right for PUMP or left for DUMP, approve a 0.05 SOL wager in your wallet, and ride out a 60-second round on a live price line. Call it right and the vault pays 0.095 SOL straight to your wallet; a flat price refunds you. Shake the phone to skip a token you don't trust.
+**Blitz.** A trending token comes up as a wanted poster: live price, 5-minute change, liquidity, buys against sells, top-holder share, and whether mint and freeze authority are revoked. Buy a stack of tickets with one wallet approval (0.0025 SOL each), then swipe right for PUMP or left for DUMP: each call spends a ticket, never opens your wallet again, and runs 5, 15 or 30 seconds on a live price line. Call it right and the vault pays 0.00475 SOL straight to your wallet; a flat price gives the ticket back. Shake the phone to skip a token you don't trust, and cash out unspent tickets at full price whenever you like.
 
 **Blind Chart Arcade.** Thirty anonymous candles, ten seconds, one question: does candle 31 close higher or lower? The token stays hidden until you call it. No wallet needed to start; sign in to put your run on the board.
 
@@ -35,7 +35,7 @@ RugRush is a fast prediction game for people who watch Solana tokens move.
 - Seeker Genesis Token holders earn double bounty points.
 - Your .skr name is your name on the board.
 
-**Honest about the data.** All market data is CoinGecko on-chain data. The game runs on Solana Devnet: Devnet SOL has no monetary value, and nothing in RugRush can be bought, sold or cashed out. Your wallet key never leaves your wallet app, and you can delete everything RugRush stores about you from the Crew screen.
+**Honest about the data.** All market data is CoinGecko on-chain data. The game runs on Solana Devnet: Devnet SOL has no monetary value. Tickets are bought, paid out and refunded in Devnet SOL only, and nothing in RugRush can be exchanged for real money. Your wallet key never leaves your wallet app, and you can delete everything RugRush stores about you from the Crew screen.
 
 ## What's new
 
