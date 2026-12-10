@@ -14,6 +14,10 @@ import type {
   BlitzBetResponse,
   BlitzFeedResponse,
   BlitzPriceResponse,
+  BlitzTicketBetRequest,
+  BlitzTicketPurchaseResponse,
+  BlitzTicketRefund,
+  BlitzTicketsResponse,
   BlitzVaultResponse,
   BlitzSettleRequest,
   BlitzSettleResponse,
@@ -329,6 +333,46 @@ export class RugRushApiClient {
       body: payload,
       signal: options?.signal,
       timeoutMs: options?.timeoutMs,
+    });
+  }
+
+  /** Bets one ticket: no transaction, so the round starts as soon as the server answers. */
+  public placeBlitzTicketBet(
+    payload: BlitzTicketBetRequest,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<BlitzBetResponse> {
+    return this.request<BlitzBetResponse>('/api/blitz/bet', {
+      method: 'POST',
+      body: payload,
+      signal: options?.signal,
+      timeoutMs: options?.timeoutMs,
+    });
+  }
+
+  public getBlitzTickets(): Promise<BlitzTicketsResponse> {
+    return this.request<BlitzTicketsResponse>('/api/blitz/tickets', {
+      method: 'GET',
+    });
+  }
+
+  /** Credits the tickets a confirmed transfer paid for. Safe to repeat for the same signature. */
+  public purchaseBlitzTickets(
+    txSig: string,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<BlitzTicketPurchaseResponse> {
+    return this.request<BlitzTicketPurchaseResponse>('/api/blitz/tickets/purchase', {
+      method: 'POST',
+      body: { tx_sig: txSig },
+      signal: options?.signal,
+      timeoutMs: options?.timeoutMs,
+    });
+  }
+
+  /** Cashes out every unspent ticket to the signed-in wallet. */
+  public refundBlitzTickets(): Promise<BlitzTicketRefund> {
+    return this.request<BlitzTicketRefund>('/api/blitz/tickets/refund', {
+      method: 'POST',
+      body: {},
     });
   }
 

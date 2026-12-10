@@ -134,6 +134,41 @@ export interface BlitzVaultResponse {
   /** True when the server can sign payouts from that address. */
   payouts_ready: boolean;
   issue: BlitzVaultIssue | null;
+  /** Price of one Blitz ticket in lamports. Missing on a server that does not sell tickets yet. */
+  ticket_lamports?: number;
+}
+
+/** A cash-out of unspent tickets. SENT: signed and on its way. CONFIRMED: landed on-chain. */
+export interface BlitzTicketRefund {
+  refund_id: string;
+  tickets: number;
+  lamports: number;
+  payout_tx_sig: string | null;
+  payout_state: 'SENT' | 'CONFIRMED';
+}
+
+export interface BlitzTicketsResponse {
+  tickets: number;
+  pending_refund: BlitzTicketRefund | null;
+}
+
+export interface BlitzTicketPurchaseResponse {
+  /** Balance after this call. */
+  tickets: number;
+  /** Tickets this call added: 0 when the transaction was already credited. */
+  credited: number;
+}
+
+/** A bet paid with a ticket: `client_bet_id` names one swipe and makes the call idempotent. */
+export interface BlitzTicketBetRequest {
+  token_address: string;
+  token_symbol: string;
+  direction: Direction;
+  client_bet_id: string;
+  duration_seconds?: BlitzDurationSeconds;
+  debug_sgt?: boolean;
+  /** Only look the swipe's bet up; never create one. */
+  recover_only?: boolean;
 }
 
 export interface BlitzPriceResponse {
@@ -163,6 +198,8 @@ export interface BlitzBetResponse {
   /** Present when the same wager signature was already registered (lost-response retry). */
   replayed?: boolean;
   status?: BlitzStatus;
+  /** Ticket bets only: the balance after this bet. */
+  tickets_left?: number;
 }
 
 export interface BlitzSettleRequest {
@@ -179,6 +216,12 @@ export interface BlitzSettleResponse {
   exit_price: number;
   payout_tx_sig: string | null;
   payout_state: PayoutState;
+  /** What the vault owes for this bet, in lamports; null when nothing is paid on-chain. */
+  payout_lamports?: number | null;
+  /** 2_500_000 for a ticket bet, 50_000_000 for a signed wager from the first release. */
+  stake_lamports?: number;
+  /** Ticket bets only: the balance after settlement (a tie returns the ticket). */
+  tickets?: number | null;
   points_awarded: number;
   rug_hunter_bonus?: boolean;
   current_streak: number;

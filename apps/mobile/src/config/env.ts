@@ -29,6 +29,12 @@ export const SOLANA_CONSTANTS = {
   BLITZ_TIE_REFUND_LAMPORTS: 50_000_000,
   /** Wager plus a margin for the transaction fee. */
   BLITZ_MIN_BALANCE_LAMPORTS: 50_010_000,
+  /** Blitz tickets: bought with one signed transfer, spent one per bet with no wallet prompt. */
+  BLITZ_TICKET_LAMPORTS: 2_500_000,
+  BLITZ_TICKET_WIN_PAYOUT_LAMPORTS: 4_750_000,
+  BLITZ_MAX_TICKETS_PER_PURCHASE: 1000,
+  /** Kept back for the purchase transaction's network fee. */
+  BLITZ_PURCHASE_FEE_BUFFER_LAMPORTS: 10_000,
   MWA_CHAIN: 'solana:devnet' as const,
 } as const;
 

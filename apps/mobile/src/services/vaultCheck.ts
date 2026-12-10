@@ -15,6 +15,10 @@ export class VaultUnavailableError extends Error {
 export async function assertVaultReady(
   fetchStatus: () => Promise<BlitzVaultResponse>,
   expectedVault: string,
+  options?: {
+    /** For a ticket purchase: the price this build pays per ticket, which the server must share. */
+    ticketLamports?: number;
+  },
 ): Promise<void> {
   let status: BlitzVaultResponse;
   try {
@@ -33,6 +37,11 @@ export async function assertVaultReady(
   if (!status.payouts_ready) {
     throw new VaultUnavailableError(
       'Prize payouts are paused while the vault is being fixed. Nothing was sent.',
+    );
+  }
+  if (options?.ticketLamports !== undefined && status.ticket_lamports !== options.ticketLamports) {
+    throw new VaultUnavailableError(
+      'The RugRush server is not ready for tickets yet. Nothing was sent — try again later.',
     );
   }
 }
