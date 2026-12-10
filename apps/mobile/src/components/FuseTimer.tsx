@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   StyleSheet,
-  Text,
   View,
   type LayoutChangeEvent,
   type StyleProp,
@@ -11,7 +10,9 @@ import Animated, {
   Easing,
   cancelAnimation,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 import ropeBurnt from '../../assets/art/rope-burnt.png';
@@ -44,8 +45,10 @@ export interface FuseTimerProps {
  */
 export function FuseTimer({ deadlineAt, totalMs, secondsLeft, style }: FuseTimerProps) {
   const [trackWidth, setTrackWidth] = useState(0);
+  const reducedMotion = useReducedMotion();
   // 0 = just lit, 1 = at the keg
   const burnt = useSharedValue(0);
+  const secondsScale = useSharedValue(1);
   const urgent = secondsLeft > 0 && secondsLeft <= 5;
   const expired = secondsLeft <= 0;
 
@@ -57,11 +60,27 @@ export function FuseTimer({ deadlineAt, totalMs, secondsLeft, style }: FuseTimer
     return () => cancelAnimation(burnt);
   }, [burnt, deadlineAt, totalMs]);
 
+  useEffect(() => {
+    if (!urgent || reducedMotion) {
+      secondsScale.set(1);
+      return;
+    }
+    secondsScale.set(
+      withSequence(
+        withTiming(1.24, { duration: 90, easing: Easing.out(Easing.quad) }),
+        withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) }),
+      ),
+    );
+  }, [reducedMotion, secondsLeft, secondsScale, urgent]);
+
   const onLayout = (event: LayoutChangeEvent) => setTrackWidth(event.nativeEvent.layout.width);
 
   const burntStyle = useAnimatedStyle(() => ({ width: burnt.value * trackWidth }));
   const sparkStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: burnt.value * trackWidth - SPARK / 2 }],
+  }));
+  const secondsAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: secondsScale.value }],
   }));
 
   return (
@@ -101,9 +120,11 @@ export function FuseTimer({ deadlineAt, totalMs, secondsLeft, style }: FuseTimer
           <Sprite name="keg" width={KEG} fps={urgent ? 16 : 8} />
         )}
       </View>
-      <Text style={[styles.seconds, urgent && styles.secondsUrgent]}>
-        {Math.max(0, secondsLeft)}
-      </Text>
+      <View style={[styles.secondsBox, urgent && styles.secondsBoxUrgent]}>
+        <Animated.Text style={[styles.seconds, urgent && styles.secondsUrgent, secondsAnimStyle]}>
+          {Math.max(0, secondsLeft)}s
+        </Animated.Text>
+      </View>
     </View>
   );
 }
@@ -149,9 +170,22 @@ const styles = StyleSheet.create({
     left: -KEG / 2,
     top: -KEG / 2,
   },
+  secondsBox: {
+    minWidth: 50,
+    alignItems: 'flex-end',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  secondsBoxUrgent: {
+    backgroundColor: 'rgba(255, 51, 88, 0.16)',
+    borderWidth: 1.5,
+    borderColor: colors.krakenCrimson,
+  },
   seconds: {
     ...type.figure,
-    minWidth: 40,
+    fontSize: 28,
+    lineHeight: 32,
     textAlign: 'right',
     color: colors.treasureGold,
   },

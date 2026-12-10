@@ -1,8 +1,10 @@
 export type Direction = 'PUMP' | 'DUMP';
 export type BlitzStatus = 'ACTIVE' | 'WON' | 'LOST' | 'TIE';
+export type BlitzDurationSeconds = 15 | 30 | 60;
 
 export interface UserProfile {
   wallet_address: string;
+  captain_name?: string | null;
   has_seeker_sgt: 0 | 1;
   current_streak: number;
   best_streak: number;
@@ -28,6 +30,7 @@ export interface BlitzToken {
 export interface LeaderboardEntry {
   rank: number;
   wallet_address: string;
+  captain_name?: string | null;
   has_seeker_sgt: 0 | 1;
   total_points: number;
   current_streak: number;
@@ -75,6 +78,14 @@ export interface DebugSgtResponse {
   user: UserProfile;
 }
 
+export interface ProfileUpdateRequest {
+  captain_name: string | null;
+}
+
+export interface ProfileUpdateResponse {
+  user: UserProfile;
+}
+
 export interface BlitzFeedResponse {
   updated_at: number;
   tokens: BlitzToken[];
@@ -91,6 +102,7 @@ export interface BlitzBetRequest {
   token_symbol: string;
   direction: Direction;
   bet_tx_sig: string;
+  duration_seconds?: BlitzDurationSeconds;
   debug_sgt?: boolean;
 }
 
@@ -99,6 +111,8 @@ export interface BlitzBetResponse {
   entry_price: number;
   /** Server timestamp (ms). Compare against serverNow(), not Date.now(). */
   expires_at: number;
+  duration_seconds?: BlitzDurationSeconds;
+  rug_hunter_bonus?: boolean;
   seeker_multiplier: 1 | 2;
   server_time: number;
   /** Present when the same wager signature was already registered (lost-response retry). */
@@ -121,6 +135,7 @@ export interface BlitzSettleResponse {
   payout_tx_sig: string | null;
   payout_state: PayoutState;
   points_awarded: number;
+  rug_hunter_bonus?: boolean;
   current_streak: number;
   best_streak: number;
   total_points: number;

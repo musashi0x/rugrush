@@ -53,7 +53,7 @@ leaderboardRoutes.get('/', optionalAuth, async (c) => {
 
   if (!cached) {
     const rows = await c.env.DB.prepare(
-      `SELECT wallet_address, has_seeker_sgt, total_points, current_streak, best_streak, wins, losses
+      `SELECT wallet_address, captain_name, has_seeker_sgt, total_points, current_streak, best_streak, wins, losses
        FROM users
        ORDER BY total_points DESC, best_streak DESC, created_at ASC
        LIMIT 50`
@@ -62,6 +62,7 @@ leaderboardRoutes.get('/', optionalAuth, async (c) => {
     const entries: LeaderboardEntry[] = (rows.results ?? []).map((row, idx) => ({
       rank: idx + 1,
       wallet_address: row.wallet_address,
+      captain_name: row.captain_name ?? null,
       has_seeker_sgt: row.has_seeker_sgt === 1 ? 1 : 0,
       total_points: Number(row.total_points ?? 0),
       current_streak: Number(row.current_streak ?? 0),
@@ -97,6 +98,7 @@ leaderboardRoutes.get('/', optionalAuth, async (c) => {
         callerRank = {
           rank,
           wallet_address: callerRow.wallet_address,
+          captain_name: callerRow.captain_name ?? null,
           has_seeker_sgt: callerRow.has_seeker_sgt === 1 ? 1 : 0,
           total_points: Number(callerRow.total_points ?? 0),
           current_streak: Number(callerRow.current_streak ?? 0),

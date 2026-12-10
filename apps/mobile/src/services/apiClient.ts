@@ -18,6 +18,7 @@ import type {
   LeaderboardResponse,
   LeaderboardSubmitRequest,
   LeaderboardSubmitResponse,
+  ProfileUpdateResponse,
   PushTokenResponse,
 } from '../types/api';
 
@@ -242,6 +243,13 @@ export class RugRushApiClient {
     return this.request<DebugSgtResponse>('/api/auth/debug-sgt', {
       method: 'POST',
       body: { enabled },
+    });
+  }
+
+  public updateProfile(captainName: string | null): Promise<ProfileUpdateResponse> {
+    return this.request<ProfileUpdateResponse>('/api/auth/profile', {
+      method: 'POST',
+      body: { captain_name: captainName },
     });
   }
 

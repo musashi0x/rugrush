@@ -17,13 +17,19 @@ import {
 } from '../services/blitzSession';
 import { TimeoutError, describeError, withTimeout } from '../services/errors';
 import { getConnection, waitForSignature } from '../services/solanaRpc';
-import type { BlitzBetResponse, BlitzToken, Direction } from '../types/api';
+import type {
+  BlitzBetResponse,
+  BlitzDurationSeconds,
+  BlitzToken,
+  Direction,
+} from '../types/api';
 
 export interface PlaceBlitzBetParams {
   token: BlitzToken;
   direction: Direction;
   walletAddress: string;
   mwaAuthToken?: string | null;
+  durationSeconds?: BlitzDurationSeconds;
   debugSgt?: boolean;
 }
 
@@ -134,6 +140,7 @@ export async function registerWagerWithRetry(
         token_symbol: wager.token.symbol,
         direction: wager.direction,
         bet_tx_sig: wager.txSignature,
+        duration_seconds: wager.durationSeconds,
         debug_sgt: options.debugSgt || undefined,
       });
     } catch (err) {
@@ -294,6 +301,7 @@ export function useBlitzBet(): UseBlitzBetReturn {
           walletAddress: params.walletAddress,
           direction: params.direction,
           token: params.token,
+          durationSeconds: params.durationSeconds,
           lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
           createdAt: Date.now(),
           lastError: null,

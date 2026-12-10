@@ -61,6 +61,7 @@ export interface UseMwaAuthReturn {
   isConnecting: boolean;
   connectPhase: ConnectPhase;
   isTogglingSgt: boolean;
+  isUpdatingProfile: boolean;
   hasSeekerSgt: boolean;
   debugSgtEnabled: boolean;
   /** Dev-only: allows playing full 60s Blitz rounds locally with 0 SOL and no wallet signing. */
@@ -81,6 +82,7 @@ export interface UseMwaAuthReturn {
     sessionId: string,
   ) => Promise<SignedLeaderboardPayload>;
   refreshProfile: (profile: UserProfile) => Promise<void>;
+  updateCaptainName: (captainName: string | null) => Promise<UserProfile | null>;
   signOut: () => Promise<void>;
   clearError: () => void;
 }
@@ -188,6 +190,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
   const [isRestoring, setIsRestoring] = useState<boolean>(true);
   const [connectPhase, setConnectPhase] = useState<ConnectPhase>('idle');
   const [isTogglingSgt, setIsTogglingSgt] = useState<boolean>(false);
+  const [isUpdatingProfile, setIsUpdatingProfile] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [solBalanceLamports, setSolBalanceLamports] = useState<number | null>(null);
   const [isRefreshingBalance, setIsRefreshingBalance] = useState<boolean>(false);
@@ -505,6 +508,26 @@ export function useMwaAuth(): UseMwaAuthReturn {
     await safeSetStore(USER_PROFILE_KEY, JSON.stringify(profile));
   }, []);
 
+  const updateCaptainName = useCallback(
+    async (captainName: string | null): Promise<UserProfile | null> => {
+      if (!token) return null;
+      setIsUpdatingProfile(true);
+      setError(null);
+      try {
+        const res = await apiClient.updateProfile(captainName);
+        setUser(res.user);
+        await safeSetStore(USER_PROFILE_KEY, JSON.stringify(res.user));
+        return res.user;
+      } catch (err) {
+        setError(describeError(err, 'Could not save your Captain name. Try again.'));
+        return null;
+      } finally {
+        setIsUpdatingProfile(false);
+      }
+    },
+    [token],
+  );
+
   const signOut = useCallback(async () => {
     setError(null);
     connectAttemptRef.current += 1;
@@ -529,6 +552,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
       isConnecting,
       connectPhase,
       isTogglingSgt,
+      isUpdatingProfile,
       hasSeekerSgt,
       debugSgtEnabled,
       practiceBlitzEnabled: IS_DEV_BUILD && practiceBlitzEnabled,
@@ -543,6 +567,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
       openFaucet,
       signLeaderboardSubmission,
       refreshProfile,
+      updateCaptainName,
       signOut,
       clearError,
     }),
@@ -558,6 +583,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
       isRefreshingBalance,
       isRestoring,
       isTogglingSgt,
+      isUpdatingProfile,
       mwaAuthToken,
       openFaucet,
       practiceBlitzEnabled,
@@ -569,6 +595,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
       toggleDebugSgt,
       togglePracticeBlitz,
       token,
+      updateCaptainName,
       user,
       walletAddress,
     ],

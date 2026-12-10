@@ -17,11 +17,13 @@ export function ScreenHeader({
   style?: StyleProp<ViewStyle>;
 }) {
   return (
-    <View style={[styles.header, style]}>
-      <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
-        {title}
-      </Text>
-      <View style={styles.headerRight}>{children}</View>
+    <View style={[styles.headerWrap, style]}>
+      <View style={styles.header}>
+        <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
+          {title}
+        </Text>
+        <View style={styles.headerRight}>{children}</View>
+      </View>
     </View>
   );
 }
@@ -90,13 +92,22 @@ export function LedgerRow({
 const LEADER = '. '.repeat(60);
 
 const styles = StyleSheet.create({
+  headerWrap: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(163, 184, 217, 0.16)',
+    backgroundColor: 'rgba(11, 26, 51, 0.55)',
+  },
   header: {
-    minHeight: 48,
+    minHeight: 50,
+    width: '100%',
+    maxWidth: 560,
+    alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 6,
+    gap: 10,
   },
   title: {
     ...type.title,
@@ -106,18 +117,29 @@ const styles = StyleSheet.create({
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
+    gap: 8,
+    flexShrink: 0,
   },
   stat: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(19, 39, 74, 0.85)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(163, 184, 217, 0.24)',
   },
   statValue: {
     ...type.value,
+    fontSize: 18,
+    lineHeight: 21,
   },
   statUnit: {
     ...type.label,
+    fontSize: 11,
+    lineHeight: 14,
     color: colors.slate,
     marginLeft: -1,
   },

@@ -1,20 +1,21 @@
-import React, { useState } from 'react';
-import {
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  type LayoutChangeEvent,
-  type StyleProp,
-  type ViewStyle,
-} from 'react-native';
-import { Sprite } from '../art/Sprite';
-import { pirateTheme } from '../../theme/pirateTheme';
+import React, { useState } from 'react'
+import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
+import * as Haptics from 'expo-haptics'
+import { Sprite } from '../art/Sprite'
+import { pirateTheme } from '../../theme/pirateTheme'
 
-const { colors, type } = pirateTheme;
-const LEDGE = 5;
+const { colors, type } = pirateTheme
+const LEDGE = 5
 
-export type ButtonTone = 'gold' | 'emerald' | 'crimson' | 'hull' | 'parchment';
+function triggerLightPressHaptic() {
+  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {})
+}
+
+function triggerSelectionHaptic() {
+  void Haptics.selectionAsync().catch(() => {})
+}
+
+export type ButtonTone = 'gold' | 'emerald' | 'crimson' | 'hull' | 'parchment'
 
 const TONES: Record<ButtonTone, { face: string; text: string }> = {
   gold: { face: colors.treasureGold, text: colors.ink },
@@ -22,21 +23,22 @@ const TONES: Record<ButtonTone, { face: string; text: string }> = {
   crimson: { face: colors.krakenCrimson, text: colors.ink },
   hull: { face: colors.hullHighlight, text: colors.ivory },
   parchment: { face: colors.parchment, text: colors.ink },
-};
+}
 
 export interface ChunkyButtonProps {
-  label: string;
-  onPress: () => void;
-  tone?: ButtonTone;
+  /** Optional text label; omit for a clean icon-only cel-shaded button. */
+  label?: string
+  onPress: () => void
+  tone?: ButtonTone
   /** Smaller text under the label, e.g. a price. */
-  note?: string;
-  icon?: React.ReactNode;
-  disabled?: boolean;
+  note?: string
+  icon?: React.ReactNode
+  disabled?: boolean
   /** Shows the ship's-wheel spinner and blocks presses. */
-  busy?: boolean;
-  compact?: boolean;
-  accessibilityLabel?: string;
-  style?: StyleProp<ViewStyle>;
+  busy?: boolean
+  compact?: boolean
+  accessibilityLabel?: string
+  style?: StyleProp<ViewStyle>
 }
 
 /**
@@ -55,14 +57,16 @@ export function ChunkyButton({
   accessibilityLabel,
   style,
 }: ChunkyButtonProps) {
-  const palette = TONES[tone];
-  const blocked = disabled || busy;
+  const palette = TONES[tone]
+  const blocked = disabled || busy
+  const iconOnly = !label && !note
   return (
     <Pressable
       onPress={onPress}
+      onPressIn={blocked ? undefined : triggerLightPressHaptic}
       disabled={blocked}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityLabel={accessibilityLabel ?? label ?? 'Action button'}
       accessibilityState={{ disabled: blocked, busy }}
       style={[styles.ledgeBox, disabled && styles.dimmed, style]}
     >
@@ -73,38 +77,43 @@ export function ChunkyButton({
             style={[
               styles.face,
               compact && styles.faceCompact,
+              iconOnly && styles.faceIconOnly,
               { backgroundColor: palette.face },
               pressed && styles.facePressed,
             ]}
           >
+            <View pointerEvents="none" style={[styles.faceSheen, tone === 'hull' && styles.faceSheenDark]} />
             {busy ? <Sprite name="helmSpin" width={compact ? 22 : 28} /> : icon}
-            <View style={styles.labelColumn}>
-              <Text
-                style={[compact ? styles.labelCompact : styles.label, { color: palette.text }]}
-                numberOfLines={1}
-              >
-                {label}
-              </Text>
-              {note ? (
-                <Text style={[styles.note, { color: palette.text }]} numberOfLines={1}>
-                  {note}
-                </Text>
-              ) : null}
-            </View>
+            {!iconOnly ? (
+              <View style={styles.labelColumn}>
+                {label ? (
+                  <Text style={[compact ? styles.labelCompact : styles.label, { color: palette.text }]} numberOfLines={1}>
+                    {label}
+                  </Text>
+                ) : null}
+                {note ? (
+                  <Text style={[styles.note, { color: palette.text }]} numberOfLines={1}>
+                    {note}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
           </View>
         </>
       )}
     </Pressable>
-  );
+  )
 }
 
 export interface RoundButtonProps {
-  onPress: () => void;
-  accessibilityLabel: string;
-  children: React.ReactNode;
-  label?: string;
-  disabled?: boolean;
-  style?: StyleProp<ViewStyle>;
+  onPress: () => void
+  accessibilityLabel: string
+  children: React.ReactNode
+  label?: string
+  /** Highlights the chip when a feature or perk is active. */
+  active?: boolean
+  disabled?: boolean
+  style?: StyleProp<ViewStyle>
 }
 
 /** Small secondary action: an icon (and optional short label) on a quiet hull chip. */
@@ -113,60 +122,68 @@ export function GhostButton({
   accessibilityLabel,
   children,
   label,
+  active = false,
   disabled = false,
   style,
 }: RoundButtonProps) {
   return (
     <Pressable
       onPress={onPress}
+      onPressIn={disabled ? undefined : triggerSelectionHaptic}
       disabled={disabled}
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       style={({ pressed }) => [
         styles.ghost,
+        active && styles.ghostActive,
         pressed && styles.ghostPressed,
         disabled && styles.dimmed,
         style,
       ]}
     >
       {children}
-      {label ? <Text style={styles.ghostLabel}>{label}</Text> : null}
+      {label ? <Text style={[styles.ghostLabel, active && styles.ghostLabelActive]}>{label}</Text> : null}
     </Pressable>
-  );
+  )
 }
 
 export interface DuelBarProps {
-  onPump: () => void;
-  onDump: () => void;
-  disabled?: boolean;
+  onPump: () => void
+  onDump: () => void
+  disabled?: boolean
   /** While set, both sides are replaced by one waiting state with this text. */
-  busyLabel?: string | null;
+  busyLabel?: string | null
   /** Small line under each call, e.g. the stake. */
-  note?: string;
+  note?: string
+  /** Optional per-side override (e.g. highlighting Rug Hunter Bonus on DUMP). */
+  dumpNote?: string
+  pumpNote?: string
 }
 
-const DUEL_HEIGHT = 66;
-const DUEL_TILT = '14deg';
+const DUEL_HEIGHT = 66
+const DUEL_TILT = '14deg'
 
 /**
  * The PUMP / DUMP decision as one bar cut on the diagonal: crimson falls away to the left,
  * emerald rises to the right. Lives in the thumb zone of both game modes.
  */
-export function DuelBar({ onPump, onDump, disabled = false, busyLabel, note }: DuelBarProps) {
-  const [width, setWidth] = useState(0);
-  const [pressedSide, setPressedSide] = useState<'pump' | 'dump' | null>(null);
-  const busy = Boolean(busyLabel);
-  const blocked = disabled || busy;
+export function DuelBar({ onPump, onDump, disabled = false, busyLabel, note, dumpNote, pumpNote }: DuelBarProps) {
+  const resolvedDumpNote = dumpNote ?? note
+  const resolvedPumpNote = pumpNote ?? note
+  const [width, setWidth] = useState(0)
+  const [pressedSide, setPressedSide] = useState<'pump' | 'dump' | null>(null)
+  const busy = Boolean(busyLabel)
+  const blocked = disabled || busy
 
   // A side that is released while blocked never gets its press-out: forget it on the way in
-  const [wasBlocked, setWasBlocked] = useState(blocked);
+  const [wasBlocked, setWasBlocked] = useState(blocked)
   if (blocked !== wasBlocked) {
-    setWasBlocked(blocked);
-    if (blocked) setPressedSide(null);
+    setWasBlocked(blocked)
+    if (blocked) setPressedSide(null)
   }
 
-  const onLayout = (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width);
+  const onLayout = (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)
 
   return (
     <View style={[styles.ledgeBox, disabled && !busy && styles.dimmed]} onLayout={onLayout}>
@@ -185,57 +202,70 @@ export function DuelBar({ onPump, onDump, disabled = false, busyLabel, note }: D
               <>
                 <View
                   pointerEvents="none"
-                  style={[
-                    styles.duelPumpPanel,
-                    { left: width / 2, width, transform: [{ rotate: DUEL_TILT }] },
-                  ]}
+                  style={[styles.duelPumpPanel, { left: width / 2, width, transform: [{ rotate: DUEL_TILT }] }]}
                 />
                 <View
                   pointerEvents="none"
-                  style={[
-                    styles.duelSeam,
-                    { left: width / 2 - 2.5, transform: [{ rotate: DUEL_TILT }] },
-                  ]}
+                  style={[styles.duelSeam, { left: width / 2 - 2.5, transform: [{ rotate: DUEL_TILT }] }]}
                 />
               </>
             ) : null}
+            <View pointerEvents="none" style={styles.duelSheen} />
             <Pressable
               style={styles.duelSide}
               onPress={onDump}
-              onPressIn={() => setPressedSide('dump')}
+              onPressIn={() => {
+                setPressedSide('dump')
+                triggerLightPressHaptic()
+              }}
               onPressOut={() => setPressedSide(null)}
               disabled={blocked}
               accessibilityRole="button"
-              accessibilityLabel={note ? `Dump, ${note}` : 'Dump'}
+              accessibilityLabel={resolvedDumpNote ? `Dump, ${resolvedDumpNote}` : 'Dump'}
             >
-              <Sprite name="dumpAnchor" width={34} playing={!blocked} />
-              <View>
-                <Text style={styles.duelLabel}>DUMP</Text>
-                {note ? <Text style={styles.duelNote}>{note}</Text> : null}
+              <Sprite name="dumpAnchor" width={36} playing={!blocked} />
+              <View style={styles.duelTextCol}>
+                <Text style={styles.duelLabel} numberOfLines={1} adjustsFontSizeToFit>
+                  DUMP
+                </Text>
+                {resolvedDumpNote ? (
+                  <Text style={styles.duelNote} numberOfLines={1} adjustsFontSizeToFit>
+                    {resolvedDumpNote}
+                  </Text>
+                ) : null}
               </View>
               {pressedSide === 'dump' ? <View style={styles.duelShade} /> : null}
             </Pressable>
             <Pressable
               style={[styles.duelSide, styles.duelSideRight]}
               onPress={onPump}
-              onPressIn={() => setPressedSide('pump')}
+              onPressIn={() => {
+                setPressedSide('pump')
+                triggerLightPressHaptic()
+              }}
               onPressOut={() => setPressedSide(null)}
               disabled={blocked}
               accessibilityRole="button"
-              accessibilityLabel={note ? `Pump, ${note}` : 'Pump'}
+              accessibilityLabel={resolvedPumpNote ? `Pump, ${resolvedPumpNote}` : 'Pump'}
             >
-              <View style={styles.duelTextRight}>
-                <Text style={styles.duelLabel}>PUMP</Text>
-                {note ? <Text style={styles.duelNote}>{note}</Text> : null}
+              <View style={[styles.duelTextCol, styles.duelTextRight]}>
+                <Text style={styles.duelLabel} numberOfLines={1} adjustsFontSizeToFit>
+                  PUMP
+                </Text>
+                {resolvedPumpNote ? (
+                  <Text style={styles.duelNote} numberOfLines={1} adjustsFontSizeToFit>
+                    {resolvedPumpNote}
+                  </Text>
+                ) : null}
               </View>
-              <Sprite name="pumpFlare" width={34} playing={!blocked} />
+              <Sprite name="pumpFlare" width={36} playing={!blocked} />
               {pressedSide === 'pump' ? <View style={styles.duelShade} /> : null}
             </Pressable>
           </>
         )}
       </View>
     </View>
-  );
+  )
 }
 
 const styles = StyleSheet.create({
@@ -261,11 +291,27 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 3,
     borderColor: colors.ink,
+    overflow: 'hidden',
+  },
+  faceSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.34)',
+  },
+  faceSheenDark: {
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
   },
   faceCompact: {
-    minHeight: 44,
+    minHeight: 46,
     paddingHorizontal: 14,
     borderRadius: 13,
+  },
+  faceIconOnly: {
+    minWidth: 56,
+    paddingHorizontal: 16,
   },
   facePressed: {
     transform: [{ translateY: LEDGE - 1 }],
@@ -292,22 +338,32 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   ghost: {
-    minHeight: 40,
+    minHeight: 42,
+    minWidth: 44,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    borderRadius: 20,
-    backgroundColor: 'rgba(29, 55, 99, 0.72)',
+    borderRadius: 21,
+    backgroundColor: 'rgba(19, 39, 74, 0.85)',
     borderWidth: 1.5,
-    borderColor: 'rgba(163, 184, 217, 0.28)',
+    borderColor: 'rgba(163, 184, 217, 0.3)',
+  },
+  ghostActive: {
+    borderColor: colors.treasureGold,
+    backgroundColor: 'rgba(255, 184, 0, 0.14)',
   },
   ghostPressed: {
     backgroundColor: colors.hullHighlight,
+    transform: [{ scale: 0.97 }],
   },
   ghostLabel: {
     ...type.label,
     color: colors.ivory,
+  },
+  ghostLabelActive: {
+    color: colors.treasureGold,
   },
   duelFace: {
     height: DUEL_HEIGHT,
@@ -317,6 +373,15 @@ const styles = StyleSheet.create({
     borderColor: colors.ink,
     backgroundColor: colors.krakenCrimson,
     overflow: 'hidden',
+  },
+  duelSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.28)',
+    zIndex: 2,
   },
   duelPumpPanel: {
     position: 'absolute',
@@ -336,21 +401,26 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingLeft: 18,
+    gap: 8,
+    paddingLeft: 14,
+    paddingRight: 10,
   },
   duelSideRight: {
     justifyContent: 'flex-end',
-    paddingLeft: 0,
-    paddingRight: 18,
+    paddingLeft: 10,
+    paddingRight: 14,
+  },
+  duelTextCol: {
+    flexShrink: 1,
   },
   duelTextRight: {
     alignItems: 'flex-end',
   },
   duelLabel: {
     fontFamily: pirateTheme.fonts.display,
-    fontSize: 22,
-    lineHeight: 26,
+    fontSize: 21,
+    lineHeight: 24,
+    letterSpacing: 0.6,
     color: colors.ink,
   },
   duelNote: {
@@ -358,7 +428,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 14,
     color: colors.ink,
-    opacity: 0.75,
+    opacity: 0.78,
   },
   duelShade: {
     ...StyleSheet.absoluteFill,
@@ -377,4 +447,4 @@ const styles = StyleSheet.create({
     fontSize: 18,
     color: colors.ivory,
   },
-});
+})

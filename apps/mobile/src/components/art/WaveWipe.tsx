@@ -4,6 +4,7 @@ import Animated, {
   Easing,
   runOnJS,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
@@ -27,6 +28,7 @@ export interface WaveWipeProps {
  */
 export function WaveWipe({ trigger, onCovered }: WaveWipeProps) {
   const { width, height } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
   const [active, setActive] = useState(false);
   // 0: below the screen, 1: covering it
   const progress = useSharedValue(0);
@@ -56,7 +58,11 @@ export function WaveWipe({ trigger, onCovered }: WaveWipeProps) {
   const [lastTrigger, setLastTrigger] = useState(trigger);
   if (trigger !== lastTrigger) {
     setLastTrigger(trigger);
-    setActive(true);
+    if (reducedMotion) {
+      setCoveredSeq((n) => n + 1);
+    } else {
+      setActive(true);
+    }
   }
 
   useEffect(() => {

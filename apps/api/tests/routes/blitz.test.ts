@@ -653,4 +653,123 @@ describe('Blitz Routes', () => {
     const nonces = await env.DB.prepare('SELECT nonce_key FROM used_nonces').all<{ nonce_key: string }>();
     expect(nonces.results.map((r) => r.nonce_key)).toEqual(['live-nonce']);
   });
+
+  it('supports 15s Blitz rounds and awards +50% Rug Hunter Bonus stacking with Seeker 2x', async () => {
+    const { env, kv } = createTestEnv();
+    const { wallet, token } = await seedUserAndToken(env, true);
+    const riskyTokenAddr = createTestWallet().publicKeyBase58;
+
+    // Seed trending pool cache with a rug-flagged token (active mint authority + high Top 10)
+    await kv.put(
+      'cg:trending_pools:solana',
+      JSON.stringify({
+        updated_at: Date.now(),
+        tokens: [
+          {
+            token_address: riskyTokenAddr,
+            pool_address: createTestWallet().publicKeyBase58,
+            symbol: 'RUGZ',
+            name: 'RugZilla',
+            image_url: null,
+            price_usd: 1.0,
+            price_change_5m: -12,
+            liquidity_usd: 18_000,
+            buys_5m: 5,
+            sells_5m: 40,
+            top_10_holders_pct: 68,
+            mint_authority_revoked: false,
+            freeze_authority_revoked: true,
+          },
+        ],
+      }),
+      { expirationTtl: 60 }
+    );
+
+    vi.spyOn(solanaService, 'verifyBlitzWagerTransaction').mockResolvedValue({
+      signature: 'sig-rug-15s',
+      payer: wallet.publicKeyBase58,
+      lamports: 50_000_000,
+      memo: `blitz:${riskyTokenAddr}:DUMP`,
+    });
+    vi.spyOn(coingeckoService, 'getLivePrice').mockResolvedValue({
+      token_address: riskyTokenAddr,
+      price_usd: 1.0,
+      updated_at: Date.now(),
+    });
+    vi.spyOn(coingeckoService, 'getSettlementPrice').mockResolvedValue({
+      price_usd: 0.82,
+      updated_at: Date.now(),
+    });
+    vi.spyOn(solanaService, 'prepareVaultTransfer').mockResolvedValue(prepared('RugWinPayout'));
+    vi.spyOn(solanaService, 'broadcastVaultTransfer').mockResolvedValue(true);
+    vi.spyOn(solanaService, 'getPayoutChainStatus').mockResolvedValue('pending');
+    vi.spyOn(notificationsService, 'sendBlitzSettlementNotification').mockResolvedValue({
+      ok: true,
+      sent: 0,
+    });
+
+    // Invalid duration rejected with 400
+    const badDur = await app.request(
+      '/api/blitz/bet',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          token_address: riskyTokenAddr,
+          token_symbol: 'RUGZ',
+          direction: 'DUMP',
+          bet_tx_sig: 'sig-bad-dur',
+          duration_seconds: 45,
+        }),
+      },
+      env
+    );
+    expect(badDur.status).toBe(400);
+
+    // Valid 15s DUMP call on risky token activates Rug Hunter Bonus
+    const before = Date.now();
+    const betRes = await app.request(
+      '/api/blitz/bet',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          token_address: riskyTokenAddr,
+          token_symbol: 'RUGZ',
+          direction: 'DUMP',
+          bet_tx_sig: 'sig-rug-15s',
+          duration_seconds: 15,
+        }),
+      },
+      env
+    );
+    expect(betRes.status).toBe(201);
+    const betBody = (await betRes.json()) as {
+      bet_id: string;
+      expires_at: number;
+      duration_seconds: number;
+      rug_hunter_bonus: boolean;
+      seeker_multiplier: number;
+    };
+    expect(betBody.duration_seconds).toBe(15);
+    expect(betBody.rug_hunter_bonus).toBe(true);
+    expect(betBody.expires_at - before).toBeGreaterThanOrEqual(14_000);
+    expect(betBody.expires_at - before).toBeLessThan(20_000);
+
+    // Fast-forward expiry and settle -> 100 * 2 (Seeker) * 1.5 (Rug Hunter) = 300 pts
+    await env.DB.prepare('UPDATE blitz_bets SET expires_at = ? WHERE id = ?')
+      .bind(Date.now() - 1_000, betBody.bet_id)
+      .run();
+
+    const settleRes = await settle(env, token, betBody.bet_id);
+    expect(settleRes.status).toBe(200);
+    const settled = (await settleRes.json()) as {
+      status: string;
+      points_awarded: number;
+      rug_hunter_bonus: boolean;
+    };
+    expect(settled.status).toBe('WON');
+    expect(settled.rug_hunter_bonus).toBe(true);
+    expect(settled.points_awarded).toBe(300);
+  });
 });
