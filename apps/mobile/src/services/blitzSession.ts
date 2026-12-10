@@ -33,7 +33,22 @@ export interface StoredRound {
   token: BlitzToken;
 }
 
+/**
+ * A bet paid with a ticket whose answer has not arrived yet. Saved before the request, so a lost
+ * response can be recovered by asking again with the same `clientBetId`: the server then hands
+ * back the round it already started instead of spending a second ticket.
+ */
+export interface PendingTicketBet {
+  clientBetId: string;
+  walletAddress: string;
+  direction: Direction;
+  token: BlitzToken;
+  durationSeconds?: BlitzDurationSeconds;
+  createdAt: number;
+}
+
 const PENDING_WAGER_KEY = 'rugrush_blitz_pending_wager';
+const PENDING_TICKET_BET_KEY = 'rugrush_blitz_pending_ticket_bet';
 const ACTIVE_ROUND_KEY = 'rugrush_blitz_active_round';
 
 async function readJson<T>(key: string): Promise<T | null> {
@@ -98,6 +113,51 @@ export function savePendingWager(wager: PendingWager): Promise<void> {
 
 export function clearPendingWager(): Promise<void> {
   return remove(PENDING_WAGER_KEY);
+}
+
+function isPendingTicketBet(value: unknown): value is PendingTicketBet {
+  const v = value as PendingTicketBet | null;
+  return Boolean(
+    v &&
+      typeof v.clientBetId === 'string' &&
+      typeof v.walletAddress === 'string' &&
+      (v.direction === 'PUMP' || v.direction === 'DUMP') &&
+      Number.isFinite(v.createdAt) &&
+      v.token &&
+      typeof v.token.token_address === 'string',
+  );
+}
+
+export async function loadPendingTicketBet(
+  walletAddress: string,
+): Promise<PendingTicketBet | null> {
+  const stored = await readJson<unknown>(PENDING_TICKET_BET_KEY);
+  if (!isPendingTicketBet(stored)) return null;
+  return stored.walletAddress === walletAddress ? stored : null;
+}
+
+export function savePendingTicketBet(bet: PendingTicketBet): Promise<void> {
+  return writeJson(PENDING_TICKET_BET_KEY, bet);
+}
+
+export function clearPendingTicketBet(): Promise<void> {
+  return remove(PENDING_TICKET_BET_KEY);
+}
+
+/** A version-4 UUID naming one swipe. It only has to be unique, not secret. */
+export function newClientBetId(): string {
+  const bytes = new Uint8Array(16);
+  const cryptoObj = (globalThis as { crypto?: { getRandomValues?: (a: Uint8Array) => void } })
+    .crypto;
+  if (cryptoObj?.getRandomValues) {
+    cryptoObj.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 export async function loadStoredRound(walletAddress: string): Promise<StoredRound | null> {

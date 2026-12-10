@@ -351,7 +351,6 @@ function BlitzScreenContent({
   const {
     user,
     walletAddress,
-    walletSession,
     isConnected,
     hasSeekerSgt,
     debugSgtEnabled,
@@ -360,7 +359,6 @@ function BlitzScreenContent({
     refreshBalance,
     openFaucet,
     refreshProfile,
-    rememberWalletSession,
     togglePracticeBlitz,
   } = auth;
 
@@ -1200,10 +1198,8 @@ function BlitzScreenContent({
           token: currentToken,
           direction,
           walletAddress,
-          walletSession,
           durationSeconds: blitzDuration,
           debugSgt: debugSgtEnabled,
-          onSessionUpdated: (session) => void rememberWalletSession(session),
         });
 
         playArcadeSfx('tick', { pitchRatio: 1.25 });
@@ -1239,11 +1235,9 @@ function BlitzScreenContent({
       placeBet,
       practiceBlitzEnabled,
       refreshBalance,
-      rememberWalletSession,
       solBalanceLamports,
       startRound,
       walletAddress,
-      walletSession,
     ],
   );
 

@@ -6,19 +6,23 @@ import {
   TransactionInstruction,
 } from '@solana/web3.js';
 import { Buffer } from 'buffer';
-import { ENV, SOLANA_CONSTANTS, isVaultConfigured } from '../config/env';
+import { SOLANA_CONSTANTS } from '../config/env';
 import { ApiError, RequestAbortedError, apiClient } from '../services/apiClient';
 import {
+  clearPendingTicketBet,
   clearPendingWager,
+  loadPendingTicketBet,
   loadPendingWager,
+  newClientBetId,
+  savePendingTicketBet,
   savePendingWager,
+  type PendingTicketBet,
   type PendingWager,
 } from '../services/blitzSession';
-import { TimeoutError, describeError, withTimeout } from '../services/errors';
-import { getConnection, waitForSignature } from '../services/solanaRpc';
-import { VaultUnavailableError, assertVaultReady } from '../services/vaultCheck';
+import { TimeoutError, describeError } from '../services/errors';
+import { waitForSignature } from '../services/solanaRpc';
+import { VaultUnavailableError } from '../services/vaultCheck';
 import { WalletAccountMismatchError } from '../services/wallet/mwaSession';
-import { getWalletTransport, type WalletSession } from '../services/wallet/transport';
 import type {
   BlitzBetResponse,
   BlitzDurationSeconds,
@@ -30,12 +34,10 @@ export interface PlaceBlitzBetParams {
   token: BlitzToken;
   direction: Direction;
   walletAddress: string;
-  /** The connected wallet; its transport signs and sends the wager. */
-  walletSession?: WalletSession | null;
   durationSeconds?: BlitzDurationSeconds;
   debugSgt?: boolean;
-  /** Called with the session the wallet visit returned so the caller can store the new token. */
-  onSessionUpdated?: (session: WalletSession) => void;
+  /** Called with the balance the server reports after the bet took its ticket. */
+  onTicketsChanged?: (ticketsLeft: number) => void;
 }
 
 export type BlitzBetPhase = 'idle' | 'signing' | 'confirming' | 'registering';
@@ -61,6 +63,102 @@ export class PendingWagerError extends Error {
   }
 }
 
+/** The player has no ticket to bet with; nothing was spent. */
+export class NoTicketsError extends Error {
+  constructor() {
+    super('You are out of Blitz tickets. Buy more to keep playing.');
+    this.name = 'NoTicketsError';
+    Object.setPrototypeOf(this, NoTicketsError.prototype);
+  }
+}
+
+/**
+ * How long after the swipe a bet may still be created. Past this (or after a restart) the app
+ * only asks whether that swipe's round exists: a stale swipe never opens a round at a new price.
+ */
+export const TICKET_BET_FRESH_MS = 30_000;
+
+function apiErrorCode(err: unknown): string | undefined {
+  return err instanceof ApiError ? err.code : undefined;
+}
+
+/**
+ * Places (or recovers) one ticket bet. Every attempt carries the same `client_bet_id`, so the
+ * server creates at most one bet and spends at most one ticket however often this is sent.
+ * Resolves null when a recover-only attempt finds that the swipe never reached the server.
+ */
+export async function placeTicketBetWithRetry(
+  pending: PendingTicketBet,
+  options: {
+    debugSgt?: boolean;
+    /** Only look the bet up, whatever its age. */
+    recoverOnly?: boolean;
+    backoffMs?: number[];
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    now?: () => number;
+    onAttempt?: (info: { attempt: number; maxAttempts: number; reason: string | null }) => void;
+    post?: (
+      payload: Parameters<typeof apiClient.placeBlitzTicketBet>[0],
+      reqOptions?: { signal?: AbortSignal; timeoutMs?: number },
+    ) => Promise<BlitzBetResponse>;
+    wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  } = {},
+): Promise<BlitzBetResponse | null> {
+  const backoff = options.backoffMs ?? REGISTER_BACKOFF_MS;
+  const maxAttempts = backoff.length + 1;
+  const timeoutMs = options.timeoutMs ?? REGISTER_REQUEST_TIMEOUT_MS;
+  const signal = options.signal;
+  const post =
+    options.post ??
+    ((payload, reqOptions) => apiClient.placeBlitzTicketBet(payload, reqOptions));
+  const wait = options.wait ?? sleep;
+  const now = options.now ?? Date.now;
+  const recoverOnly =
+    options.recoverOnly === true || now() - pending.createdAt > TICKET_BET_FRESH_MS;
+
+  let lastErr: unknown = null;
+  let lastReason: string | null = null;
+  for (let attempt = 0; attempt <= backoff.length; attempt += 1) {
+    if (signal?.aborted) throw new RequestAbortedError();
+    options.onAttempt?.({ attempt: attempt + 1, maxAttempts, reason: lastReason });
+    try {
+      return await post(
+        {
+          token_address: pending.token.token_address,
+          token_symbol: pending.token.symbol,
+          direction: pending.direction,
+          client_bet_id: pending.clientBetId,
+          duration_seconds: pending.durationSeconds,
+          debug_sgt: options.debugSgt || undefined,
+          recover_only: recoverOnly || undefined,
+        },
+        { signal, timeoutMs },
+      );
+    } catch (err) {
+      lastErr = err;
+      if (signal?.aborted || err instanceof RequestAbortedError) {
+        throw new RequestAbortedError();
+      }
+      const code = apiErrorCode(err);
+      if (code === 'no_tickets') throw new NoTicketsError();
+      if (code === 'bet_not_found') return null;
+      if (code === 'round_in_progress') {
+        // A round is already running for this wallet: play that one out
+        const live = (err as ApiError).details as { bet?: BlitzBetResponse } | undefined;
+        if (live?.bet?.bet_id) return live.bet;
+        throw err;
+      }
+      if (!isRetryableBetError(err) || attempt === backoff.length) break;
+      lastReason = describeRetryReason(err);
+      options.onAttempt?.({ attempt: attempt + 1, maxAttempts, reason: lastReason });
+      await wait(backoff[attempt], signal);
+      if (signal?.aborted) throw new RequestAbortedError();
+    }
+  }
+  throw lastErr;
+}
+
 export interface UseBlitzBetReturn {
   isPlacingBet: boolean;
   phase: BlitzBetPhase;
@@ -73,9 +171,16 @@ export interface UseBlitzBetReturn {
   /** Epoch ms when the current confirming/registering wait began, for elapsed UI & escape hatch. */
   phaseStartedAt: number | null;
   pendingWager: PendingWager | null;
-  lastTxSignature: string | null;
   error: string | null;
   placeBet: (params: PlaceBlitzBetParams) => Promise<PlacedBlitzBet>;
+  /**
+   * Asks the server about a ticket bet whose answer was lost (app closed, request timed out).
+   * Resolves the running round, or null when there is none to resume.
+   */
+  resumePendingTicketBet: (
+    walletAddress: string,
+    options?: { debugSgt?: boolean },
+  ) => Promise<PlacedBlitzBet | null>;
   /** Retries the saved wager for this wallet, if any. Resolves null when there is none. */
   resumePendingWager: (
     walletAddress: string,
@@ -163,7 +268,6 @@ export function describeRetryReason(err: unknown): string {
 export const CONFIRM_TIMEOUT_MS = 12_000;
 export const REGISTER_REQUEST_TIMEOUT_MS = 10_000;
 export const REGISTER_BACKOFF_MS = [1_000, 2_000];
-const WALLET_SESSION_TIMEOUT_MS = 120_000;
 const PAUSED_WAGER_MESSAGE =
   'Paused while waiting for confirmation. Tap Retry now to check status.';
 
@@ -260,7 +364,8 @@ export function describeBetError(err: unknown): string {
     err instanceof PendingWagerError ||
     err instanceof TimeoutError ||
     err instanceof WalletAccountMismatchError ||
-    err instanceof VaultUnavailableError
+    err instanceof VaultUnavailableError ||
+    err instanceof NoTicketsError
   ) {
     return err.message;
   }
@@ -273,7 +378,7 @@ export function describeBetError(err: unknown): string {
       return err.message;
     }
   }
-  return describeError(err, 'The wager could not be placed. Nothing was sent.');
+  return describeError(err, 'The bet could not be placed. No ticket was spent.');
 }
 
 export function useBlitzBet(): UseBlitzBetReturn {
@@ -282,7 +387,6 @@ export function useBlitzBet(): UseBlitzBetReturn {
   const [statusReason, setStatusReason] = useState<string | null>(null);
   const [phaseStartedAt, setPhaseStartedAt] = useState<number | null>(null);
   const [pendingWager, setPendingWager] = useState<PendingWager | null>(null);
-  const [lastTxSignature, setLastTxSignature] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const settleAbortRef = useRef<AbortController | null>(null);
 
@@ -379,6 +483,33 @@ export function useBlitzBet(): UseBlitzBetReturn {
     [],
   );
 
+  /** Looks up the round of a saved ticket bet without ever creating one. */
+  const recoverTicketBet = useCallback(
+    async (walletAddress: string, debugSgt?: boolean): Promise<PlacedBlitzBet | null> => {
+      const saved = await loadPendingTicketBet(walletAddress);
+      if (!saved) return null;
+      const bet = await placeTicketBetWithRetry(saved, { debugSgt, recoverOnly: true });
+      await clearPendingTicketBet();
+      return bet ? { bet, token: saved.token, direction: saved.direction } : null;
+    },
+    [],
+  );
+
+  const resumePendingTicketBet = useCallback(
+    async (
+      walletAddress: string,
+      options?: { debugSgt?: boolean },
+    ): Promise<PlacedBlitzBet | null> => {
+      try {
+        return await recoverTicketBet(walletAddress, options?.debugSgt);
+      } catch {
+        // Still unknown (server unreachable): the saved bet stays and is asked about again later
+        return null;
+      }
+    },
+    [recoverTicketBet],
+  );
+
   const placeBet = useCallback(
     async (params: PlaceBlitzBetParams): Promise<PlacedBlitzBet> => {
       if (!params.walletAddress) {
@@ -390,75 +521,62 @@ export function useBlitzBet(): UseBlitzBetReturn {
       setError(null);
 
       try {
-        // Never sign a second wager while an earlier one is still unregistered.
+        // A signed wager saved by the first release is still owed its round: finish it first
         const existing = await loadPendingWager(params.walletAddress);
         if (existing) {
           return await settleWagerWithServer(existing, params.debugSgt);
         }
 
-        if (!isVaultConfigured()) {
-          throw new Error(
-            'This build has no prize vault configured (EXPO_PUBLIC_VAULT_PUBLIC_KEY), so wagers are disabled.',
-          );
+        setPhase('registering');
+        setRegisterAttempt(1);
+        setStatusReason(null);
+        setPhaseStartedAt(Date.now());
+
+        // An earlier swipe whose answer was lost: if its round exists, that is the round to play
+        const earlier = await recoverTicketBet(params.walletAddress, params.debugSgt);
+        if (earlier) {
+          if (earlier.bet.tickets_left !== undefined) {
+            params.onTicketsChanged?.(earlier.bet.tickets_left);
+          }
+          return earlier;
         }
 
-        setPhase('signing');
-        setRegisterAttempt(0);
-        setStatusReason(null);
-        setPhaseStartedAt(null);
-        await assertVaultReady(() => apiClient.getBlitzVault(), ENV.vaultPublicKey);
-        const payerPubkey = new PublicKey(params.walletAddress);
-        const vaultPubkey = new PublicKey(ENV.vaultPublicKey);
-        const connection = getConnection();
-
-        const {
-          context: { slot: minContextSlot },
-          value: latestBlockhash,
-        } = await connection.getLatestBlockhashAndContext('confirmed');
-
-        const transaction = buildBlitzWagerTransaction({
-          payer: payerPubkey,
-          vault: vaultPubkey,
-          tokenAddress: params.token.token_address,
-          direction: params.direction,
-          recentBlockhash: latestBlockhash.blockhash,
-        });
-
-        const session: WalletSession = params.walletSession ?? {
-          kind: 'mwa',
-          walletAddress: params.walletAddress,
-          authToken: null,
-          accountAddressB64: null,
-        };
-        const sent = await withTimeout(
-          getWalletTransport(session.kind).sendTransaction(transaction, {
-            session,
-            minContextSlot,
-            connection,
-            // Kept even if the player then declines: the wallet has already replaced the token
-            onAuthorized: params.onSessionUpdated,
-          }),
-          WALLET_SESSION_TIMEOUT_MS,
-          'The wallet did not answer in time. Nothing was sent — try again.',
-        );
-        const txSignature = sent.signature;
-        params.onSessionUpdated?.(sent.session);
-
-        // From here on SOL may have left the wallet: persist BEFORE any further network call.
-        const wager: PendingWager = {
-          txSignature,
+        // Saved BEFORE the request, so a lost answer can be asked for again with the same id
+        const pending: PendingTicketBet = {
+          clientBetId: newClientBetId(),
           walletAddress: params.walletAddress,
           direction: params.direction,
           token: params.token,
           durationSeconds: params.durationSeconds,
-          lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
           createdAt: Date.now(),
-          lastError: null,
         };
-        await savePendingWager(wager);
-        setLastTxSignature(txSignature);
+        await savePendingTicketBet(pending);
 
-        return await settleWagerWithServer(wager, params.debugSgt);
+        let bet: BlitzBetResponse | null;
+        try {
+          bet = await placeTicketBetWithRetry(pending, {
+            debugSgt: params.debugSgt,
+            onAttempt: ({ attempt, reason }) => {
+              setRegisterAttempt(attempt);
+              setStatusReason(reason);
+            },
+          });
+        } catch (err) {
+          // A definite refusal spent nothing, so there is nothing to recover. Anything else
+          // (timeouts, server errors) stays saved and is looked up before the next bet.
+          if (err instanceof NoTicketsError || !isRetryableBetError(err)) {
+            await clearPendingTicketBet();
+          }
+          throw err;
+        }
+        await clearPendingTicketBet();
+        if (!bet) {
+          throw new Error('The bet could not be placed. No ticket was spent.');
+        }
+        if (bet.tickets_left !== undefined) {
+          params.onTicketsChanged?.(bet.tickets_left);
+        }
+        return { bet, token: params.token, direction: params.direction };
       } catch (err) {
         const message = describeBetError(err);
         setError(message);
@@ -467,7 +585,7 @@ export function useBlitzBet(): UseBlitzBetReturn {
         resetProgress();
       }
     },
-    [resetProgress, settleWagerWithServer],
+    [recoverTicketBet, resetProgress, settleWagerWithServer],
   );
 
   const resumePendingWager = useCallback(
@@ -514,9 +632,9 @@ export function useBlitzBet(): UseBlitzBetReturn {
     statusReason,
     phaseStartedAt,
     pendingWager,
-    lastTxSignature,
     error,
     placeBet,
+    resumePendingTicketBet,
     resumePendingWager,
     pausePendingWager,
     discardPendingWager,
