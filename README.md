@@ -293,19 +293,21 @@ git log -p -S 'COINGECKO_API_KEY'
 git log -p -S 'VAULT_PRIVATE_KEY'
 ```
 
-### 4. Android Prebuild & Release APK Build
+### 4. Signed Release APK
 
 ```bash
 cd apps/mobile
-npx expo prebuild --platform android --non-interactive
-cd android
-export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-export ANDROID_HOME="$HOME/Library/Android/sdk"
-./gradlew assembleRelease
+# .env.production (untracked) holds the public settings of the deployed API:
+#   EXPO_PUBLIC_API_URL=https://<your-worker>      (must be https)
+#   EXPO_PUBLIC_VAULT_PUBLIC_KEY=<vault public key>
+export RUGRUSH_KEYSTORE=~/.rugrush/rugrush-release.keystore   # keytool -genkeypair ... -alias rugrush
+export RUGRUSH_KS_PASS=...                                     # keystore password
+npm run apk:release
 ```
 
-The release APK is emitted at:
-`apps/mobile/android/app/build/outputs/apk/release/app-release.apk`
+`scripts/build-release-apk.sh` refuses a non-https API URL or an empty vault key, runs `expo prebuild` and `./gradlew assembleRelease`, checks that the built bundle really contains that API URL, re-signs the APK with the release key (the generated Gradle project signs release builds with the Android **debug** key, which stores reject) and fails if the result still carries a debug certificate. The APK lands in `apps/mobile/build/rugrush-v<version>.apk`. Keep the keystore and its password safe: every update must be signed with the same key.
+
+For a quick local look at a release build without signing: `cd apps/mobile/android && NODE_ENV=production ./gradlew assembleRelease` (output in `app/build/outputs/apk/release/`). A release build cannot talk to a plain-http server such as `wrangler dev`.
 
 ### 5. Android API 34 Emulator & Solana Mobile Fake Wallet Verification
 

@@ -32,6 +32,10 @@ yarn-error.*
 
 # local env files
 .env*.local
+.env.production
+
+# signed release APKs (npm run apk:release)
+build/
 
 # typescript
 *.tsbuildinfo
