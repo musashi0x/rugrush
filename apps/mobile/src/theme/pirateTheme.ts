@@ -13,9 +13,12 @@ export const pirateColors = {
   // Wanted Poster aged parchment
   parchment: '#F4E2B8',
   parchmentEdge: '#DFC58B',
+  parchmentDeep: '#C6A364',
 
-  // Bold anime ink outline
+  // Bold anime ink outline & One Piece sepia print tones
   ink: '#14110F',
+  sepiaInk: '#24170E',
+  sepiaMuted: '#5C4329',
   // Ink-weight versions of the accents, legible as text on parchment
   emeraldInk: '#00795F',
   goldInk: '#A66300',

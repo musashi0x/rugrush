@@ -30,6 +30,7 @@ import {
 } from '../src/screens/BlitzScreen';
 import { truncateLeaderboardWallet } from '../src/screens/LeaderboardScreen';
 import { pirateTheme } from '../src/theme/pirateTheme';
+import { SPRITES } from '../src/components/art/sprites';
 import type { ArcadeCandle } from '../src/types/api';
 
 const linkingMock = vi.hoisted(() => ({
@@ -156,6 +157,19 @@ describe('pirateTheme design tokens', () => {
     expect(pirateTheme.colors.seekerHakiViolet).toBe('#9945FF');
     expect(pirateTheme.colors.ivory).toBe('#FFF9EC');
     expect(pirateTheme.colors.slate).toBe('#A3B8D9');
+    expect(pirateTheme.colors.sepiaInk).toBe('#24170E');
+    expect(pirateTheme.colors.sepiaMuted).toBe('#5C4329');
+  });
+
+  it('registers One Piece wanted-poster transition sprites with valid sheet geometry', () => {
+    for (const key of ['fxWindGust', 'fxPosterSlam', 'fxSpeedlinesBurst'] as const) {
+      const sheet = SPRITES[key];
+      expect(sheet.frames).toBeGreaterThanOrEqual(8);
+      expect(sheet.fps).toBeGreaterThanOrEqual(18);
+      expect(sheet.loop).toBe(false);
+      expect(sheet.columns * sheet.frameWidth).toBeLessThanOrEqual(2048);
+      expect(sheet.rows * sheet.frameHeight).toBeLessThanOrEqual(2048);
+    }
   });
 });
 

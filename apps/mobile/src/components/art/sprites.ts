@@ -12,7 +12,10 @@ import fogClearSheet from '../../../assets/art/sprites/fog-clear.png';
 import fogSheet from '../../../assets/art/sprites/fog.png';
 import fuseSparkSheet from '../../../assets/art/sprites/fuse-spark.png';
 import fxDumpSheet from '../../../assets/art/sprites/fx-dump.png';
+import fxPosterSlamSheet from '../../../assets/art/sprites/fx-poster-slam.png';
 import fxPumpSheet from '../../../assets/art/sprites/fx-pump.png';
+import fxSpeedlinesBurstSheet from '../../../assets/art/sprites/fx-speedlines-burst.png';
+import fxWindGustSheet from '../../../assets/art/sprites/fx-wind-gust.png';
 import helmSpinSheet from '../../../assets/art/sprites/helm-spin.png';
 import hourglassSheet from '../../../assets/art/sprites/hourglass.png';
 import kegBoomSheet from '../../../assets/art/sprites/keg-boom.png';
@@ -57,7 +60,10 @@ export const SPRITES = {
   fog: { source: fogSheet, frameWidth: 240, frameHeight: 360, columns: 4, rows: 2, frames: 8, fps: 8, loop: true, loopFrom: 0 },
   fuseSpark: { source: fuseSparkSheet, frameWidth: 96, frameHeight: 96, columns: 2, rows: 3, frames: 6, fps: 15, loop: true, loopFrom: 0 },
   fxDump: { source: fxDumpSheet, frameWidth: 360, frameHeight: 360, columns: 3, rows: 4, frames: 10, fps: 18, loop: false, loopFrom: 0 },
+  fxPosterSlam: { source: fxPosterSlamSheet, frameWidth: 420, frameHeight: 260, columns: 2, rows: 4, frames: 8, fps: 22, loop: false, loopFrom: 0 },
   fxPump: { source: fxPumpSheet, frameWidth: 360, frameHeight: 360, columns: 3, rows: 4, frames: 10, fps: 18, loop: false, loopFrom: 0 },
+  fxSpeedlinesBurst: { source: fxSpeedlinesBurstSheet, frameWidth: 480, frameHeight: 640, columns: 3, rows: 3, frames: 8, fps: 24, loop: false, loopFrom: 0 },
+  fxWindGust: { source: fxWindGustSheet, frameWidth: 540, frameHeight: 360, columns: 3, rows: 4, frames: 10, fps: 20, loop: false, loopFrom: 0 },
   helmSpin: { source: helmSpinSheet, frameWidth: 160, frameHeight: 160, columns: 3, rows: 3, frames: 8, fps: 12, loop: true, loopFrom: 0 },
   hourglass: { source: hourglassSheet, frameWidth: 168, frameHeight: 168, columns: 4, rows: 4, frames: 16, fps: 0, loop: false, loopFrom: 0 },
   kegBoom: { source: kegBoomSheet, frameWidth: 256, frameHeight: 256, columns: 3, rows: 4, frames: 12, fps: 18, loop: false, loopFrom: 0 },

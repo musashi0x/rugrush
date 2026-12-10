@@ -1,0 +1,12 @@
+{
+  "name": "fx-speedlines-burst",
+  "file": "fx-speedlines-burst.png",
+  "frameWidth": 480,
+  "frameHeight": 640,
+  "columns": 3,
+  "rows": 3,
+  "frames": 8,
+  "fps": 24,
+  "loop": false,
+  "loopFrom": 0
+}

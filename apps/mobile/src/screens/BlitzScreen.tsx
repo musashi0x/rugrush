@@ -10,10 +10,17 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import pinArt from '../../assets/art/pin.png';
+import Animated, {
+  Extrapolation,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+} from 'react-native-reanimated';
+import { ART_WANTED } from '../components/art/assets';
 import { Burst } from '../components/art/Burst';
 import { ScrollCard } from '../components/art/ScrollCard';
 import { Sprite } from '../components/art/Sprite';
+import { BlitzWantedPoster, WantedDeckFx } from '../components/art/WantedPoster';
 import { PriceVoyage } from '../components/charts/PriceVoyage';
 import { CoinGeckoAttribution } from '../components/CoinGeckoAttribution';
 import { FuseTimer } from '../components/FuseTimer';
@@ -22,7 +29,7 @@ import {
   getSparklineTrendColor,
   type PriceSample,
 } from '../components/charts/chartData';
-import { SwipeCard } from '../components/SwipeCard';
+import { SwipeCard, type SwipeCardHandle } from '../components/SwipeCard';
 import { ChunkyButton, DuelBar, GhostButton } from '../components/ui/Buttons';
 import { HudStat, LedgerRow, ScreenHeader } from '../components/ui/Hud';
 import {
@@ -172,6 +179,17 @@ function BlitzScreenContent({
   const [actionBanner, setActionBanner] = useState<string | null>(null);
   const [showFaucetCta, setShowFaucetCta] = useState(false);
   const [cardResetKey, setCardResetKey] = useState(0);
+  const [instantResetKey, setInstantResetKey] = useState(0);
+
+  // One Piece poster stack & FX state
+  const swipeCardRef = useRef<SwipeCardHandle>(null);
+  const deckProgress = useSharedValue(0);
+  const skippingRef = useRef(false);
+  const skipRunIdRef = useRef(0);
+  const skipSideRef = useRef<1 | -1>(-1);
+  const [windFx, setWindFx] = useState<{ seq: number; side: 1 | -1 } | null>(null);
+  const [slamSeq, setSlamSeq] = useState(0);
+  const [speedlinesSeq, setSpeedlinesSeq] = useState(0);
 
   // Active 60s wager state
   const [activeRound, setActiveRound] = useState<ActiveBlitzRound | null>(null);
@@ -200,13 +218,44 @@ function BlitzScreenContent({
     return tokens[deckIndex % tokens.length] ?? null;
   }, [deckIndex, tokens]);
 
+  const nextToken = useMemo(() => {
+    if (tokens.length <= 1) return null;
+    return tokens[(deckIndex + 1) % tokens.length] ?? null;
+  }, [deckIndex, tokens]);
+
+  const nextPosterStyle = useAnimatedStyle(() => {
+    const p = deckProgress.value;
+    const scale = interpolate(p, [0, 1], [0.95, 1], Extrapolation.CLAMP);
+    const rotate = interpolate(p, [0, 1], [2.2, 0], Extrapolation.CLAMP);
+    const translateY = interpolate(p, [0, 1], [5, 0], Extrapolation.CLAMP);
+    const opacity = interpolate(p, [0, 1], [0.9, 1], Extrapolation.CLAMP);
+    return {
+      opacity,
+      transform: [{ translateY }, { rotateZ: `${rotate}deg` }, { scale }],
+    };
+  });
+
+  const backPosterStyle = useAnimatedStyle(() => {
+    const p = deckProgress.value;
+    const scale = interpolate(p, [0, 1], [0.915, 0.95], Extrapolation.CLAMP);
+    const rotate = interpolate(p, [0, 1], [-3.2, -1.6], Extrapolation.CLAMP);
+    const translateY = interpolate(p, [0, 1], [8, 5], Extrapolation.CLAMP);
+    const opacity = interpolate(p, [0, 1], [0.72, 0.86], Extrapolation.CLAMP);
+    return {
+      opacity,
+      transform: [{ translateY }, { rotateZ: `${rotate}deg` }, { scale }],
+    };
+  });
+
   const fetchFeed = useCallback(async (isActive: () => boolean = () => true) => {
     try {
       const res = await apiClient.getBlitzFeed();
       if (!isActive()) return;
       setTokens(res.tokens ?? []);
       setDeckIndex(0);
-      setCardResetKey((prev) => prev + 1);
+      skippingRef.current = false;
+      skipRunIdRef.current += 1;
+      setInstantResetKey((prev) => prev + 1);
       setFeedError(null);
     } catch (err) {
       if (!isActive()) return;
@@ -299,9 +348,21 @@ function BlitzScreenContent({
     };
   }, [debugSgtEnabled, resumePendingWager, startRound, walletAddress]);
 
+  const finalizeSkip = useCallback(
+    (runId: number) => {
+      if (skipRunIdRef.current !== runId) return;
+      skippingRef.current = false;
+      setDeckIndex((prev) => (tokens.length > 0 ? (prev + 1) % tokens.length : 0));
+      setInstantResetKey((prev) => prev + 1);
+      setSlamSeq((n) => n + 1);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    },
+    [tokens.length],
+  );
+
   const skipToNextCard = useCallback(() => {
     if (
-      tokens.length === 0 ||
+      tokens.length <= 1 ||
       activeRound ||
       isPlacingBet ||
       isSettling ||
@@ -312,10 +373,31 @@ function BlitzScreenContent({
     setActionBanner(null);
     setShowFaucetCta(false);
     setXRayNotice(null);
-    setDeckIndex((prev) => (prev + 1) % tokens.length);
-    setCardResetKey((prev) => prev + 1);
+
+    // If the player taps Skip rapidly mid-gust, finish the previous card immediately so it stays snappy
+    if (skippingRef.current) {
+      skipRunIdRef.current += 1;
+      skippingRef.current = false;
+      swipeCardRef.current?.snapToCenter();
+      setDeckIndex((prev) => (prev + 1) % tokens.length);
+      setInstantResetKey((prev) => prev + 1);
+    }
+
+    const side = skipSideRef.current;
+    skipSideRef.current = side === -1 ? 1 : -1;
+    const runId = skipRunIdRef.current + 1;
+    skipRunIdRef.current = runId;
+    skippingRef.current = true;
+
+    setWindFx((prev) => ({ seq: (prev?.seq ?? 0) + 1, side }));
     void Haptics.selectionAsync().catch(() => {});
-  }, [activeRound, isPlacingBet, isSettling, pendingWager, tokens.length]);
+
+    if (swipeCardRef.current) {
+      swipeCardRef.current.blowAway(side, () => finalizeSkip(runId));
+    } else {
+      finalizeSkip(runId);
+    }
+  }, [activeRound, finalizeSkip, isPlacingBet, isSettling, pendingWager, tokens.length]);
 
   useShakeToSkip({
     enabled:
@@ -719,8 +801,29 @@ function BlitzScreenContent({
     if (tokens.length > 0) {
       setDeckIndex((prev) => (prev + 1) % tokens.length);
     }
-    setCardResetKey((prev) => prev + 1);
+    setInstantResetKey((prev) => prev + 1);
+    setSlamSeq((n) => n + 1);
   }, [tokens.length]);
+
+  const handleCardLaunch = useCallback((direction: Direction) => {
+    const side: 1 | -1 = direction === 'PUMP' ? 1 : -1;
+    setSpeedlinesSeq((n) => n + 1);
+    setWindFx((prev) => ({ seq: (prev?.seq ?? 0) + 1, side }));
+  }, []);
+
+  const handleButtonDecision = useCallback(
+    (direction: Direction) => {
+      if (!currentToken || activeRound || isPlacingBet || pendingWager || skippingRef.current) {
+        return;
+      }
+      if (swipeCardRef.current) {
+        swipeCardRef.current.commitDirection(direction);
+      } else {
+        void handleSwipeDecision(direction);
+      }
+    },
+    [activeRound, currentToken, handleSwipeDecision, isPlacingBet, pendingWager],
+  );
 
   const betButtonSuffix =
     betPhase === 'signing'
@@ -733,7 +836,13 @@ function BlitzScreenContent({
   const deckLocked = isPlacingBet || Boolean(pendingWager);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const scrollWidth = Math.min(windowWidth - 24, 430);
-  // Short phones drop the poster's portrait so the facts and the reward always fit
+  // Phones use full poster width; tablets & desktop web keep vertical One Piece proportions
+  const availableDeckHeight = Math.max(360, windowHeight - 280);
+  const deckWidth =
+    windowWidth <= 460
+      ? Math.max(280, windowWidth - 36)
+      : Math.max(300, Math.min(windowWidth - 40, Math.round(availableDeckHeight * 0.72), 420));
+  // Short phones tighten poster spacing while keeping the One Piece mugshot visible
   const roomy = windowHeight >= 740;
 
   const latestPrice =
@@ -852,79 +961,67 @@ function BlitzScreenContent({
         </View>
       ) : currentToken ? (
         <View style={styles.stage}>
-          <View style={styles.deck}>
-            {/* The rest of the stack, peeking out from behind the top poster */}
-            <View style={[styles.posterGhost, styles.posterGhostBack]} />
-            <View style={[styles.posterGhost, styles.posterGhostMid]} />
+          <View style={[styles.deck, { width: deckWidth }]}>
+            {/* Deep stack sheet peeking from the back with matching torn parchment silhouette */}
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.posterUnderlay, backPosterStyle]}
+            >
+              <Image
+                source={ART_WANTED.posterSheet}
+                fadeDuration={0}
+                resizeMode="stretch"
+                style={styles.posterBackSheet}
+              />
+            </Animated.View>
+
+            {/* Real next token poster underneath: rises, straightens, and promotes smoothly */}
+            {nextToken ? (
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.posterUnderlay, nextPosterStyle]}
+              >
+                <BlitzWantedPoster
+                  token={nextToken}
+                  index={(deckIndex + 1) % tokens.length}
+                  total={tokens.length}
+                  formatUsd={formatUsdCompact}
+                  formatPct={formatSignedPct}
+                  truncateAddr={truncateAddress}
+                  showPin={false}
+                  dimmed
+                  compact={!roomy}
+                />
+              </Animated.View>
+            ) : null}
 
             <SwipeCard
+              ref={swipeCardRef}
               onSwipe={(dir) => void handleSwipeDecision(dir)}
+              onLaunch={handleCardLaunch}
+              dragProgress={deckProgress}
               disabled={deckLocked}
               resetKey={cardResetKey}
+              instantResetKey={instantResetKey}
               style={styles.posterSlot}
             >
-              <View style={styles.poster}>
-                <Image source={pinArt} fadeDuration={0} style={styles.pin} />
-                <Text style={styles.posterKicker}>
-                  WANTED · {(deckIndex % tokens.length) + 1} OF {tokens.length}
-                </Text>
-
-                {/* The mugshot takes whatever height the poster has to spare */}
-                <View style={styles.mugshotArea}>
-                  {roomy ? <TokenPortrait token={currentToken} /> : null}
-                </View>
-                <Text style={styles.tokenSymbol} numberOfLines={1} adjustsFontSizeToFit>
-                  ${currentToken.symbol}
-                </Text>
-                <Text style={styles.tokenName} numberOfLines={1}>
-                  {currentToken.name} · {truncateAddress(currentToken.token_address)}
-                </Text>
-
-                <View style={styles.priceRow}>
-                  <Text style={styles.price}>{formatChartPrice(currentToken.price_usd)}</Text>
-                  <Text
-                    style={[
-                      styles.delta,
-                      {
-                        color:
-                          currentToken.price_change_5m >= 0
-                            ? EMERALD_INK
-                            : pirateTheme.colors.strawHatRed,
-                      },
-                    ]}
-                  >
-                    {formatSignedPct(currentToken.price_change_5m)} · 5m
-                  </Text>
-                </View>
-
-                <View style={styles.posterRule} />
-
-                <View style={styles.ledger}>
-                  <LedgerRow
-                    label="Liquidity"
-                    value={formatUsdCompact(currentToken.liquidity_usd)}
-                  />
-                  <LedgerRow
-                    label="Buys / sells · 5m"
-                    value={`${currentToken.buys_5m} / ${currentToken.sells_5m}`}
-                  />
-                  <LedgerRow
-                    label="Top 10 hold"
-                    value={`${currentToken.top_10_holders_pct.toFixed(1)}%`}
-                  />
-                </View>
-
-                <View style={styles.authorityRow}>
-                  <AuthorityMark label="Mint" revoked={currentToken.mint_authority_revoked} />
-                  <AuthorityMark label="Freeze" revoked={currentToken.freeze_authority_revoked} />
-                </View>
-
-                <View style={styles.reward}>
-                  <Text style={styles.rewardLabel}>Reward for the right call</Text>
-                  <Text style={styles.rewardValue}>0.095 SOL</Text>
-                </View>
-              </View>
+              <BlitzWantedPoster
+                token={currentToken}
+                index={deckIndex % tokens.length}
+                total={tokens.length}
+                formatUsd={formatUsdCompact}
+                formatPct={formatSignedPct}
+                truncateAddr={truncateAddress}
+                compact={!roomy}
+              />
             </SwipeCard>
+
+            <WantedDeckFx
+              width={deckWidth}
+              wind={windFx}
+              slamSeq={slamSeq}
+              speedlinesSeq={speedlinesSeq}
+            />
 
             {/* Messages sit over the foot of the deck so the controls below never move */}
             {pendingWager && !isPlacingBet ? (
@@ -993,8 +1090,8 @@ function BlitzScreenContent({
 
           <View style={styles.actionDock}>
             <DuelBar
-              onPump={() => void handleSwipeDecision('PUMP')}
-              onDump={() => void handleSwipeDecision('DUMP')}
+              onPump={() => handleButtonDecision('PUMP')}
+              onDump={() => handleButtonDecision('DUMP')}
               disabled={deckLocked}
               busyLabel={betButtonSuffix}
               note="0.05 SOL"
@@ -1220,50 +1317,6 @@ function BlitzScreenContent({
   );
 }
 
-/** The poster's mugshot: the token's logo in an inked frame, or its initial when there is none. */
-function TokenPortrait({ token }: { token: BlitzToken }) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const showImage = Boolean(token.image_url) && failedUrl !== token.image_url;
-  return (
-    <View style={styles.portrait}>
-      {showImage && token.image_url ? (
-        <Image
-          source={{ uri: token.image_url }}
-          style={styles.portraitImage}
-          onError={() => setFailedUrl(token.image_url)}
-          accessibilityIgnoresInvertColors
-        />
-      ) : (
-        <Text style={styles.portraitInitial}>
-          {(token.symbol.trim()[0] ?? '?').toUpperCase()}
-        </Text>
-      )}
-    </View>
-  );
-}
-
-function AuthorityMark({ label, revoked }: { label: string; revoked: boolean }) {
-  return (
-    <View
-      style={styles.authority}
-      accessible
-      accessibilityLabel={`${label} authority ${revoked ? 'revoked' : 'still active'}`}
-    >
-      <View
-        style={[
-          styles.authorityDot,
-          { backgroundColor: revoked ? EMERALD_INK : pirateTheme.colors.strawHatRed },
-        ]}
-      >
-        <Text style={styles.authorityGlyph}>{revoked ? '✓' : '!'}</Text>
-      </View>
-      <Text style={styles.authorityText}>
-        {label} {revoked ? 'revoked' : 'active'}
-      </Text>
-    </View>
-  );
-}
-
 function BlitzScreenStandalone({
   onNavigateToConnect,
 }: {
@@ -1319,171 +1372,28 @@ const styles = StyleSheet.create({
   // ---- deck
   deck: {
     flex: 1,
-    marginHorizontal: 22,
-    marginTop: 10,
+    alignSelf: 'center',
+    marginTop: 8,
     marginBottom: 8,
   },
-  posterGhost: {
-    ...StyleSheet.absoluteFill,
-    borderRadius: 6,
-    borderWidth: 3,
-    borderColor: colors.ink,
-    backgroundColor: colors.parchmentEdge,
-  },
-  posterGhostBack: {
-    transform: [{ rotate: '-3.5deg' }, { translateY: 4 }],
-    backgroundColor: '#C9AE74',
-  },
-  posterGhostMid: {
-    transform: [{ rotate: '2deg' }, { translateY: 2 }],
-  },
-  posterSlot: {
-    flex: 1,
-  },
-  poster: {
-    flex: 1,
-    borderRadius: 6,
-    borderWidth: 3,
-    borderColor: colors.ink,
-    backgroundColor: colors.parchment,
-    paddingHorizontal: 18,
-    paddingTop: 22,
-    paddingBottom: 14,
-    overflow: 'hidden',
-  },
-  pin: {
-    position: 'absolute',
-    top: -2,
-    alignSelf: 'center',
-    width: 24,
-    height: 24,
-  },
-  posterKicker: {
-    ...type.label,
-    textAlign: 'center',
-    color: colors.ink,
-    opacity: 0.62,
-    marginBottom: 10,
-  },
-  mugshotArea: {
-    flex: 1,
-    minHeight: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingBottom: 10,
-  },
-  portrait: {
-    height: '100%',
-    maxHeight: 200,
-    aspectRatio: 1,
-    borderWidth: 3,
-    borderColor: colors.ink,
-    backgroundColor: colors.parchmentEdge,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-    transform: [{ rotate: '-2deg' }],
-  },
-  portraitImage: {
+  posterBackSheet: {
     width: '100%',
     height: '100%',
   },
-  portraitInitial: {
-    fontFamily: fonts.display,
-    fontSize: 72,
-    lineHeight: 84,
-    color: colors.ink,
+  posterUnderlay: {
+    ...StyleSheet.absoluteFill,
   },
-  tokenSymbol: {
-    ...type.poster,
-    fontSize: 34,
-    lineHeight: 40,
-    color: colors.ink,
-    textAlign: 'center',
-  },
-  tokenName: {
-    ...type.body,
-    color: colors.ink,
-    opacity: 0.72,
-    textAlign: 'center',
-  },
-  priceRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    marginTop: 14,
-  },
-  price: {
-    ...type.figure,
-    fontSize: 34,
-    lineHeight: 38,
-    color: colors.ink,
-  },
-  delta: {
-    ...type.value,
-  },
-  posterRule: {
-    height: 3,
-    backgroundColor: colors.ink,
-    marginTop: 10,
-    marginBottom: 12,
-  },
-  ledger: {
-    gap: 7,
-  },
-  authorityRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    columnGap: 18,
-    rowGap: 6,
-    marginTop: 12,
-    marginBottom: 14,
-  },
-  authority: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  authorityDot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  authorityGlyph: {
-    fontFamily: fonts.hudBold,
-    fontSize: 13,
-    lineHeight: 16,
-    color: colors.parchment,
-  },
-  authorityText: {
-    ...type.label,
-    color: colors.ink,
-  },
-  reward: {
-    alignItems: 'center',
-    borderTopWidth: 3,
-    borderBottomWidth: 3,
-    borderColor: colors.ink,
-    paddingVertical: 6,
-  },
-  rewardLabel: {
-    ...type.label,
-    color: colors.ink,
-    opacity: 0.62,
-  },
-  rewardValue: {
-    fontFamily: fonts.display,
-    fontSize: 28,
-    lineHeight: 34,
-    color: colors.strawHatRed,
+  posterSlot: {
+    flex: 1,
   },
 
   // ---- controls
   utilityRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
     paddingHorizontal: 20,
     marginBottom: 8,
   },
@@ -1494,6 +1404,9 @@ const styles = StyleSheet.create({
     color: colors.ivory,
   },
   actionDock: {
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
     paddingHorizontal: 16,
   },
 
