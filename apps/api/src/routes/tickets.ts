@@ -1,7 +1,14 @@
 import { Hono } from 'hono';
 import { requireAuth } from '../middleware/auth';
 import { SolanaServiceError, verifyTicketPurchaseTransaction } from '../services/solana';
-import { creditTicketPurchase, findTicketPurchase, getTicketBalance } from '../services/tickets';
+import {
+  confirmRefundSoon,
+  creditTicketPurchase,
+  findTicketPurchase,
+  getPendingRefund,
+  getTicketBalance,
+  requestTicketRefund,
+} from '../services/tickets';
 import type { AppEnv } from '../types';
 
 /** Mounted at /api/blitz/tickets. */
@@ -9,10 +16,11 @@ export const ticketRoutes = new Hono<AppEnv>();
 
 ticketRoutes.get('/', requireAuth, async (c) => {
   const walletAddress = c.get('walletAddress')!;
-  return c.json({
-    tickets: await getTicketBalance(c.env, walletAddress),
-    pending_refund: null,
-  });
+  const [tickets, pendingRefund] = await Promise.all([
+    getTicketBalance(c.env, walletAddress),
+    getPendingRefund(c.env, walletAddress),
+  ]);
+  return c.json({ tickets, pending_refund: pendingRefund });
 });
 
 /**
@@ -88,4 +96,26 @@ ticketRoutes.post('/purchase', requireAuth, async (c) => {
   });
   if ('conflict' in result) return duplicate();
   return c.json(result);
+});
+
+/**
+ * Cashes out every unspent ticket at full price with one on-chain transfer to the player's
+ * wallet. The balance drops to zero at once; the transfer is confirmed in the background.
+ */
+ticketRoutes.post('/refund', requireAuth, async (c) => {
+  const walletAddress = c.get('walletAddress')!;
+  const refund = await requestTicketRefund(c.env, walletAddress);
+  if (!refund) {
+    return c.json({ error: 'You have no tickets to cash out', code: 'no_tickets' }, 400);
+  }
+  if (refund.payout_state === 'SENT') {
+    const confirming = confirmRefundSoon(c.env, refund.refund_id);
+    try {
+      c.executionCtx.waitUntil(confirming);
+    } catch {
+      // No ExecutionContext (tests): the cron reconciler confirms it instead
+      void confirming.catch(() => undefined);
+    }
+  }
+  return c.json(refund);
 });

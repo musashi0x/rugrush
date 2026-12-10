@@ -5,6 +5,7 @@ import * as coingeckoService from '../../src/services/coingecko';
 import * as notificationsService from '../../src/services/notifications';
 import * as solanaService from '../../src/services/solana';
 import { reconcilePayouts } from '../../src/routes/blitz';
+import { reconcileTicketRefunds } from '../../src/services/tickets';
 import { SolanaServiceError } from '../../src/services/solana';
 import { createTestEnv, createTestWallet } from '../helpers/testEnv';
 
@@ -578,6 +579,170 @@ describe('Blitz tickets', () => {
         'blitz-win:tb-resign'
       );
       expect((await betRow(env, 'tb-resign'))?.payout_tx_sig).toBe('PayoutSig2');
+    });
+  });
+
+  describe('cashing out', () => {
+    const prepared = (signature: string) => ({
+      signature,
+      rawTxBase64: `raw-${signature}`,
+      lastValidBlockHeight: 500,
+    });
+    const refund = (env: TestEnv, token: string) =>
+      app.request('/api/blitz/tickets/refund', authed(token, 'POST', {}), env);
+    const refundRows = async (env: TestEnv, address: string) =>
+      (
+        await env.DB.prepare('SELECT * FROM ticket_refunds WHERE wallet_address = ?')
+          .bind(address)
+          .all<Record<string, any>>()
+      ).results;
+
+    function mockVault(signature = 'RefundSig') {
+      const prepare = vi
+        .spyOn(solanaService, 'prepareVaultTransfer')
+        .mockResolvedValue(prepared(signature));
+      const broadcast = vi.spyOn(solanaService, 'broadcastVaultTransfer').mockResolvedValue(true);
+      const status = vi.spyOn(solanaService, 'getPayoutChainStatus').mockResolvedValue('pending');
+      return { prepare, broadcast, status };
+    }
+
+    it('sends every unspent ticket back at full price, named after the cash-out', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 7);
+      const { prepare, broadcast } = mockVault();
+
+      const res = await refund(env, token);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, any>;
+      expect(body).toMatchObject({
+        tickets: 7,
+        lamports: 17_500_000,
+        payout_tx_sig: 'RefundSig',
+        payout_state: 'SENT',
+      });
+      expect(prepare).toHaveBeenCalledWith(
+        env,
+        address,
+        17_500_000,
+        undefined,
+        `blitz-refund:${body.refund_id}`
+      );
+      expect(broadcast).toHaveBeenCalledWith(env, 'raw-RefundSig');
+      expect(await balanceOf(env, address)).toBe(0);
+      expect(await refundRows(env, address)).toHaveLength(1);
+
+      const balance = await app.request('/api/blitz/tickets', authed(token), env);
+      expect(await balance.json()).toEqual({
+        tickets: 0,
+        pending_refund: {
+          refund_id: body.refund_id,
+          tickets: 7,
+          lamports: 17_500_000,
+          payout_tx_sig: 'RefundSig',
+          payout_state: 'SENT',
+        },
+      });
+    });
+
+    it('has nothing to send back without tickets, and never pays the same tickets twice', async () => {
+      const { env } = createTestEnv();
+      const empty = await seedUser(env, 0);
+      mockVault();
+      const none = await refund(env, empty.token);
+      expect(none.status).toBe(400);
+      expect(await none.json()).toMatchObject({ code: 'no_tickets' });
+
+      const { token, address } = await seedUser(env, 4);
+      const results = await Promise.all([refund(env, token), refund(env, token)]);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+      const rows = await refundRows(env, address);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ tickets: 4, lamports: 10_000_000 });
+      expect(await balanceOf(env, address)).toBe(0);
+    });
+
+    it('records the cash-out even when the vault cannot sign yet, and signs it later', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 2);
+      const { prepare, broadcast } = mockVault();
+      prepare.mockRejectedValueOnce(new SolanaServiceError('Vault has insufficient Devnet SOL', 503));
+
+      const res = await refund(env, token);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, any>;
+      expect(body).toMatchObject({ tickets: 2, payout_tx_sig: null, payout_state: 'SENT' });
+      expect(broadcast).not.toHaveBeenCalled();
+      expect(await balanceOf(env, address)).toBe(0);
+
+      const summary = await reconcileTicketRefunds(env);
+      expect(summary).toEqual({ confirmed: 0, resent: 0, resigned: 1 });
+      expect(prepare).toHaveBeenLastCalledWith(
+        env,
+        address,
+        5_000_000,
+        undefined,
+        `blitz-refund:${body.refund_id}`
+      );
+      expect(broadcast).toHaveBeenCalledWith(env, 'raw-RefundSig');
+      expect((await refundRows(env, address))[0]).toMatchObject({
+        payout_tx_sig: 'RefundSig',
+        payout_state: 'SENT',
+      });
+    });
+
+    it('drives a cash-out to confirmed: re-send while valid, re-sign once expired', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 3);
+      const { prepare, broadcast, status } = mockVault('RefundSigA');
+      const body = (await (await refund(env, token)).json()) as Record<string, any>;
+      broadcast.mockClear();
+
+      // Still inside its blockhash window: the same bytes go out again
+      expect(await reconcileTicketRefunds(env)).toEqual({ confirmed: 0, resent: 1, resigned: 0 });
+      expect(broadcast).toHaveBeenCalledWith(env, 'raw-RefundSigA');
+      expect(prepare).toHaveBeenCalledTimes(1);
+
+      // It can no longer land: a new transaction, same amount and memo
+      status.mockResolvedValue('expired');
+      prepare.mockResolvedValue(prepared('RefundSigB'));
+      expect(await reconcileTicketRefunds(env, { refundId: body.refund_id })).toEqual({
+        confirmed: 0,
+        resent: 0,
+        resigned: 1,
+      });
+      expect(prepare).toHaveBeenLastCalledWith(
+        env,
+        address,
+        7_500_000,
+        undefined,
+        `blitz-refund:${body.refund_id}`
+      );
+
+      status.mockResolvedValue('confirmed');
+      expect(await reconcileTicketRefunds(env)).toEqual({ confirmed: 1, resent: 0, resigned: 0 });
+      expect((await refundRows(env, address))[0]).toMatchObject({
+        payout_tx_sig: 'RefundSigB',
+        payout_state: 'CONFIRMED',
+        payout_raw_tx: null,
+      });
+      const balance = await app.request('/api/blitz/tickets', authed(token), env);
+      expect(await balance.json()).toEqual({ tickets: 0, pending_refund: null });
+
+      // Nothing left to do
+      expect(await reconcileTicketRefunds(env)).toEqual({ confirmed: 0, resent: 0, resigned: 0 });
+    });
+
+    it('leaves a cash-out alone when the RPC cannot say where it is', async () => {
+      const { env } = createTestEnv();
+      const { token, address } = await seedUser(env, 3);
+      const { prepare, broadcast, status } = mockVault();
+      await refund(env, token);
+      broadcast.mockClear();
+      status.mockRejectedValue(new Error('RPC 503'));
+      expect(await reconcileTicketRefunds(env)).toEqual({ confirmed: 0, resent: 0, resigned: 0 });
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(broadcast).not.toHaveBeenCalled();
+      expect((await refundRows(env, address))[0].payout_state).toBe('SENT');
     });
   });
 });

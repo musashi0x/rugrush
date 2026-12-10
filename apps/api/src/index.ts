@@ -4,6 +4,7 @@ import { arcadeRoutes } from './routes/arcade';
 import { authRoutes, purgeExpiredNonces } from './routes/auth';
 import { blitzRoutes, reconcilePayouts, settleExpiredBets } from './routes/blitz';
 import { ticketRoutes } from './routes/tickets';
+import { reconcileTicketRefunds } from './services/tickets';
 import { leaderboardRoutes } from './routes/leaderboard';
 import { siteRoutes } from './routes/site';
 import type { AppEnv, Bindings } from './types';
@@ -50,6 +51,7 @@ export async function runScheduledMaintenance(env: Bindings): Promise<void> {
   const steps: Array<[string, () => Promise<unknown>]> = [
     ['settleExpiredBets', () => settleExpiredBets(env)],
     ['reconcilePayouts', () => reconcilePayouts(env)],
+    ['reconcileTicketRefunds', () => reconcileTicketRefunds(env)],
     ['purgeExpiredNonces', () => purgeExpiredNonces(env)],
   ];
   for (const [name, run] of steps) {

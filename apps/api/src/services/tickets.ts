@@ -1,5 +1,10 @@
-import type { Bindings, Direction } from '../types';
-import { TICKET_LAMPORTS } from './solana';
+import type { Bindings, Direction, TicketRefundRow } from '../types';
+import {
+  TICKET_LAMPORTS,
+  broadcastVaultTransfer,
+  getPayoutChainStatus,
+  prepareVaultTransfer,
+} from './solana';
 
 /**
  * Blitz tickets. The balance is `users.blitz_tickets`; every change to it shares one D1 batch
@@ -143,4 +148,195 @@ export async function hasLiveTicketRound(
   return Boolean(
     await env.DB.prepare(`${LIVE_TICKET_ROUND} LIMIT 1`).bind(walletAddress, now).first()
   );
+}
+
+/** What the app is told about a cash-out. */
+export interface TicketRefundView {
+  refund_id: string;
+  tickets: number;
+  lamports: number;
+  payout_tx_sig: string | null;
+  payout_state: 'SENT' | 'CONFIRMED';
+}
+
+function refundView(row: TicketRefundRow): TicketRefundView {
+  return {
+    refund_id: row.id,
+    tickets: Number(row.tickets),
+    lamports: Number(row.lamports),
+    payout_tx_sig: row.payout_tx_sig,
+    payout_state: row.payout_state === 'CONFIRMED' ? 'CONFIRMED' : 'SENT',
+  };
+}
+
+async function readRefund(env: Bindings, refundId: string): Promise<TicketRefundRow | null> {
+  return env.DB.prepare('SELECT * FROM ticket_refunds WHERE id = ?')
+    .bind(refundId)
+    .first<TicketRefundRow>();
+}
+
+/** The wallet's newest cash-out that has not confirmed on-chain yet. */
+export async function getPendingRefund(
+  env: Bindings,
+  walletAddress: string
+): Promise<TicketRefundView | null> {
+  const row = await env.DB.prepare(
+    `SELECT * FROM ticket_refunds
+     WHERE wallet_address = ? AND payout_state = 'SENT'
+     ORDER BY created_at DESC LIMIT 1`
+  )
+    .bind(walletAddress)
+    .first<TicketRefundRow>();
+  return row ? refundView(row) : null;
+}
+
+/**
+ * Signs a (new) transfer for a cash-out and persists it BEFORE broadcasting, guarded on the
+ * signature we believe is current so two reconcilers can never both replace it.
+ */
+async function signAndPersistRefund(
+  env: Bindings,
+  refund: TicketRefundRow,
+  previousSig: string | null
+): Promise<boolean> {
+  const prepared = await prepareVaultTransfer(
+    env,
+    refund.wallet_address,
+    Number(refund.lamports),
+    undefined,
+    `blitz-refund:${refund.id}`
+  );
+  const res = await env.DB.prepare(
+    `UPDATE ticket_refunds
+     SET payout_tx_sig = ?, payout_raw_tx = ?, payout_last_valid_block_height = ?
+     WHERE id = ? AND payout_state = 'SENT' AND payout_tx_sig IS ?`
+  )
+    .bind(
+      prepared.signature,
+      prepared.rawTxBase64,
+      prepared.lastValidBlockHeight,
+      refund.id,
+      previousSig
+    )
+    .run();
+  if (Number(res.meta?.changes ?? 0) !== 1) return false;
+  await broadcastVaultTransfer(env, prepared.rawTxBase64);
+  return true;
+}
+
+/**
+ * Takes every unspent ticket off the wallet and owes it their full price, in one transaction.
+ * The transfer is signed afterwards; if that fails the cash-out stays recorded as 'SENT' with
+ * no transaction and `reconcileTicketRefunds` signs it later. Resolves null with no tickets.
+ */
+export async function requestTicketRefund(
+  env: Bindings,
+  walletAddress: string
+): Promise<TicketRefundView | null> {
+  const refundId = crypto.randomUUID();
+  const now = Date.now();
+  const [insertRes] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO ticket_refunds (id, wallet_address, tickets, lamports, created_at, payout_state)
+       SELECT ?, wallet_address, blitz_tickets, blitz_tickets * ?, ?, 'SENT'
+       FROM users WHERE wallet_address = ? AND blitz_tickets >= 1`
+    ).bind(refundId, TICKET_LAMPORTS, now, walletAddress),
+    env.DB.prepare(
+      `UPDATE users SET blitz_tickets = 0, updated_at = ?
+       WHERE wallet_address = ? AND EXISTS (SELECT 1 FROM ticket_refunds WHERE id = ?)`
+    ).bind(now, walletAddress, refundId),
+  ]);
+  if (Number(insertRes?.meta?.changes ?? 0) !== 1) return null;
+
+  const row = await readRefund(env, refundId);
+  if (!row) return null;
+  try {
+    await signAndPersistRefund(env, row, null);
+  } catch (err) {
+    console.warn(
+      `[Refund] cash-out ${refundId} deferred to reconciler:`,
+      err instanceof Error ? err.message : err
+    );
+  }
+  return refundView((await readRefund(env, refundId)) ?? row);
+}
+
+/**
+ * Drives every cash-out in state 'SENT' to 'CONFIRMED', exactly like bet payouts:
+ * confirmed -> mark it; still within its blockhash -> re-broadcast the same bytes;
+ * expired, failed or never signed -> sign a fresh transaction.
+ */
+export async function reconcileTicketRefunds(
+  env: Bindings,
+  options?: { refundId?: string; limit?: number }
+): Promise<{ confirmed: number; resent: number; resigned: number }> {
+  const rows = options?.refundId
+    ? await env.DB.prepare(`SELECT * FROM ticket_refunds WHERE id = ? AND payout_state = 'SENT'`)
+        .bind(options.refundId)
+        .all<TicketRefundRow>()
+    : await env.DB.prepare(
+        `SELECT * FROM ticket_refunds WHERE payout_state = 'SENT'
+         ORDER BY created_at ASC LIMIT ?`
+      )
+        .bind(options?.limit ?? 25)
+        .all<TicketRefundRow>();
+
+  const summary = { confirmed: 0, resent: 0, resigned: 0 };
+
+  for (const refund of rows.results ?? []) {
+    try {
+      if (
+        !refund.payout_tx_sig ||
+        !refund.payout_raw_tx ||
+        refund.payout_last_valid_block_height == null
+      ) {
+        if (await signAndPersistRefund(env, refund, refund.payout_tx_sig ?? null)) {
+          summary.resigned += 1;
+        }
+        continue;
+      }
+
+      const chain = await getPayoutChainStatus(
+        env,
+        refund.payout_tx_sig,
+        Number(refund.payout_last_valid_block_height)
+      );
+
+      if (chain === 'confirmed') {
+        const res = await env.DB.prepare(
+          `UPDATE ticket_refunds SET payout_state = 'CONFIRMED', payout_raw_tx = NULL
+           WHERE id = ? AND payout_state = 'SENT' AND payout_tx_sig = ?`
+        )
+          .bind(refund.id, refund.payout_tx_sig)
+          .run();
+        if (Number(res.meta?.changes ?? 0) === 1) summary.confirmed += 1;
+      } else if (chain === 'pending') {
+        if (await broadcastVaultTransfer(env, refund.payout_raw_tx)) summary.resent += 1;
+      } else {
+        if (await signAndPersistRefund(env, refund, refund.payout_tx_sig)) summary.resigned += 1;
+      }
+    } catch (err) {
+      console.warn(
+        `[Reconcile] cash-out ${refund.id} not reconciled:`,
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+
+  return summary;
+}
+
+/** Polls one cash-out a few times right after it is requested, so it confirms without waiting for cron. */
+export async function confirmRefundSoon(
+  env: Bindings,
+  refundId: string,
+  attempts = 5,
+  delayMs = 2_000
+): Promise<void> {
+  for (let i = 0; i < attempts; i++) {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    const row = await readRefund(env, refundId);
+    if (row?.payout_state !== 'SENT') return;
+    await reconcileTicketRefunds(env, { refundId });
+  }
 }
