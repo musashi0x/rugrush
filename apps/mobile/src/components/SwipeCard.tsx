@@ -11,8 +11,8 @@ import React, {
 import {
   Dimensions,
   StyleSheet,
-  View,
   useWindowDimensions,
+  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -34,8 +34,6 @@ import Animated, {
 } from 'react-native-reanimated';
 import type { Direction } from '../types/api';
 import { SPRITES, type SpriteSheet } from './art/sprites';
-
-const STAMP_WIDTH = 190;
 
 const INITIAL_SCREEN_WIDTH = Dimensions.get('window').width;
 export const SWIPE_THRESHOLD = Math.min(125, Math.round(INITIAL_SCREEN_WIDTH * 0.28));
@@ -80,6 +78,8 @@ export interface SwipeCardProps {
   style?: StyleProp<ViewStyle>;
 }
 
+const SNAP_SPRING = { damping: 20, stiffness: 310, mass: 0.85 };
+
 export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function SwipeCard(
   {
     children,
@@ -89,15 +89,19 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
     disabled = false,
     resetKey,
     instantResetKey,
-    threshold = SWIPE_THRESHOLD,
+    threshold,
     style,
   },
   ref,
 ) {
   const reducedMotion = useReducedMotion();
   const { width: windowWidth } = useWindowDimensions();
-  const offscreenDistance = Math.round(Math.max(windowWidth, 390) * 1.15);
-  const rotateSpan = Math.min(windowWidth, 460) * 0.65;
+  const [cardWidth, setCardWidth] = useState(() => Math.min(windowWidth - 36, 360));
+  const activeThreshold = threshold ?? Math.min(115, Math.max(76, Math.round(cardWidth * 0.3)));
+  const offscreenDistance = Math.round(Math.max(windowWidth, 390) * 1.2);
+  const rotateSpan = Math.max(160, Math.min(cardWidth, 420) * 0.72);
+  const stampWidth = Math.min(176, Math.max(124, Math.round(cardWidth * 0.5)));
+
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
   const extraRotate = useSharedValue(0);
@@ -105,8 +109,17 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
   const cardOpacity = useSharedValue(1);
   // Programmatic stamp slam progress: +0..+1 stamps PUMP, -0..-1 stamps DUMP
   const forcedStamp = useSharedValue(0);
+  // Suppresses drag stamp during spring-back recovery so returning cards never flash a verdict
+  const suppressStamp = useSharedValue(false);
   const isCommitted = useSharedValue(false);
   const lastCrossedDirection = useSharedValue<'LEFT' | 'RIGHT' | 'NONE'>('NONE');
+
+  const onCardLayout = useCallback((event: LayoutChangeEvent) => {
+    const w = event.nativeEvent.layout.width;
+    if (w > 0) {
+      setCardWidth((prev) => (Math.abs(prev - w) > 2 ? w : prev));
+    }
+  }, []);
 
   // A finished swipe is handed from the UI thread to React as state, and an effect delivers it
   // to the parent's latest `onSwipe`. The gesture therefore depends only on stable values and
@@ -153,6 +166,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
     cancelAnimation(cardOpacity);
     cancelAnimation(forcedStamp);
     isCommitted.set(false);
+    suppressStamp.set(false);
     lastCrossedDirection.set('NONE');
     translateX.set(0);
     translateY.set(0);
@@ -172,6 +186,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
     forcedStamp,
     isCommitted,
     lastCrossedDirection,
+    suppressStamp,
     translateX,
     translateY,
   ]);
@@ -182,18 +197,23 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
     snapToCenter();
   }, [instantResetKey, snapToCenter]);
 
-  // Reset card smoothly back to center when resetKey changes (e.g. MWA cancel or next card)
+  // Reset card smoothly back to center when resetKey changes (e.g. MWA cancel or low SOL)
   useEffect(() => {
     isCommitted.set(false);
+    suppressStamp.set(true);
     lastCrossedDirection.set('NONE');
     forcedStamp.set(0);
-    cardOpacity.set(withTiming(1, { duration: 140 }));
-    cardScale.set(withSpring(1, { damping: 18, stiffness: 220 }));
-    extraRotate.set(withSpring(0, { damping: 18, stiffness: 220 }));
-    translateX.set(withSpring(0, { damping: 18, stiffness: 220 }));
-    translateY.set(withSpring(0, { damping: 18, stiffness: 220 }));
+    cardOpacity.set(withTiming(1, { duration: 150 }));
+    cardScale.set(withSpring(1, SNAP_SPRING));
+    extraRotate.set(withSpring(0, SNAP_SPRING));
+    translateX.set(
+      withSpring(0, SNAP_SPRING, (finished) => {
+        if (finished) suppressStamp.set(false);
+      }),
+    );
+    translateY.set(withSpring(0, SNAP_SPRING));
     if (dragProgress) {
-      dragProgress.set(withSpring(0, { damping: 18, stiffness: 220 }));
+      dragProgress.set(withSpring(0, SNAP_SPRING));
     }
   }, [
     resetKey,
@@ -204,6 +224,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
     forcedStamp,
     isCommitted,
     lastCrossedDirection,
+    suppressStamp,
     translateX,
     translateY,
   ]);
@@ -214,37 +235,50 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
       commitDirection: (direction: Direction) => {
         if (disabled || isCommitted.get()) return;
         isCommitted.set(true);
+        suppressStamp.set(false);
         notifyLaunch(direction);
         const side: 1 | -1 = direction === 'PUMP' ? 1 : -1;
         if (reducedMotion) {
           handleCommit(direction);
           return;
         }
-        // Stamp slams onto the paper first, then the poster rockets offscreen
+        // Stamp slams onto the paper first, then the poster whips offscreen with anime punch
         forcedStamp.set(
-          withTiming(side, { duration: 95, easing: Easing.out(Easing.cubic) }),
+          withTiming(side, { duration: 90, easing: Easing.out(Easing.cubic) }),
+        );
+        cardScale.set(
+          withSequence(
+            withTiming(1.03, { duration: 80, easing: Easing.out(Easing.quad) }),
+            withTiming(0.92, { duration: 220, easing: Easing.in(Easing.quad) }),
+          ),
         );
         extraRotate.set(
           withSequence(
             withTiming(-side * 2.5, { duration: 75 }),
-            withTiming(side * 10, { duration: 210, easing: Easing.in(Easing.quad) }),
+            withTiming(side * 12, { duration: 220, easing: Easing.in(Easing.quad) }),
           ),
         );
         translateY.set(
           withSequence(
             withTiming(-12, { duration: 75 }),
-            withTiming(-54, { duration: 210, easing: Easing.in(Easing.quad) }),
+            withTiming(-68, { duration: 220, easing: Easing.in(Easing.quad) }),
+          ),
+        );
+        cardOpacity.set(
+          withSequence(
+            withTiming(1, { duration: 155 }),
+            withTiming(0.25, { duration: 145, easing: Easing.in(Easing.quad) }),
           ),
         );
         if (dragProgress) {
-          dragProgress.set(withTiming(1, { duration: 240, easing: Easing.out(Easing.cubic) }));
+          dragProgress.set(withTiming(1, { duration: 250, easing: Easing.out(Easing.cubic) }));
         }
         translateX.set(
           withSequence(
-            withTiming(side * 16, { duration: 85 }),
+            withTiming(side * 18, { duration: 80 }),
             withTiming(
               side * offscreenDistance,
-              { duration: 210, easing: Easing.in(Easing.cubic) },
+              { duration: 220, easing: Easing.in(Easing.cubic) },
               (finished) => {
                 if (finished) {
                   runOnJS(handleCommit)(direction);
@@ -271,31 +305,33 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
           dragProgress.set(0);
         }
         isCommitted.set(true);
+        suppressStamp.set(true);
         forcedStamp.set(0);
         translateX.set(0);
         translateY.set(0);
         extraRotate.set(0);
         cardScale.set(1);
         cardOpacity.set(1);
+
         // Sea-wind unpins the poster: brief upward lift/flutter, then sweeps off in a curved arc
         const liftMs = 60;
         const flyMs = 250;
         cardScale.set(
           withSequence(
             withTiming(1.025, { duration: liftMs, easing: Easing.out(Easing.quad) }),
-            withTiming(0.9, { duration: flyMs, easing: Easing.in(Easing.quad) }),
+            withTiming(0.88, { duration: flyMs, easing: Easing.in(Easing.quad) }),
           ),
         );
         extraRotate.set(
           withSequence(
             withTiming(-side * 4.5, { duration: liftMs, easing: Easing.out(Easing.quad) }),
-            withTiming(side * 19, { duration: flyMs, easing: Easing.in(Easing.cubic) }),
+            withTiming(side * 20, { duration: flyMs, easing: Easing.in(Easing.cubic) }),
           ),
         );
         translateY.set(
           withSequence(
             withTiming(-20, { duration: liftMs, easing: Easing.out(Easing.quad) }),
-            withTiming(-126, { duration: flyMs, easing: Easing.in(Easing.quad) }),
+            withTiming(-130, { duration: flyMs, easing: Easing.in(Easing.quad) }),
           ),
         );
         cardOpacity.set(
@@ -313,7 +349,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
           withSequence(
             withTiming(-side * 14, { duration: liftMs, easing: Easing.out(Easing.quad) }),
             withTiming(
-              side * offscreenDistance * 1.12,
+              side * offscreenDistance * 1.08,
               { duration: flyMs, easing: Easing.in(Easing.cubic) },
               (finished) => {
                 if (finished) {
@@ -340,6 +376,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
       offscreenDistance,
       reducedMotion,
       snapToCenter,
+      suppressStamp,
       translateX,
       translateY,
     ],
@@ -349,28 +386,36 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
     () =>
       Gesture.Pan()
         .enabled(!disabled)
-        .activeOffsetX([-12, 12])
-        .failOffsetY([-24, 24])
+        .activeOffsetX([-8, 8])
+        .failOffsetY([-64, 64])
+        .onStart(() => {
+          if (isCommitted.get()) return;
+          suppressStamp.set(false);
+          // Tactile unpin lift the moment the thumb grabs the poster
+          cardScale.set(withTiming(1.022, { duration: 110, easing: Easing.out(Easing.quad) }));
+        })
         .onUpdate((event) => {
           if (isCommitted.get()) return;
           translateX.set(event.translationX);
-          translateY.set(event.translationY * 0.18 - Math.min(18, Math.abs(event.translationX) * 0.08));
+          // Follow vertical thumb motion lightly while peeling slightly upward off the pin
+          const peelLift = Math.min(22, Math.abs(event.translationX) * 0.1);
+          translateY.set(event.translationY * 0.22 - peelLift);
           if (dragProgress) {
-            const p = Math.min(0.75, Math.abs(event.translationX) / (threshold * 1.35));
+            const p = Math.min(0.85, Math.abs(event.translationX) / (activeThreshold * 1.25));
             dragProgress.set(p);
           }
 
-          if (event.translationX >= threshold && lastCrossedDirection.get() !== 'RIGHT') {
+          if (event.translationX >= activeThreshold && lastCrossedDirection.get() !== 'RIGHT') {
             lastCrossedDirection.set('RIGHT');
             runOnJS(triggerThresholdHaptic)();
           } else if (
-            event.translationX <= -threshold &&
+            event.translationX <= -activeThreshold &&
             lastCrossedDirection.get() !== 'LEFT'
           ) {
             lastCrossedDirection.set('LEFT');
             runOnJS(triggerThresholdHaptic)();
           } else if (
-            Math.abs(event.translationX) < threshold * 0.75 &&
+            Math.abs(event.translationX) < activeThreshold * 0.72 &&
             lastCrossedDirection.get() !== 'NONE'
           ) {
             lastCrossedDirection.set('NONE');
@@ -381,13 +426,13 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
           const projected = event.translationX + event.velocityX * 0.12;
           let decision: Direction | null = null;
           if (
-            event.translationX >= threshold ||
-            (projected >= threshold * 1.15 && event.translationX > 36)
+            event.translationX >= activeThreshold ||
+            (projected >= activeThreshold * 1.12 && event.translationX > 30)
           ) {
             decision = 'PUMP';
           } else if (
-            event.translationX <= -threshold ||
-            (projected <= -threshold * 1.15 && event.translationX < -36)
+            event.translationX <= -activeThreshold ||
+            (projected <= -activeThreshold * 1.12 && event.translationX < -30)
           ) {
             decision = 'DUMP';
           }
@@ -395,31 +440,74 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
           if (decision) {
             isCommitted.set(true);
             runOnJS(notifyLaunch)(decision);
-            const side = decision === 'PUMP' ? 1 : -1;
+            const side: 1 | -1 = decision === 'PUMP' ? 1 : -1;
             const targetX = side * offscreenDistance;
+            // Fast flicks fly off snappier; slow drags carry through smoothly
+            const speed = Math.abs(event.velocityX);
+            const exitMs = Math.round(Math.max(150, Math.min(230, 240 - speed * 0.045)));
             if (dragProgress) {
-              dragProgress.set(withTiming(1, { duration: 210, easing: Easing.out(Easing.cubic) }));
+              dragProgress.set(
+                withTiming(1, { duration: exitMs, easing: Easing.out(Easing.cubic) }),
+              );
             }
-            extraRotate.set(withTiming(side * 6, { duration: 210 }));
+            cardScale.set(withTiming(0.92, { duration: exitMs, easing: Easing.in(Easing.quad) }));
+            cardOpacity.set(
+              withSequence(
+                withTiming(1, { duration: Math.round(exitMs * 0.45) }),
+                withTiming(0.25, {
+                  duration: Math.round(exitMs * 0.55),
+                  easing: Easing.in(Easing.quad),
+                }),
+              ),
+            );
+            extraRotate.set(
+              withTiming(side * 9, { duration: exitMs, easing: Easing.out(Easing.quad) }),
+            );
             translateX.set(
-              withTiming(targetX, { duration: 210 }, (finished) => {
-                if (finished) {
-                  runOnJS(handleCommit)(decision);
-                }
+              withTiming(
+                targetX,
+                { duration: exitMs, easing: Easing.out(Easing.cubic) },
+                (finished) => {
+                  if (finished) {
+                    runOnJS(handleCommit)(decision);
+                  }
+                },
+              ),
+            );
+            translateY.set(
+              withTiming(event.translationY * 0.25 - 64, {
+                duration: exitMs,
+                easing: Easing.out(Easing.quad),
               }),
             );
-            translateY.set(withTiming(event.translationY * 0.25 - 42, { duration: 210 }));
           } else {
             lastCrossedDirection.set('NONE');
-            translateX.set(withSpring(0, { damping: 16, stiffness: 210 }));
-            translateY.set(withSpring(0, { damping: 16, stiffness: 210 }));
-            extraRotate.set(withSpring(0, { damping: 16, stiffness: 210 }));
+            cardScale.set(withSpring(1, SNAP_SPRING));
+            translateX.set(withSpring(0, SNAP_SPRING));
+            translateY.set(withSpring(0, SNAP_SPRING));
+            extraRotate.set(withSpring(0, SNAP_SPRING));
             if (dragProgress) {
-              dragProgress.set(withSpring(0, { damping: 16, stiffness: 210 }));
+              dragProgress.set(withSpring(0, SNAP_SPRING));
             }
+          }
+        })
+        .onFinalize(() => {
+          // Safety net: if a touch is cancelled or interrupted mid-drag before commit, never leave
+          // the poster stranded halfway across the screen.
+          if (isCommitted.get()) return;
+          lastCrossedDirection.set('NONE');
+          cardScale.set(withSpring(1, SNAP_SPRING));
+          translateX.set(withSpring(0, SNAP_SPRING));
+          translateY.set(withSpring(0, SNAP_SPRING));
+          extraRotate.set(withSpring(0, SNAP_SPRING));
+          if (dragProgress) {
+            dragProgress.set(withSpring(0, SNAP_SPRING));
           }
         }),
     [
+      activeThreshold,
+      cardOpacity,
+      cardScale,
       disabled,
       dragProgress,
       extraRotate,
@@ -428,7 +516,7 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
       lastCrossedDirection,
       notifyLaunch,
       offscreenDistance,
-      threshold,
+      suppressStamp,
       translateX,
       translateY,
       triggerThresholdHaptic,
@@ -440,16 +528,25 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
       interpolate(
         translateX.value,
         [-rotateSpan, 0, rotateSpan],
-        [-14, 0, 14],
+        [-15, 0, 15],
         Extrapolation.CLAMP,
       ) + extraRotate.value;
+
+    const peelYDeg = interpolate(
+      translateX.value,
+      [-rotateSpan, 0, rotateSpan],
+      [9, 0, -9],
+      Extrapolation.CLAMP,
+    );
 
     return {
       opacity: cardOpacity.value,
       transform: [
+        { perspective: 950 },
         { translateX: translateX.value },
         { translateY: translateY.value },
         { rotateZ: `${rotateDeg}deg` },
+        { rotateY: `${peelYDeg}deg` },
         { scale: cardScale.value },
       ],
     };
@@ -457,20 +554,24 @@ export const SwipeCard = forwardRef<SwipeCardHandle, SwipeCardProps>(function Sw
 
   return (
     <GestureDetector gesture={panGesture}>
-      <Animated.View style={[cardAnimatedStyle, style]}>
+      <Animated.View style={[cardAnimatedStyle, style]} onLayout={onCardLayout}>
         {children}
         <DragStamp
           sheet={SPRITES.stampPump}
           drag={translateX}
           forced={forcedStamp}
-          threshold={threshold}
+          suppressed={suppressStamp}
+          threshold={activeThreshold}
+          width={stampWidth}
           side={1}
         />
         <DragStamp
           sheet={SPRITES.stampDump}
           drag={translateX}
           forced={forcedStamp}
-          threshold={threshold}
+          suppressed={suppressStamp}
+          threshold={activeThreshold}
+          width={stampWidth}
           side={-1}
         />
       </Animated.View>
@@ -487,61 +588,81 @@ function DragStamp({
   sheet,
   drag,
   forced,
+  suppressed,
   threshold,
+  width,
   side,
 }: {
   sheet: SpriteSheet;
   drag: SharedValue<number>;
   forced: SharedValue<number>;
+  suppressed: SharedValue<boolean>;
   threshold: number;
+  width: number;
   side: 1 | -1;
 }) {
   const { columns, rows, frames, frameWidth, frameHeight } = sheet;
-  const height = Math.round((STAMP_WIDTH * frameHeight) / frameWidth);
+  const height = Math.round((width * frameHeight) / frameWidth);
 
-  const sheetStyle = useAnimatedStyle(() => {
-    const dragPull = interpolate(drag.value * side, [18, threshold], [0, 1], Extrapolation.CLAMP);
+  const containerStyle = useAnimatedStyle(() => {
+    if (suppressed.value) {
+      return { opacity: 0, transform: [{ scale: 0.9 }] };
+    }
+    const dragPull = interpolate(drag.value * side, [16, threshold], [0, 1], Extrapolation.CLAMP);
     const forcedPull = interpolate(forced.value * side, [0, 1], [0, 1], Extrapolation.CLAMP);
     const pull = Math.max(dragPull, forcedPull);
+    const opacity = interpolate(pull, [0, 0.08, 0.3], [0, 0.85, 1], Extrapolation.CLAMP);
+    const scale = interpolate(pull, [0, 0.75, 1], [1.14, 0.97, 1], Extrapolation.CLAMP);
+    return {
+      opacity,
+      transform: [{ scale }],
+    };
+  });
+
+  const sheetStyle = useAnimatedStyle(() => {
+    const dragPull = interpolate(drag.value * side, [16, threshold], [0, 1], Extrapolation.CLAMP);
+    const forcedPull = interpolate(forced.value * side, [0, 1], [0, 1], Extrapolation.CLAMP);
+    const pull = suppressed.value ? 0 : Math.max(dragPull, forcedPull);
     const index = Math.round(pull * (frames - 1));
     return {
       transform: [
-        { translateX: -(index % columns) * STAMP_WIDTH },
+        { translateX: -(index % columns) * width },
         { translateY: -Math.floor(index / columns) * height },
       ],
     };
   });
 
   return (
-    <View
+    <Animated.View
       pointerEvents="none"
       style={[
         styles.stamp,
-        { width: STAMP_WIDTH, height },
+        { width, height },
         side === 1 ? styles.stampPump : styles.stampDump,
+        containerStyle,
       ]}
     >
       <Animated.Image
         source={sheet.source}
         fadeDuration={0}
         resizeMode="stretch"
-        style={[{ width: STAMP_WIDTH * columns, height: height * rows }, sheetStyle]}
+        style={[{ width: width * columns, height: height * rows }, sheetStyle]}
       />
-    </View>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
   stamp: {
     position: 'absolute',
-    top: 64,
+    top: '15%',
     overflow: 'hidden',
   },
   // A right swipe stamps the left side of the card (the part still on screen), and vice versa
   stampPump: {
-    left: 14,
+    left: 16,
   },
   stampDump: {
-    right: 14,
+    right: 16,
   },
 });

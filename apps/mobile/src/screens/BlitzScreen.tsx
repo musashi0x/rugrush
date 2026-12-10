@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Image,
   Modal,
   Pressable,
   StyleSheet,
@@ -15,6 +16,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
+import { ART_WANTED } from '../components/art/assets';
 import { Burst } from '../components/art/Burst';
 import { ScrollCard } from '../components/art/ScrollCard';
 import { Sprite } from '../components/art/Sprite';
@@ -223,10 +225,22 @@ function BlitzScreenContent({
 
   const nextPosterStyle = useAnimatedStyle(() => {
     const p = deckProgress.value;
-    const scale = interpolate(p, [0, 1], [0.955, 1], Extrapolation.CLAMP);
-    const rotate = interpolate(p, [0, 1], [2.4, 0], Extrapolation.CLAMP);
-    const translateY = interpolate(p, [0, 1], [4, 0], Extrapolation.CLAMP);
-    const opacity = interpolate(p, [0, 1], [0.92, 1], Extrapolation.CLAMP);
+    const scale = interpolate(p, [0, 1], [0.95, 1], Extrapolation.CLAMP);
+    const rotate = interpolate(p, [0, 1], [2.2, 0], Extrapolation.CLAMP);
+    const translateY = interpolate(p, [0, 1], [5, 0], Extrapolation.CLAMP);
+    const opacity = interpolate(p, [0, 1], [0.9, 1], Extrapolation.CLAMP);
+    return {
+      opacity,
+      transform: [{ translateY }, { rotateZ: `${rotate}deg` }, { scale }],
+    };
+  });
+
+  const backPosterStyle = useAnimatedStyle(() => {
+    const p = deckProgress.value;
+    const scale = interpolate(p, [0, 1], [0.915, 0.95], Extrapolation.CLAMP);
+    const rotate = interpolate(p, [0, 1], [-3.2, -1.6], Extrapolation.CLAMP);
+    const translateY = interpolate(p, [0, 1], [8, 5], Extrapolation.CLAMP);
+    const opacity = interpolate(p, [0, 1], [0.72, 0.86], Extrapolation.CLAMP);
     return {
       opacity,
       transform: [{ translateY }, { rotateZ: `${rotate}deg` }, { scale }],
@@ -791,8 +805,10 @@ function BlitzScreenContent({
     setSlamSeq((n) => n + 1);
   }, [tokens.length]);
 
-  const handleCardLaunch = useCallback(() => {
+  const handleCardLaunch = useCallback((direction: Direction) => {
+    const side: 1 | -1 = direction === 'PUMP' ? 1 : -1;
     setSpeedlinesSeq((n) => n + 1);
+    setWindFx((prev) => ({ seq: (prev?.seq ?? 0) + 1, side }));
   }, []);
 
   const handleButtonDecision = useCallback(
@@ -946,8 +962,18 @@ function BlitzScreenContent({
       ) : currentToken ? (
         <View style={styles.stage}>
           <View style={[styles.deck, { width: deckWidth }]}>
-            {/* Deep stack sheet peeking from the back */}
-            <View style={[styles.posterGhost, styles.posterGhostBack]} />
+            {/* Deep stack sheet peeking from the back with matching torn parchment silhouette */}
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.posterUnderlay, backPosterStyle]}
+            >
+              <Image
+                source={ART_WANTED.posterSheet}
+                fadeDuration={0}
+                resizeMode="stretch"
+                style={styles.posterBackSheet}
+              />
+            </Animated.View>
 
             {/* Real next token poster underneath: rises, straightens, and promotes smoothly */}
             {nextToken ? (
@@ -967,9 +993,7 @@ function BlitzScreenContent({
                   compact={!roomy}
                 />
               </Animated.View>
-            ) : (
-              <View style={[styles.posterGhost, styles.posterGhostMid]} />
-            )}
+            ) : null}
 
             <SwipeCard
               ref={swipeCardRef}
@@ -1352,19 +1376,9 @@ const styles = StyleSheet.create({
     marginTop: 8,
     marginBottom: 8,
   },
-  posterGhost: {
-    ...StyleSheet.absoluteFill,
-    borderRadius: 4,
-    borderWidth: 3,
-    borderColor: colors.ink,
-    backgroundColor: colors.parchmentEdge,
-  },
-  posterGhostBack: {
-    transform: [{ rotate: '-3.6deg' }, { translateY: 6 }, { scale: 0.92 }],
-    backgroundColor: '#C9AE74',
-  },
-  posterGhostMid: {
-    transform: [{ rotate: '2.2deg' }, { translateY: 3 }, { scale: 0.96 }],
+  posterBackSheet: {
+    width: '100%',
+    height: '100%',
   },
   posterUnderlay: {
     ...StyleSheet.absoluteFill,
