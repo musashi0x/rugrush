@@ -14,6 +14,7 @@ import type {
   BlitzBetResponse,
   BlitzFeedResponse,
   BlitzPriceResponse,
+  BlitzVaultResponse,
   BlitzSettleRequest,
   BlitzSettleResponse,
   DebugSgtResponse,
@@ -264,6 +265,12 @@ export class RugRushApiClient {
   // Blitz endpoints
   public getBlitzFeed(): Promise<BlitzFeedResponse> {
     return this.request<BlitzFeedResponse>('/api/blitz/feed', {
+      method: 'GET',
+    });
+  }
+
+  public getBlitzVault(): Promise<BlitzVaultResponse> {
+    return this.request<BlitzVaultResponse>('/api/blitz/vault', {
       method: 'GET',
     });
   }
