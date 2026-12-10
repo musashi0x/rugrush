@@ -226,20 +226,25 @@ leaderboardRoutes.post('/submit', requireAuth, async (c) => {
        AND resolved_at IS NOT NULL
        AND user_guess IS NOT NULL
        AND wallet_address IS NULL
-     RETURNING id, is_correct, created_at`
+     RETURNING id, is_correct, created_at, points_awarded`
   )
     .bind(walletAddress, sessionId)
-    .all<Pick<ArcadeRoundRow, 'id' | 'is_correct' | 'created_at'>>();
+    .all<Pick<ArcadeRoundRow, 'id' | 'is_correct' | 'created_at' | 'points_awarded'>>();
 
   const claimedRounds = [...(claimed.results ?? [])].sort(
     (a, b) => Number(a.created_at) - Number(b.created_at)
   );
 
-  // Reconcile chronologically: wins extend the streak, losses reset it.
+  // Reconcile chronologically: wins extend the streak (preserving any Overdrive + Snap Call
+  // pre-SGT points recorded on the round), losses reset it.
   for (const round of claimedRounds) {
     roundsCredited += 1;
     if (round.is_correct === 1) {
-      pointsCredited += 50 * multiplier;
+      const basePoints =
+        typeof round.points_awarded === 'number' && round.points_awarded > 0
+          ? round.points_awarded
+          : 50;
+      pointsCredited += basePoints * multiplier;
       currentStreak += 1;
       bestStreak = Math.max(bestStreak, currentStreak);
       winsAdded += 1;

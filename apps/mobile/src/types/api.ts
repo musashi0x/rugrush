@@ -1,6 +1,13 @@
 export type Direction = 'PUMP' | 'DUMP';
 export type BlitzStatus = 'ACTIVE' | 'WON' | 'LOST' | 'TIE';
 export type BlitzDurationSeconds = 15 | 30 | 60;
+export type ArcadeOverdriveTier =
+  | 'NORMAL'
+  | 'WARM'
+  | 'HEATING_UP'
+  | 'FEVER'
+  | 'OVERDRIVE'
+  | 'RUG_GOD';
 
 export interface UserProfile {
   wallet_address: string;
@@ -154,8 +161,27 @@ export interface ArcadeRoundResponse {
    */
   session_id: string | null;
   guess_seconds: number;
-  /** Server timestamp (ms) after which a guess is refused. */
+  /** Server timestamp (ms) after which a guess is refused; null while prefetched and unstarted. */
+  deadline_at: number | null;
+  server_time: number;
+  prefetched?: boolean;
+  overdrive_tier?: ArcadeOverdriveTier;
+  streak_multiplier?: number;
+  snap_bonus_seconds?: number;
+  active_streak?: number;
+}
+
+export interface ArcadeStartResponse {
+  round_id: string;
+  started_at: number;
   deadline_at: number;
+  guess_seconds: number;
+  server_time: number;
+}
+
+export interface ArcadeTimeoutResponse {
+  ok: boolean;
+  current_streak: number;
   server_time: number;
 }
 
@@ -181,6 +207,13 @@ export interface ArcadeGuessResponse {
   /** Only meaningful when `credited` is true. */
   total_points?: number;
   session_id?: string | null;
+  streak_multiplier?: number;
+  overdrive_tier?: ArcadeOverdriveTier;
+  snap_call?: boolean;
+  elapsed_ms?: number;
+  next_overdrive_tier?: ArcadeOverdriveTier;
+  next_streak_multiplier?: number;
+  next_guess_seconds?: number;
 }
 
 export interface LeaderboardResponse {

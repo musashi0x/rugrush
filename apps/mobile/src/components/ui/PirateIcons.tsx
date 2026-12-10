@@ -333,3 +333,67 @@ export function WalletIcon({ size = 26 }: IconProps) {
     </Svg>
   );
 }
+
+/**
+ * Cel-shaded brass speaker emitting sound waves (Arcade SFX unmuted).
+ */
+export function SoundOnIcon({ size = 20 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 28 28" fill="none">
+      <Path
+        d="M5 10.5H9.5L15.5 5.5V22.5L9.5 17.5H5C4.2 17.5 3.5 16.8 3.5 16V12C3.5 11.2 4.2 10.5 5 10.5Z"
+        fill={colors.treasureGold}
+        stroke={INK}
+        strokeWidth={2}
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M19 10.5C20.5 12 20.5 16 19 17.5"
+        stroke={colors.ivory}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M22.2 7.5C25 10.5 25 17.5 22.2 20.5"
+        stroke={colors.treasureGold}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+/**
+ * Muted speaker with crimson slash (Arcade SFX muted).
+ */
+export function SoundOffIcon({ size = 20 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 28 28" fill="none">
+      <Path
+        d="M5 10.5H9.5L15.5 5.5V22.5L9.5 17.5H5C4.2 17.5 3.5 16.8 3.5 16V12C3.5 11.2 4.2 10.5 5 10.5Z"
+        fill={colors.slate}
+        stroke={INK}
+        strokeWidth={2}
+        strokeLinejoin="round"
+      />
+      <Line
+        x1="19"
+        y1="10"
+        x2="25"
+        y2="18"
+        stroke={colors.krakenCrimson}
+        strokeWidth={2.5}
+        strokeLinecap="round"
+      />
+      <Line
+        x1="25"
+        y1="10"
+        x2="19"
+        y2="18"
+        stroke={colors.krakenCrimson}
+        strokeWidth={2.5}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}

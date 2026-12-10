@@ -224,7 +224,7 @@ export function DuelBar({ onPump, onDump, disabled = false, busyLabel, note, dum
               accessibilityLabel={resolvedDumpNote ? `Dump, ${resolvedDumpNote}` : 'Dump'}
             >
               <Sprite name="dumpAnchor" width={36} playing={!blocked} />
-              <View style={styles.duelTextCol}>
+              <View pointerEvents="none" style={styles.duelTextCol}>
                 <Text style={styles.duelLabel} numberOfLines={1} adjustsFontSizeToFit>
                   DUMP
                 </Text>
@@ -234,7 +234,7 @@ export function DuelBar({ onPump, onDump, disabled = false, busyLabel, note, dum
                   </Text>
                 ) : null}
               </View>
-              {pressedSide === 'dump' ? <View style={styles.duelShade} /> : null}
+              {pressedSide === 'dump' ? <View pointerEvents="none" style={styles.duelShade} /> : null}
             </Pressable>
             <Pressable
               style={[styles.duelSide, styles.duelSideRight]}
@@ -248,7 +248,7 @@ export function DuelBar({ onPump, onDump, disabled = false, busyLabel, note, dum
               accessibilityRole="button"
               accessibilityLabel={resolvedPumpNote ? `Pump, ${resolvedPumpNote}` : 'Pump'}
             >
-              <View style={[styles.duelTextCol, styles.duelTextRight]}>
+              <View pointerEvents="none" style={[styles.duelTextCol, styles.duelTextRight]}>
                 <Text style={styles.duelLabel} numberOfLines={1} adjustsFontSizeToFit>
                   PUMP
                 </Text>
@@ -259,7 +259,7 @@ export function DuelBar({ onPump, onDump, disabled = false, busyLabel, note, dum
                 ) : null}
               </View>
               <Sprite name="pumpFlare" width={36} playing={!blocked} />
-              {pressedSide === 'pump' ? <View style={styles.duelShade} /> : null}
+              {pressedSide === 'pump' ? <View pointerEvents="none" style={styles.duelShade} /> : null}
             </Pressable>
           </>
         )}

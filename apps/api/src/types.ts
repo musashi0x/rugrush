@@ -29,6 +29,13 @@ export type BlitzStatus = 'ACTIVE' | 'WON' | 'LOST' | 'TIE';
 export type BlitzDurationSeconds = 15 | 30 | 60;
 export type PayoutState = 'SENT' | 'CONFIRMED';
 export type ArcadeTimeframe = '1m' | '15m';
+export type ArcadeOverdriveTier =
+  | 'NORMAL'
+  | 'WARM'
+  | 'HEATING_UP'
+  | 'FEVER'
+  | 'OVERDRIVE'
+  | 'RUG_GOD';
 
 export interface JwtClaims {
   sub: string;
@@ -154,4 +161,9 @@ export interface ArcadeRoundRow {
   resolved_at: number | null;
   session_id: string | null;
   deadline_at: number | null;
+  guess_seconds?: number | null;
+  started_at?: number | null;
+  streak_multiplier?: number | null;
+  speed_bonus?: number | null;
+  points_awarded?: number | null;
 }

@@ -5,6 +5,8 @@ import type {
   ArcadeGuessRequest,
   ArcadeGuessResponse,
   ArcadeRoundResponse,
+  ArcadeStartResponse,
+  ArcadeTimeoutResponse,
   AuthNonceResponse,
   AuthVerifyRequest,
   AuthVerifyResponse,
@@ -290,10 +292,30 @@ export class RugRushApiClient {
   }
 
   // Arcade endpoints
-  public getArcadeRound(sessionId?: string | null): Promise<ArcadeRoundResponse> {
-    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+  public getArcadeRound(
+    sessionId?: string | null,
+    options?: { prefetch?: boolean },
+  ): Promise<ArcadeRoundResponse> {
+    const params: string[] = [];
+    if (sessionId) params.push(`session_id=${encodeURIComponent(sessionId)}`);
+    if (options?.prefetch) params.push('prefetch=1');
+    const query = params.length > 0 ? `?${params.join('&')}` : '';
     return this.request<ArcadeRoundResponse>(`/api/arcade/round${query}`, {
       method: 'GET',
+    });
+  }
+
+  public startArcadeRound(roundId: string): Promise<ArcadeStartResponse> {
+    return this.request<ArcadeStartResponse>('/api/arcade/start', {
+      method: 'POST',
+      body: { round_id: roundId },
+    });
+  }
+
+  public timeoutArcadeRound(roundId: string): Promise<ArcadeTimeoutResponse> {
+    return this.request<ArcadeTimeoutResponse>('/api/arcade/timeout', {
+      method: 'POST',
+      body: { round_id: roundId },
     });
   }
 

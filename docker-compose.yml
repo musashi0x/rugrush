@@ -1,0 +1,67 @@
+name: rugrush
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    ports:
+      - "${API_PORT:-8787}:8787"
+    environment:
+      PORT: 8787
+      WRANGLER_PERSIST_DIR: /data/wrangler
+      WRANGLER_SEND_METRICS: "false"
+      CI: "true"
+    volumes:
+      - wrangler_state:/data/wrangler
+      - ./apps/api/src:/app/apps/api/src:ro
+      - ./apps/api/migrations:/app/apps/api/migrations:ro
+      - ./apps/api/wrangler.toml:/app/apps/api/wrangler.toml:ro
+      - ./apps/api/tsconfig.json:/app/apps/api/tsconfig.json:ro
+      - type: bind
+        source: ./apps/api/.dev.vars
+        target: /app/apps/api/.dev.vars
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  cron:
+    image: alpine:3.21
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      CRON_INTERVAL_SECONDS: "${CRON_INTERVAL_SECONDS:-60}"
+    command:
+      - /bin/sh
+      - -c
+      - |
+        trap 'kill "$$pid" 2>/dev/null; exit 0' INT TERM
+        echo "[cron] Triggering api/__scheduled every $${CRON_INTERVAL_SECONDS}s"
+        while true; do
+          sleep "$${CRON_INTERVAL_SECONDS}" &
+          pid=$$!
+          wait "$$pid"
+          if wget -qO- "http://api:8787/__scheduled?cron=*+*+*+*+*" >/dev/null 2>&1; then
+            echo "[cron] $$(date -u +%Y-%m-%dT%H:%M:%SZ) scheduled maintenance triggered"
+          else
+            echo "[cron] $$(date -u +%Y-%m-%dT%H:%M:%SZ) scheduled maintenance request failed" >&2
+          fi
+        done
+    restart: unless-stopped
+
+volumes:
+  wrangler_state:

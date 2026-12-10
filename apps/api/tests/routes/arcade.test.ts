@@ -83,8 +83,14 @@ describe('Arcade Routes', () => {
         name: 'Secret Bonk Name',
         address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
       },
-      points_awarded: 50,
-      current_streak: 0,
+      points_awarded: 63, // 50 * 1x * 1.25 (Snap Call within 3s)
+      current_streak: 1,
+      streak_multiplier: 1,
+      overdrive_tier: 'NORMAL',
+      snap_call: true,
+      next_overdrive_tier: 'WARM',
+      next_streak_multiplier: 1.25,
+      next_guess_seconds: 9,
       credited: false,
       total_points: null,
     });
@@ -143,9 +149,14 @@ describe('Arcade Routes', () => {
     expect(guessRes.status).toBe(200);
     const body = (await guessRes.json()) as any;
     expect(body.credited).toBe(true);
-    expect(body.points_awarded).toBe(100); // 50 * 2x SGT
+    // Starting at streak 2 (1.5x HEATING UP) + Snap Call (+25%) -> round(50 * 1.5 * 1.25) = 94 * 2x SGT = 188
+    expect(body.points_awarded).toBe(188);
+    expect(body.streak_multiplier).toBe(1.5);
+    expect(body.snap_call).toBe(true);
     expect(body.current_streak).toBe(3);
-    expect(body.total_points).toBe(200);
+    expect(body.next_overdrive_tier).toBe('FEVER');
+    expect(body.next_guess_seconds).toBe(7);
+    expect(body.total_points).toBe(288);
     expect(await kv.get('leaderboard:top50')).toBeNull();
   });
 
@@ -260,5 +271,174 @@ describe('Arcade Routes', () => {
       lastStatus = (await app.request('/api/arcade/round', {}, env)).status;
     }
     expect(lastStatus).toBe(429);
+  });
+
+  it('escalates Overdrive tiers (multiplier + compressed timer) and respects Snap Call window', async () => {
+    const { env } = createTestEnv();
+    const wallet = createTestWallet();
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
+       VALUES (?, 0, 5, 5, 500, 5, 0, ?, ?)`
+    )
+      .bind(wallet.publicKeyBase58, now, now)
+      .run();
+    const token = await signAuthJwt(env.JWT_SECRET, wallet.publicKeyBase58, false);
+    vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
+
+    // Streak 5 -> OVERDRIVE (3x, 6s)
+    const roundRes = await app.request(
+      '/api/arcade/round',
+      { headers: { Authorization: `Bearer ${token}` } },
+      env
+    );
+    const round = (await roundRes.json()) as any;
+    expect(round.overdrive_tier).toBe('OVERDRIVE');
+    expect(round.streak_multiplier).toBe(3);
+    expect(round.guess_seconds).toBe(6);
+
+    // Simulate answering at 4.2s (outside the 3s Snap Call window)
+    await env.DB.prepare('UPDATE arcade_rounds SET started_at = ?, created_at = ? WHERE id = ?')
+      .bind(Date.now() - 4_200, Date.now() - 4_200, round.round_id)
+      .run();
+
+    const guessRes = await app.request(
+      '/api/arcade/guess',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ round_id: round.round_id, direction: 'PUMP' }),
+      },
+      env
+    );
+    expect(guessRes.status).toBe(200);
+    const body = (await guessRes.json()) as any;
+    expect(body.snap_call).toBe(false);
+    expect(body.points_awarded).toBe(150); // 50 * 3x, no Snap Call
+    expect(body.current_streak).toBe(6);
+  });
+
+  it('supports prefetch=1 + POST /api/arcade/start without losing countdown time and POST /timeout', async () => {
+    const { env } = createTestEnv();
+    const wallet = createTestWallet();
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
+       VALUES (?, 0, 8, 8, 900, 8, 0, ?, ?)`
+    )
+      .bind(wallet.publicKeyBase58, now, now)
+      .run();
+    const token = await signAuthJwt(env.JWT_SECRET, wallet.publicKeyBase58, false);
+    vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
+
+    const prefetchRes = await app.request(
+      '/api/arcade/round?prefetch=1',
+      { headers: { Authorization: `Bearer ${token}` } },
+      env
+    );
+    expect(prefetchRes.status).toBe(200);
+    const prefetched = (await prefetchRes.json()) as any;
+    expect(prefetched.prefetched).toBe(true);
+    expect(prefetched.deadline_at).toBeNull();
+    expect(prefetched.overdrive_tier).toBe('RUG_GOD');
+    expect(prefetched.streak_multiplier).toBe(5);
+    expect(prefetched.guess_seconds).toBe(5);
+
+    const startRes = await app.request(
+      '/api/arcade/start',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ round_id: prefetched.round_id }),
+      },
+      env
+    );
+    expect(startRes.status).toBe(200);
+    const started = (await startRes.json()) as any;
+    expect(started.deadline_at).toBeGreaterThan(started.started_at + 5_000);
+
+    // Timeout resets server streak back to 0
+    const timeoutRes = await app.request(
+      '/api/arcade/timeout',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ round_id: prefetched.round_id }),
+      },
+      env
+    );
+    expect(timeoutRes.status).toBe(200);
+    const userAfter = await env.DB.prepare('SELECT current_streak FROM users WHERE wallet_address = ?')
+      .bind(wallet.publicKeyBase58)
+      .first<{ current_streak: number }>();
+    expect(userAfter?.current_streak).toBe(0);
+  });
+
+  it('reconciles guest Overdrive + Snap Call points accurately on leaderboard claim', async () => {
+    const { env } = createTestEnv();
+    const wallet = createTestWallet();
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
+       VALUES (?, 1, 0, 0, 0, 0, 0, ?, ?)`
+    )
+      .bind(wallet.publicKeyBase58, now, now)
+      .run();
+    const token = await signAuthJwt(env.JWT_SECRET, wallet.publicKeyBase58, true);
+    vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
+
+    // Guest round 1 (streak 0, 1x, Snap Call -> 63 pre-SGT)
+    const r1 = (await (await app.request('/api/arcade/round', {}, env)).json()) as any;
+    const g1 = (await (
+      await app.request(
+        '/api/arcade/guess',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ round_id: r1.round_id, direction: 'PUMP' }),
+        },
+        env
+      )
+    ).json()) as any;
+    expect(g1.points_awarded).toBe(63);
+
+    // Guest round 2 (streak 1 -> WARM 1.25x, Snap Call -> round(50*1.25*1.25) = 78 pre-SGT)
+    const r2 = (await (
+      await app.request(`/api/arcade/round?session_id=${r1.session_id}`, {}, env)
+    ).json()) as any;
+    expect(r2.overdrive_tier).toBe('WARM');
+    expect(r2.guess_seconds).toBe(9);
+    const g2 = (await (
+      await app.request(
+        '/api/arcade/guess',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ round_id: r2.round_id, direction: 'PUMP' }),
+        },
+        env
+      )
+    ).json()) as any;
+    expect(g2.points_awarded).toBe(78);
+
+    const msg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${r1.session_id}`;
+    const claimRes = await app.request(
+      '/api/leaderboard/submit',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          session_id: r1.session_id,
+          message: msg,
+          signature: wallet.signMessage(msg),
+        }),
+      },
+      env
+    );
+    expect(claimRes.status).toBe(200);
+    const claimed = (await claimRes.json()) as any;
+    // (63 + 78) * 2 (Seeker SGT) = 282
+    expect(claimed.points_credited).toBe(282);
+    expect(claimed.current_streak).toBe(2);
   });
 });

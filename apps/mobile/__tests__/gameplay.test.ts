@@ -42,6 +42,7 @@ import {
 } from '../src/services/posterShare';
 import { pirateTheme } from '../src/theme/pirateTheme';
 import { SPRITES } from '../src/components/art/sprites';
+import { computeExpectedPoints, getArcadeOverdrive } from '../src/utils/arcadeOverdrive';
 import { formatPoints } from '../src/utils/format';
 import {
   derivePirateAlias,
@@ -146,6 +147,19 @@ vi.mock('expo-sensors', () => ({
     setUpdateInterval: vi.fn(),
     addListener: vi.fn(() => ({ remove: vi.fn() })),
   },
+}));
+
+vi.mock('expo-audio', () => ({
+  createAudioPlayer: vi.fn(() => ({
+    play: vi.fn(),
+    pause: vi.fn(),
+    seekTo: vi.fn(async () => undefined),
+    remove: vi.fn(),
+    volume: 1,
+    playbackRate: 1,
+    shouldCorrectPitch: false,
+  })),
+  setAudioModeAsync: vi.fn(async () => undefined),
 }));
 
 vi.mock('expo-haptics', () => ({
@@ -265,6 +279,7 @@ describe('LiveChart data guards & formatting', () => {
       high: 1.05,
       low: 0.95,
       close: 1.02,
+      volume: 5000,
     });
 
     const domain = computeSafeCandleDomain(mapped);
@@ -525,5 +540,19 @@ describe('Arcade uncredited rounds, reveal delta, Blitz & Leaderboard helpers', 
 
     expect(formatPoints(12450)).toBe('12,450');
     expect(formatPoints(0)).toBe('0');
+  });
+
+  it('computes Arcade Overdrive tiers, compressed timers, and Snap Call points', () => {
+    expect(getArcadeOverdrive(0)).toMatchObject({ tier: 'NORMAL', multiplier: 1, guessSeconds: 10, isFever: false });
+    expect(getArcadeOverdrive(1)).toMatchObject({ tier: 'WARM', multiplier: 1.25, guessSeconds: 9, isFever: false });
+    expect(getArcadeOverdrive(2)).toMatchObject({ tier: 'HEATING_UP', multiplier: 1.5, guessSeconds: 8, isFever: false });
+    expect(getArcadeOverdrive(3)).toMatchObject({ tier: 'FEVER', multiplier: 2, guessSeconds: 7, isFever: true });
+    expect(getArcadeOverdrive(5)).toMatchObject({ tier: 'OVERDRIVE', multiplier: 3, guessSeconds: 6, isFever: true, isOverdrive: true });
+    expect(getArcadeOverdrive(8)).toMatchObject({ tier: 'RUG_GOD', multiplier: 5, guessSeconds: 5, isFever: true, isOverdrive: true });
+
+    expect(computeExpectedPoints({ streak: 0, hasSeekerSgt: false, snapActive: false })).toBe(50);
+    expect(computeExpectedPoints({ streak: 0, hasSeekerSgt: false, snapActive: true })).toBe(63);
+    expect(computeExpectedPoints({ streak: 3, hasSeekerSgt: true, snapActive: true })).toBe(250);
+    expect(computeExpectedPoints({ streak: 8, hasSeekerSgt: false, snapActive: true })).toBe(313);
   });
 });
