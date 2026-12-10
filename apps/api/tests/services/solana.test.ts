@@ -1,4 +1,4 @@
-import { Keypair, SystemProgram } from '@solana/web3.js';
+import { Connection, Keypair, SystemProgram } from '@solana/web3.js';
 import bs58 from 'bs58';
 import nacl from 'tweetnacl';
 import { describe, expect, it, vi } from 'vitest';
@@ -343,6 +343,37 @@ describe('Solana Service', () => {
         ).resolves.toEqual({ granted: false, source: null, sgtMints: [], checked: false });
       } finally {
         vi.useRealTimers();
+      }
+    });
+
+    it('does not look on the wager cluster when no Seeker RPC is configured', async () => {
+      const { env } = createTestEnv({ ENVIRONMENT: 'production', SGT_MINT_ADDRESSES: undefined });
+      const lookup = vi
+        .spyOn(Connection.prototype, 'getParsedTokenAccountsByOwner')
+        .mockResolvedValue({ context: { slot: 1 }, value: [] } as any);
+      try {
+        const perk = await getSeekerPerk(env, createTestWallet().publicKeyBase58);
+
+        // Mainnet tokens cannot be seen from Devnet: "no token" there would wipe a real perk
+        expect(perk).toEqual({ granted: false, source: null, sgtMints: [], checked: false });
+        expect(lookup).not.toHaveBeenCalled();
+      } finally {
+        lookup.mockRestore();
+      }
+    });
+
+    it('still checks the wager cluster when the operator listed its own test mints', async () => {
+      const { env } = createTestEnv({ ENVIRONMENT: 'production', SGT_MINT_ADDRESSES: SKR });
+      const lookup = vi
+        .spyOn(Connection.prototype, 'getParsedTokenAccountsByOwner')
+        .mockResolvedValue({ context: { slot: 1 }, value: [] } as any);
+      try {
+        const perk = await getSeekerPerk(env, createTestWallet().publicKeyBase58);
+
+        expect(perk.checked).toBe(true);
+        expect(lookup).toHaveBeenCalled();
+      } finally {
+        lookup.mockRestore();
       }
     });
 

@@ -1,5 +1,8 @@
 import { SeekerConnect } from '@solana-mobile/seeker-connect-react-native';
+import { SendTransactionError, Transaction } from '@solana/web3.js';
+import bs58 from 'bs58';
 import { Buffer } from 'buffer';
+import { WalletAccountMismatchError } from './mwaSession';
 import { extractEd25519Signature, type WalletTransport } from './walletTypes';
 
 function toBase64(bytes: Uint8Array): string {
@@ -42,10 +45,29 @@ export const seekerTransport: WalletTransport = {
     if (!signed[0]) {
       throw new Error('Wallet returned no signed transaction.');
     }
-    const signature = await connection.sendRawTransaction(signed[0], {
-      minContextSlot,
-      preflightCommitment: 'confirmed',
-    });
+
+    // The player pays the fee, so the player's signature is the transaction id. If it is not
+    // there, the wallet signed as some other account: refuse before anything is sent.
+    const signedTx = Transaction.from(signed[0]);
+    const playerSignature = signedTx.signatures.find(
+      (entry) => entry.publicKey.toBase58() === session.walletAddress,
+    )?.signature;
+    if (!playerSignature || signedTx.feePayer?.toBase58() !== session.walletAddress) {
+      throw new WalletAccountMismatchError();
+    }
+    const signature = bs58.encode(playerSignature);
+
+    try {
+      await connection.sendRawTransaction(signed[0], {
+        minContextSlot,
+        preflightCommitment: 'confirmed',
+      });
+    } catch (err) {
+      // The node answered and refused: nothing was sent
+      if (err instanceof SendTransactionError) throw err;
+      // No answer (connection lost, timeout): the node may have taken the wager anyway. Hand the
+      // signature back so the caller watches the chain, which settles it either way.
+    }
     return { signature, session };
   },
 

@@ -24,16 +24,31 @@ fail() { echo "error: $*" >&2; exit 1; }
 # ---- 1. settings -------------------------------------------------------------------------------
 [ -f "$ENV_FILE" ] || fail "$ENV_FILE not found. Create it with EXPO_PUBLIC_API_URL and EXPO_PUBLIC_VAULT_PUBLIC_KEY."
 
+trim() {
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  printf '%s' "$v"
+}
+
 # Only EXPO_PUBLIC_* lines are read, and they are never evaluated as shell
+PINNED=" "
 while IFS= read -r line || [ -n "$line" ]; do
+  line="${line%$'\r'}"
   case "$line" in
     EXPO_PUBLIC_*=*)
-      name="${line%%=*}"
-      value="${line#*=}"
-      value="${value%$'\r'}"
+      name="$(trim "${line%%=*}")"
+      [[ "$name" =~ ^EXPO_PUBLIC_[A-Z0-9_]+$ ]] || continue
+      value="$(trim "${line#*=}")"
+      case "$value" in
+        \"*|\'*) ;;
+        # A comment after an unquoted value is not part of it
+        *) value="$(trim "${value%%[[:space:]]#*}")" ;;
+      esac
       value="${value#\"}"; value="${value%\"}"
       value="${value#\'}"; value="${value%\'}"
       export "$name=$value"
+      PINNED="$PINNED$name "
       ;;
   esac
 done < "$ENV_FILE"
@@ -44,7 +59,22 @@ case "$API_URL" in
   https://*) ;;
   *) fail "API URL must be https (EXPO_PUBLIC_API_URL in $ENV_FILE is '${API_URL}'). A release build cannot reach a plain-http or local server." ;;
 esac
+[[ "$API_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^[:space:]]*)?$ ]] \
+  || fail "API URL is not a plain URL (EXPO_PUBLIC_API_URL in $ENV_FILE is '${API_URL}')."
 [ -n "$VAULT" ] || fail "EXPO_PUBLIC_VAULT_PUBLIC_KEY is empty in $ENV_FILE. Without it the app refuses every wager."
+echo "› API URL: $API_URL"
+
+# Expo also reads the other .env files, and anything they set that the settings file does not
+# pin would be built in silently
+for other in .env .env.local .env.production.local; do
+  [ -f "$other" ] && [ "$other" != "$ENV_FILE" ] || continue
+  for name in $(grep -oE '^[[:space:]]*EXPO_PUBLIC_[A-Z0-9_]+' "$other" | tr -d '[:space:]' | sort -u); do
+    case "$PINNED" in
+      *" $name "*) ;;
+      *) echo "note: $other sets $name, which $ENV_FILE does not: its value will be built in." >&2 ;;
+    esac
+  done
+done
 
 # ---- 2. signing inputs, checked before the long build ------------------------------------------
 [ -n "${RUGRUSH_KEYSTORE:-}" ] || fail "RUGRUSH_KEYSTORE is not set (path of the release keystore)."
@@ -62,7 +92,7 @@ OUT="$OUT_DIR/rugrush-v$VERSION.apk"
 # ---- 3. build ----------------------------------------------------------------------------------
 echo "› Building RugRush $VERSION against $API_URL"
 export NODE_ENV=production
-npx expo prebuild --platform android --non-interactive
+CI=1 npx expo prebuild --platform android
 (cd android && ./gradlew assembleRelease)
 
 UNSIGNED="android/app/build/outputs/apk/release/app-release.apk"
@@ -71,6 +101,8 @@ UNSIGNED="android/app/build/outputs/apk/release/app-release.apk"
 # The settings are baked into the JS bundle at build time: make sure these are the ones that got in
 "$(dirname "$0")/zip-entry-contains.sh" "$UNSIGNED" assets/index.android.bundle "$API_URL" \
   || fail "the built bundle does not contain $API_URL (a .env.local may be overriding it)."
+"$(dirname "$0")/zip-entry-contains.sh" "$UNSIGNED" assets/index.android.bundle "$VAULT" \
+  || fail "the built bundle does not contain the vault key from $ENV_FILE (a .env.local may be overriding it)."
 
 # ---- 4. sign and verify ------------------------------------------------------------------------
 mkdir -p "$OUT_DIR"
@@ -78,9 +110,10 @@ cp "$UNSIGNED" "$OUT"
 "$APKSIGNER" sign --ks "$RUGRUSH_KEYSTORE" --ks-key-alias "$KEY_ALIAS" --ks-pass env:RUGRUSH_KS_PASS "$OUT"
 rm -f "$OUT.idsig"
 
-CERTS="$("$APKSIGNER" verify --print-certs "$OUT")"
+# An APK that does not verify must not be left where it could be handed out
+CERTS="$("$APKSIGNER" verify --print-certs "$OUT")" || { rm -f "$OUT"; fail "apksigner could not verify the signed APK."; }
 # The label differs between build-tools versions ("Signer #1 certificate DN", "V2 Signer: certificate DN")
-echo "$CERTS" | grep -q "certificate DN" || fail "apksigner could not verify $OUT"
+echo "$CERTS" | grep -q "certificate DN" || { rm -f "$OUT"; fail "apksigner printed no certificate for the signed APK."; }
 if echo "$CERTS" | grep -qi "Android Debug"; then
   rm -f "$OUT"
   fail "the APK is still signed with the Android debug key."

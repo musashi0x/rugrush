@@ -1,7 +1,16 @@
-import { Keypair, SystemProgram, Transaction, type Connection } from '@solana/web3.js';
+import {
+  Keypair,
+  SendTransactionError,
+  SystemProgram,
+  Transaction,
+  type Connection,
+} from '@solana/web3.js';
+import bs58 from 'bs58';
 import { Buffer } from 'buffer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../src/services/apiClient';
 import { describeError } from '../src/services/errors';
+import { WalletAccountMismatchError } from '../src/services/wallet/mwaSession';
 import type { SignInPayload } from '../src/types/api';
 
 const mocks = vi.hoisted(() => {
@@ -168,30 +177,93 @@ describe('Seeker transport', () => {
     });
   });
 
+  const seekerSession = {
+    kind: 'seeker' as const,
+    walletAddress: ADDRESS,
+    authToken: null,
+    accountAddressB64: ADDRESS_B64,
+  };
+
+  /** The wager as the player's wallet hands it back: signed by the player. */
+  function signedWager() {
+    const tx = wagerTx();
+    tx.sign(KEY);
+    return { bytes: new Uint8Array(tx.serialize()), signature: bs58.encode(tx.signature!) };
+  }
+
   it('sendTransaction has the wallet sign only, then submits through the app connection', async () => {
-    const signedBytes = new Uint8Array([9, 9, 9]);
-    mocks.seeker.signTransactions.mockResolvedValue([signedBytes]);
-    const connection = { sendRawTransaction: vi.fn().mockResolvedValue('sig-123') };
+    const signed = signedWager();
+    mocks.seeker.signTransactions.mockResolvedValue([signed.bytes]);
+    const connection = { sendRawTransaction: vi.fn().mockResolvedValue(signed.signature) };
     const { getWalletTransport } = await loadTransport();
-    const session = {
-      kind: 'seeker' as const,
-      walletAddress: ADDRESS,
-      authToken: null,
-      accountAddressB64: ADDRESS_B64,
-    };
 
     const sent = await getWalletTransport('seeker').sendTransaction(wagerTx(), {
-      session,
+      session: seekerSession,
       minContextSlot: 42,
       connection: connection as unknown as Connection,
     });
 
     expect(mocks.seeker.signTransactions).toHaveBeenCalledTimes(1);
     expect(connection.sendRawTransaction).toHaveBeenCalledWith(
-      signedBytes,
+      signed.bytes,
       expect.objectContaining({ minContextSlot: 42 }),
     );
-    expect(sent).toEqual({ signature: 'sig-123', session });
+    expect(sent).toEqual({ signature: signed.signature, session: seekerSession });
+  });
+
+  it('sendTransaction refuses before sending when the wallet did not sign as the player', async () => {
+    const unsigned = wagerTx().serialize({ requireAllSignatures: false, verifySignatures: false });
+    mocks.seeker.signTransactions.mockResolvedValue([new Uint8Array(unsigned)]);
+    const connection = { sendRawTransaction: vi.fn() };
+    const { getWalletTransport } = await loadTransport();
+
+    await expect(
+      getWalletTransport('seeker').sendTransaction(wagerTx(), {
+        session: seekerSession,
+        minContextSlot: 42,
+        connection: connection as unknown as Connection,
+      }),
+    ).rejects.toThrow('different account');
+    expect(connection.sendRawTransaction).not.toHaveBeenCalled();
+  });
+
+  it('sendTransaction still reports the signature when the send call dies without an answer', async () => {
+    const signed = signedWager();
+    mocks.seeker.signTransactions.mockResolvedValue([signed.bytes]);
+    const connection = {
+      sendRawTransaction: vi.fn().mockRejectedValue(new TypeError('Network request failed')),
+    };
+    const { getWalletTransport } = await loadTransport();
+
+    // The node may have taken the wager before the connection dropped: the caller must get the
+    // signature so it can watch the chain instead of telling the player nothing was sent
+    const sent = await getWalletTransport('seeker').sendTransaction(wagerTx(), {
+      session: seekerSession,
+      minContextSlot: 42,
+      connection: connection as unknown as Connection,
+    });
+
+    expect(sent.signature).toBe(signed.signature);
+  });
+
+  it('sendTransaction fails when the node answers that it refused the wager', async () => {
+    const signed = signedWager();
+    mocks.seeker.signTransactions.mockResolvedValue([signed.bytes]);
+    const refused = new SendTransactionError({
+      action: 'simulate',
+      signature: '',
+      transactionMessage: 'Attempt to debit an account but found no record of a prior credit.',
+    });
+    const connection = { sendRawTransaction: vi.fn().mockRejectedValue(refused) };
+    const { getWalletTransport } = await loadTransport();
+
+    await expect(
+      getWalletTransport('seeker').sendTransaction(wagerTx(), {
+        session: seekerSession,
+        minContextSlot: 42,
+        connection: connection as unknown as Connection,
+      }),
+    ).rejects.toBe(refused);
   });
 
   it('signMessage returns the 64-byte signature from a signed-message blob', async () => {
@@ -372,6 +444,22 @@ describe('Seeker Connect errors shown to the player', () => {
       expect(describeError(err, 'fallback')).toBe('Cancelled in the wallet. Nothing was signed.');
     },
   );
+
+  it('tells the player to reconnect when the wallet came back as another account', () => {
+    expect(describeError(new WalletAccountMismatchError(), 'fallback')).toContain(
+      'Sign out and connect again',
+    );
+  });
+
+  it.each([
+    ['Missing, expired, or replayed nonce', 'The sign-in request expired. Tap connect to try again.'],
+    ['Nonce already used', 'The sign-in request expired. Tap connect to try again.'],
+    ['Invalid sign-in signature', 'The wallet signature could not be verified. Try again.'],
+    ['Malformed sign-in message', 'The sign-in could not be verified. Tap connect to try again.'],
+    ['Invalid or expired token', 'Your session expired. Reconnect your wallet on the Crew tab.'],
+  ])('a 401 saying "%s" is explained as what it is', (serverMessage, shown) => {
+    expect(describeError(new ApiError(401, serverMessage), 'fallback')).toBe(shown);
+  });
 
   it('maps no-wallet-found to the install-a-wallet message', () => {
     const err = new mocks.SeekerConnectError('no-wallet-found', 'x');

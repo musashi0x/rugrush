@@ -46,11 +46,12 @@ export function nextIntroPhase(
   switch (phase) {
     case 'roll':
       if (event === 'spriteEnd') return opts.reducedMotion ? 'hold' : 'crown';
-      if (event === 'skip') return leave(opts, 'wave');
+      // A tap before the app can be shown changes nothing: the scene keeps playing
+      if (event === 'skip') return opts.ready ? leave(opts, 'wave') : phase;
       return phase;
     case 'crown':
       if (event === 'spriteEnd') return leave(opts, 'plunge');
-      if (event === 'skip') return leave(opts, 'wave');
+      if (event === 'skip') return opts.ready ? leave(opts, 'wave') : phase;
       return phase;
     case 'hold':
       if (event === 'ready' || event === 'holdElapsed') return leave(opts, 'plunge');

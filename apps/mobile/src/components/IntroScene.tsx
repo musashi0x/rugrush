@@ -22,6 +22,8 @@ const WORDMARK_OUT_MS = (10 / SPRITES.introPlunge.fps) * 1000;
 const STILL_HOLD_MS = 500;
 /** If a sheet never reports that it decoded, start anyway rather than sit on an empty screen. */
 const DECODE_GRACE_MS = 1200;
+/** If the saved session never finishes loading, show the app anyway rather than hold the logo forever. */
+const READY_GRACE_MS = 4000;
 
 export interface IntroSceneProps {
   /** The app underneath can be shown (the saved session has been restored). */
@@ -42,7 +44,7 @@ export interface IntroSceneProps {
  *
  * Every drawing is a sprite-sheet frame. A tap skips to the wave.
  */
-export function IntroScene({ ready, onHandOff, onDone }: IntroSceneProps) {
+export function IntroScene({ ready: appReady, onHandOff, onDone }: IntroSceneProps) {
   const { width, height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const [phase, setPhase] = useState<IntroPhase>(reducedMotion ? 'hold' : 'roll');
@@ -52,6 +54,8 @@ export function IntroScene({ ready, onHandOff, onDone }: IntroSceneProps) {
   const [graceOver, setGraceOver] = useState(false);
   const [wordmark, setWordmark] = useState(reducedMotion);
   const [stillShown, setStillShown] = useState(false);
+  const [waitedOut, setWaitedOut] = useState(false);
+  const ready = appReady || waitedOut;
 
   const started = decoded >= SCENES.length || graceOver;
 
@@ -77,6 +81,11 @@ export function IntroScene({ ready, onHandOff, onDone }: IntroSceneProps) {
 
   useEffect(() => {
     const timer = setTimeout(() => setGraceOver(true), DECODE_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setWaitedOut(true), READY_GRACE_MS);
     return () => clearTimeout(timer);
   }, []);
 

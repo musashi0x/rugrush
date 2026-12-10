@@ -85,6 +85,20 @@ describe('authorizeSession', () => {
     expect(auth.walletAddress).toBe(ADDR_A_BASE58);
   });
 
+  it('finds the signed-in account when the wallet lists another one first', async () => {
+    const wallet = {
+      authorize: vi.fn().mockResolvedValue({
+        auth_token: 'new',
+        accounts: [{ address: ADDR_B_B64 }, { address: ADDR_A_B64 }],
+      }),
+    };
+
+    const auth = await authorizeSession(wallet, { expectedWalletAddress: ADDR_A_BASE58 });
+
+    expect(auth.walletAddress).toBe(ADDR_A_BASE58);
+    expect(auth.accountAddressB64).toBe(ADDR_A_B64);
+  });
+
   it('throws when the wallet returns no account', async () => {
     const wallet = { authorize: vi.fn().mockResolvedValue({ auth_token: 't', accounts: [] }) };
 

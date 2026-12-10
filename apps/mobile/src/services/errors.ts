@@ -61,13 +61,28 @@ export function describeError(err: unknown, fallback: string): string {
     return raw || fallback;
   }
 
+  // Written for the player already, and the only message that says how to get out of it
+  if (err instanceof Error && err.name === 'WalletAccountMismatchError') {
+    return raw;
+  }
+
   if (err instanceof ApiError) {
     if (err.status === 0) {
       return lower.includes('timed out')
         ? 'The RugRush server took too long to answer. Check your connection and try again.'
         : "Can't reach the RugRush server. Check your connection and try again.";
     }
-    if (err.status === 401) return 'Your session expired. Reconnect your wallet on the Crew tab.';
+    if (err.status === 401) {
+      // A failed sign-in is a 401 too, and "session expired" would be the wrong thing to say
+      if (lower.includes('nonce')) return 'The sign-in request expired. Tap connect to try again.';
+      if (lower.includes('sign-in signature')) {
+        return 'The wallet signature could not be verified. Try again.';
+      }
+      if (lower.includes('sign-in message')) {
+        return 'The sign-in could not be verified. Tap connect to try again.';
+      }
+      return 'Your session expired. Reconnect your wallet on the Crew tab.';
+    }
     if (err.status === 429) return 'Easy, captain — too many requests. Try again in a moment.';
 
     if (lower.includes('not found or not confirmed')) {

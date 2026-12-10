@@ -19,6 +19,7 @@ import {
   useOptionalMwaAuthContext,
   type UseMwaAuthReturn,
 } from '../hooks/useMwaAuth';
+import { loadPendingWager } from '../services/blitzSession';
 import { FAUCET_URL } from '../services/errors';
 import { pirateTheme } from '../theme/pirateTheme';
 import { isSeekerDevice } from '../utils/device';
@@ -50,7 +51,15 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
     clearError,
   } = auth;
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
+    // A wager that left the wallet but is not registered yet would lose its account
+    if (walletAddress && (await loadPendingWager(walletAddress).catch(() => null))) {
+      Alert.alert(
+        'A wager is still on its way',
+        'Your last wager was sent but is not registered yet. Open Blitz and let it finish, then delete your data.',
+      );
+      return;
+    }
     Alert.alert(
       'Delete my data?',
       'Your points, streaks, wagers and Arcade rounds are removed from RugRush for good and you are signed out. Transactions already on Solana stay on-chain.',
@@ -235,7 +244,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                 detail="Removes your scores, wagers and wallet address from RugRush."
                 destructive
                 last
-                onPress={isDeletingAccount ? undefined : confirmDelete}
+                onPress={isDeletingAccount ? undefined : () => void confirmDelete()}
                 accessibilityRole="button"
               />
             </>

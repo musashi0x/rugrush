@@ -34,6 +34,9 @@ describe('Public pages', () => {
     expect(html).not.toContain('Signing out or deleting your data removes them');
     // The unfinished wager is what protects a stake already sent, so it stays on the device
     expect(html).toContain('stays on the device until');
+    // A stuck payout can hold a deletion back for longer than a moment
+    expect(html).not.toContain('for a moment only');
+    expect(html).toContain('until its payout is confirmed');
   });
 
   it('the terms say the game runs on Devnet with no real-money value', async () => {

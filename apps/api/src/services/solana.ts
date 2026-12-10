@@ -45,7 +45,8 @@ export function createSolanaConnection(env: Bindings): Connection {
 
 /**
  * Seeker tokens live on mainnet while wagers run on Devnet, so the ownership check can use
- * its own RPC (`SGT_RPC_URL`). Falls back to the wager RPC when unset.
+ * its own RPC (`SGT_RPC_URL`). The wager RPC is used only when the operator listed its own
+ * mints to look for (`SGT_MINT_ADDRESSES`); with neither, the check is skipped.
  */
 export function createSgtConnection(env: Bindings): Connection {
   return new Connection(
@@ -198,6 +199,13 @@ export async function getSeekerPerk(
 
   if (!isValidSolanaAddress(walletAddress)) {
     return NO_PERK;
+  }
+
+  // Seeker tokens live on mainnet. Without a mainnet RPC (and without the operator's own list
+  // of mints to look for) the wager cluster would answer "no token" for every wallet, and that
+  // answer would wipe a perk earned earlier. Say "unknown" instead.
+  if (!connection && !env.SGT_RPC_URL && !env.SGT_MINT_ADDRESSES) {
+    return { granted: false, source: null, sgtMints: [], checked: false };
   }
 
   const conn = connection ?? createSgtConnection(env);

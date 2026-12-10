@@ -123,7 +123,7 @@ const PRIVACY = `
 <p>We do not sell your data, and we do not share it with anyone other than the services listed above.</p>
 
 <h2>Deleting your data</h2>
-<p>In the app, open <strong>Crew</strong> and choose <strong>Delete my data</strong>. This permanently removes your wallet address, scores, wagers, Arcade rounds, .skr name, Seeker perk record and push notification token from our database, and takes you off the leaderboard. It is refused for a moment only while a round is still being settled.</p>
+<p>In the app, open <strong>Crew</strong> and choose <strong>Delete my data</strong>. This permanently removes your wallet address, scores, wagers, Arcade rounds, .skr name, Seeker perk record and push notification token from our database, and takes you off the leaderboard. It is refused while a round is still running or being settled, until its payout is confirmed on Solana; try again once the round has been paid.</p>
 <p>One thing is kept: the <strong>transaction signatures</strong> of your past wagers, with nothing else attached, so that a wager that was already settled cannot be registered a second time. These signatures are already public on Solana.</p>
 
 <h2>Age</h2>

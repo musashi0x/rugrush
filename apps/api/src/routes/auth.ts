@@ -47,6 +47,8 @@ function toUserProfile(row: UserRow): UserProfile {
   };
 }
 
+const MAX_SIGNED_MESSAGE_LENGTH = 4096;
+
 export const authRoutes = new Hono<AppEnv>();
 
 authRoutes.post('/nonce', async (c) => {
@@ -117,6 +119,11 @@ authRoutes.post('/verify', async (c) => {
   const signature = typeof body?.signature === 'string' ? body.signature.trim() : '';
   const nonce = typeof body?.nonce === 'string' ? body.nonce.trim() : '';
   const debugSgt = typeof body?.debug_sgt === 'boolean' ? body.debug_sgt : undefined;
+
+  // A real sign-in message is a few hundred characters: do not hand anything huge to the parser
+  if (signedMessage.length > MAX_SIGNED_MESSAGE_LENGTH) {
+    return c.json({ error: 'signed_message is too long' }, 400);
+  }
 
   if (!isValidSolanaAddress(walletAddress) || !signedMessage || !signature || !nonce) {
     return c.json(

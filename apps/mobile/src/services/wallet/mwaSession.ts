@@ -84,7 +84,13 @@ export async function authorizeSession(
   }
 
   // With several authorized accounts, the one that signed the sign-in message is the player
-  const accountAddress = signInResult?.address ?? result.accounts[0]?.address;
+  let accountAddress = signInResult?.address ?? result.accounts[0]?.address;
+  // A wallet with several authorized accounts need not list the player's first
+  const expected = opts.expectedWalletAddress;
+  if (expected) {
+    const match = result.accounts.find((account) => mwaAddressToBase58(account.address) === expected);
+    if (match) accountAddress = match.address;
+  }
   if (!accountAddress) {
     throw new Error('No wallet account returned by Mobile Wallet Adapter.');
   }

@@ -33,7 +33,9 @@ describe('nextIntroPhase', () => {
   });
 
   it('does not skip past the logo while the app is still loading', () => {
-    expect(nextIntroPhase('roll', 'skip', { reducedMotion: false, ready: false })).toBe('hold');
+    // A tap before the app can be shown changes nothing: the scene keeps playing
+    expect(nextIntroPhase('roll', 'skip', { reducedMotion: false, ready: false })).toBe('roll');
+    expect(nextIntroPhase('crown', 'skip', { reducedMotion: false, ready: false })).toBe('crown');
     expect(nextIntroPhase('hold', 'skip', { reducedMotion: false, ready: false })).toBe('hold');
   });
 

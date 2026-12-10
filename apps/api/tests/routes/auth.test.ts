@@ -333,6 +333,27 @@ describe('Auth Routes', () => {
     expect(((await res.json()) as { user: { has_seeker_sgt: number } }).user.has_seeker_sgt).toBe(0);
   });
 
+  it('refuses an oversized signed_message before parsing it', async () => {
+    const { env } = createTestEnv();
+    const res = await app.request(
+      '/api/auth/verify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wallet_address: createTestWallet().publicKeyBase58,
+          nonce: 'a1b2c3d4e5f60718',
+          signed_message: 'A'.repeat(4097),
+          signature: 'c2ln',
+        }),
+      },
+      env
+    );
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'signed_message is too long' });
+  });
+
   describe('.skr name at sign-in', () => {
     async function signIn(env: ReturnType<typeof createTestEnv>['env'], wallet: TestWallet) {
       const post = (path: string, body: unknown) =>
