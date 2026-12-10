@@ -65,6 +65,8 @@ import { ApiError, apiClient } from '../services/apiClient';
 import {
   clearStoredRound,
   loadStoredRound,
+  markBlitzTokenSeen,
+  prepareBlitzDeck,
   saveStoredRound,
 } from '../services/blitzSession';
 import { describeError } from '../services/errors';
@@ -322,6 +324,7 @@ function BlitzScreenContent({
   const [tokens, setTokens] = useState<BlitzToken[]>([]);
   const [deckIndex, setDeckIndex] = useState(0);
   const [isLoadingFeed, setIsLoadingFeed] = useState(true);
+  const [isRefreshingFeed, setIsRefreshingFeed] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [actionBanner, setActionBanner] = useState<string | null>(null);
   const [showFaucetCta, setShowFaucetCta] = useState(false);
@@ -331,7 +334,12 @@ function BlitzScreenContent({
   // One Piece poster stack & FX state
   const swipeCardRef = useRef<SwipeCardHandle>(null);
   const deckProgress = useSharedValue(0);
+  const mountedRef = useRef(true);
+  const isRefreshingFeedRef = useRef(false);
+  const tokensRef = useRef<BlitzToken[]>([]);
+  const deckIndexRef = useRef(0);
   const skippingRef = useRef(false);
+  const pendingSkipAddressRef = useRef<string | null>(null);
   const skipRunIdRef = useRef(0);
   const skipSideRef = useRef<1 | -1>(-1);
   const [windFx, setWindFx] = useState<{ seq: number; side: 1 | -1 } | null>(null);
@@ -344,6 +352,7 @@ function BlitzScreenContent({
     DEFAULT_BLITZ_DURATION_SECONDS,
   );
   const [activeRound, setActiveRound] = useState<ActiveBlitzRound | null>(null);
+  const activeRoundRef = useRef<ActiveBlitzRound | null>(null);
   const [priceSamples, setPriceSamples] = useState<PriceSample[]>([]);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(DEFAULT_BLITZ_DURATION_SECONDS);
   const [isSettling, setIsSettling] = useState(false);
@@ -352,6 +361,7 @@ function BlitzScreenContent({
     useState<BlitzSettleResponse | null>(null);
   const [settlementIsPractice, setSettlementIsPractice] = useState(false);
   const [settledMeta, setSettledMeta] = useState<{
+    tokenAddress: string;
     symbol: string;
     direction: Direction;
   } | null>(null);
@@ -408,25 +418,74 @@ function BlitzScreenContent({
     };
   });
 
-  const fetchFeed = useCallback(async (isActive: () => boolean = () => true) => {
-    try {
-      const res = await apiClient.getBlitzFeed();
-      if (!isActive()) return;
-      setTokens(res.tokens ?? []);
-      setDeckIndex(0);
-      skippingRef.current = false;
-      skipRunIdRef.current += 1;
-      setInstantResetKey((prev) => prev + 1);
-      setFeedError(null);
-    } catch (err) {
-      if (!isActive()) return;
-      setFeedError(
-        describeError(err, 'Could not load the trending Solana pools.'),
-      );
-    } finally {
-      if (isActive()) setIsLoadingFeed(false);
-    }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
+
+  useEffect(() => {
+    tokensRef.current = tokens;
+  }, [tokens]);
+
+  useEffect(() => {
+    deckIndexRef.current = deckIndex;
+  }, [deckIndex]);
+
+  useEffect(() => {
+    activeRoundRef.current = activeRound;
+  }, [activeRound]);
+
+  const fetchFeed = useCallback(
+    async (options?: {
+      isActive?: () => boolean;
+      silent?: boolean;
+      quietOnError?: boolean;
+    }) => {
+      const isActive = options?.isActive ?? (() => mountedRef.current);
+      const silent = Boolean(options?.silent);
+      const quietOnError = Boolean(options?.quietOnError);
+      if (isRefreshingFeedRef.current) return;
+      isRefreshingFeedRef.current = true;
+      if (silent) {
+        setIsRefreshingFeed(true);
+      }
+      try {
+        const res = await apiClient.getBlitzFeed();
+        if (!isActive()) return;
+        const ordered = prepareBlitzDeck(res.tokens ?? []);
+        tokensRef.current = ordered;
+        setTokens(ordered);
+        if (!activeRoundRef.current) {
+          deckIndexRef.current = 0;
+          setDeckIndex(0);
+          skippingRef.current = false;
+          pendingSkipAddressRef.current = null;
+          skipRunIdRef.current += 1;
+          setInstantResetKey((prev) => prev + 1);
+        }
+        setFeedError(null);
+      } catch (err) {
+        if (!isActive()) return;
+        const message = describeError(err, 'Could not load the trending Solana pools.');
+        if (silent && tokensRef.current.length > 0) {
+          if (!quietOnError) {
+            setActionBanner(message);
+          }
+        } else {
+          setFeedError(message);
+        }
+      } finally {
+        isRefreshingFeedRef.current = false;
+        if (isActive()) {
+          setIsLoadingFeed(false);
+          setIsRefreshingFeed(false);
+        }
+      }
+    },
+    [],
+  );
 
   const reloadFeed = useCallback(() => {
     setIsLoadingFeed(true);
@@ -434,10 +493,17 @@ function BlitzScreenContent({
     void fetchFeed();
   }, [fetchFeed]);
 
+  const handleRefreshFeed = useCallback(() => {
+    if (isRefreshingFeedRef.current || activeRoundRef.current) return;
+    setActionBanner(null);
+    setXRayNotice(null);
+    void fetchFeed({ silent: true });
+  }, [fetchFeed]);
+
   useEffect(() => {
     let active = true;
     void (async () => {
-      await fetchFeed(() => active);
+      await fetchFeed({ isActive: () => active });
     })();
     return () => {
       active = false;
@@ -457,6 +523,7 @@ function BlitzScreenContent({
       direction: placed.direction,
       token: placed.token,
     };
+    markBlitzTokenSeen(round.token.token_address);
     setSettlementResult(null);
     setShareLabel(null);
     setSettleError(null);
@@ -518,16 +585,38 @@ function BlitzScreenContent({
     };
   }, [debugSgtEnabled, resumePendingWager, startRound, walletAddress]);
 
+  const advanceDeck = useCallback(
+    (seenAddress?: string | null) => {
+      if (seenAddress) {
+        markBlitzTokenSeen(seenAddress);
+      }
+      const len = tokensRef.current.length;
+      if (len === 0) return;
+      const nextIdx = deckIndexRef.current + 1;
+      if (nextIdx >= len) {
+        deckIndexRef.current = 0;
+        setDeckIndex(0);
+        void fetchFeed({ silent: true, quietOnError: true });
+      } else {
+        deckIndexRef.current = nextIdx;
+        setDeckIndex(nextIdx);
+      }
+    },
+    [fetchFeed],
+  );
+
   const finalizeSkip = useCallback(
     (runId: number) => {
       if (skipRunIdRef.current !== runId) return;
       skippingRef.current = false;
-      setDeckIndex((prev) => (tokens.length > 0 ? (prev + 1) % tokens.length : 0));
+      const skippedAddress = pendingSkipAddressRef.current;
+      pendingSkipAddressRef.current = null;
+      advanceDeck(skippedAddress);
       setInstantResetKey((prev) => prev + 1);
       setSlamSeq((n) => n + 1);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     },
-    [tokens.length],
+    [advanceDeck],
   );
 
   const skipToNextCard = useCallback(() => {
@@ -549,10 +638,19 @@ function BlitzScreenContent({
     if (skippingRef.current) {
       skipRunIdRef.current += 1;
       skippingRef.current = false;
+      const prevSkipped = pendingSkipAddressRef.current;
+      pendingSkipAddressRef.current = null;
       swipeCardRef.current?.snapToCenter();
-      setDeckIndex((prev) => (prev + 1) % tokens.length);
+      advanceDeck(prevSkipped);
       setInstantResetKey((prev) => prev + 1);
     }
+
+    const activeTokens = tokensRef.current;
+    const tokenBeingSkipped =
+      activeTokens.length > 0
+        ? activeTokens[deckIndexRef.current % activeTokens.length]
+        : null;
+    pendingSkipAddressRef.current = tokenBeingSkipped?.token_address ?? null;
 
     const side = skipSideRef.current;
     skipSideRef.current = side === -1 ? 1 : -1;
@@ -568,7 +666,7 @@ function BlitzScreenContent({
     } else {
       finalizeSkip(runId);
     }
-  }, [activeRound, finalizeSkip, isPlacingBet, isSettling, pendingWager, tokens.length]);
+  }, [activeRound, advanceDeck, finalizeSkip, isPlacingBet, isSettling, pendingWager, tokens.length]);
 
   useShakeToSkip({
     enabled:
@@ -634,7 +732,11 @@ function BlitzScreenContent({
           rugHunterBonus: round.rugHunterBonus,
         });
         setSettlementIsPractice(true);
-        setSettledMeta({ symbol: round.token.symbol, direction: round.direction });
+        setSettledMeta({
+          tokenAddress: round.token.token_address,
+          symbol: round.token.symbol,
+          direction: round.direction,
+        });
         setSettlementResult(settled);
         setActiveRound(null);
         setIsSettling(false);
@@ -658,7 +760,11 @@ function BlitzScreenContent({
           });
           await clearStoredRound();
           setSettlementIsPractice(false);
-          setSettledMeta({ symbol: round.token.symbol, direction: round.direction });
+          setSettledMeta({
+            tokenAddress: round.token.token_address,
+            symbol: round.token.symbol,
+            direction: round.direction,
+          });
           setSettlementResult(settled);
           setActiveRound(null);
           setIsSettling(false);
@@ -964,6 +1070,7 @@ function BlitzScreenContent({
             token: currentToken,
             isPractice: true,
           };
+          markBlitzTokenSeen(practiceRound.token.token_address);
           setSettlementResult(null);
           setShareLabel(null);
           setSettlementIsPractice(false);
@@ -1060,6 +1167,7 @@ function BlitzScreenContent({
   );
 
   const handleCloseSettlement = useCallback(() => {
+    const seenAddress = settledMeta?.tokenAddress ?? null;
     setSettlementResult(null);
     setSettlementIsPractice(false);
     setSettledMeta(null);
@@ -1067,12 +1175,10 @@ function BlitzScreenContent({
     setSettleError(null);
     setPriceSamples([]);
     latestPriceRef.current = null;
-    if (tokens.length > 0) {
-      setDeckIndex((prev) => (prev + 1) % tokens.length);
-    }
+    advanceDeck(seenAddress);
     setInstantResetKey((prev) => prev + 1);
     setSlamSeq((n) => n + 1);
-  }, [tokens.length]);
+  }, [advanceDeck, settledMeta?.tokenAddress]);
 
   const handleShareSettlement = useCallback(async () => {
     if (!settlementResult || !settledMeta) return;
@@ -1202,6 +1308,19 @@ function BlitzScreenContent({
   return (
     <View style={styles.root}>
       <ScreenHeader title="Blitz">
+        {!activeRound && tokens.length > 0 ? (
+          <GhostButton
+            onPress={handleRefreshFeed}
+            disabled={isRefreshingFeed || isLoadingFeed || deckLocked}
+            accessibilityLabel="Refresh trending Solana pools"
+          >
+            {isRefreshingFeed ? (
+              <Sprite name="helmSpin" width={18} />
+            ) : (
+              <RefreshIcon size={18} />
+            )}
+          </GhostButton>
+        ) : null}
         {practiceBlitzEnabled ? (
           <Pressable
             onPress={onNavigateToConnect}

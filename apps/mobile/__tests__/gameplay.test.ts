@@ -37,6 +37,12 @@ import {
   truncateLeaderboardWallet,
 } from '../src/screens/LeaderboardScreen';
 import {
+  clearSeenBlitzTokens,
+  markBlitzTokenSeen,
+  orderBlitzFeedTokens,
+  prepareBlitzDeck,
+} from '../src/services/blitzSession';
+import {
   formatBlitzWinShareText,
   formatCaptainShareText,
 } from '../src/services/posterShare';
@@ -574,5 +580,70 @@ describe('Arcade uncredited rounds, reveal delta, Blitz & Leaderboard helpers', 
     expect(computeExpectedPoints({ streak: 0, hasSeekerSgt: false, snapActive: true })).toBe(63);
     expect(computeExpectedPoints({ streak: 3, hasSeekerSgt: true, snapActive: true })).toBe(250);
     expect(computeExpectedPoints({ streak: 8, hasSeekerSgt: false, snapActive: true })).toBe(313);
+  });
+
+  it('dedupes Blitz feed by highest liquidity and prioritizes unseen tokens across tab switches', () => {
+    clearSeenBlitzTokens();
+    const makeTok = (addr: string, symbol: string, pool: string, liq: number): BlitzToken => ({
+      token_address: addr,
+      pool_address: pool,
+      symbol,
+      name: symbol,
+      image_url: null,
+      price_usd: 1.0,
+      price_change_5m: 5.0,
+      liquidity_usd: liq,
+      buys_5m: 20,
+      sells_5m: 10,
+      top_10_holders_pct: 20,
+      mint_authority_revoked: true,
+      freeze_authority_revoked: true,
+    });
+
+    const raw = [
+      makeTok('MintA', 'AAA', 'PoolA1', 50_000),
+      makeTok('MintB', 'BBB', 'PoolB1', 80_000),
+      makeTok('MintA', 'AAA', 'PoolA2', 200_000), // duplicate with deeper liquidity
+      makeTok('MintC', 'CCC', 'PoolC1', 60_000),
+    ];
+
+    // First load: deduped to 3 unique tokens, MintA stays at rank 0 with PoolA2
+    const initial = prepareBlitzDeck(raw);
+    expect(initial.map((t) => `${t.token_address}:${t.pool_address}`)).toEqual([
+      'MintA:PoolA2',
+      'MintB:PoolB1',
+      'MintC:PoolC1',
+    ]);
+
+    // Player skips/plays MintA and MintB, then switches tabs and returns -> MintC + new MintD come first
+    markBlitzTokenSeen('MintA');
+    markBlitzTokenSeen('MintB');
+    const refreshed = prepareBlitzDeck([
+      ...raw,
+      makeTok('MintD', 'DDD', 'PoolD1', 90_000),
+    ]);
+    expect(refreshed.map((t) => t.token_address)).toEqual([
+      'MintC',
+      'MintD',
+      'MintA',
+      'MintB',
+    ]);
+
+    // Once every token in the feed is seen, the session rolls over cleanly in trending order
+    markBlitzTokenSeen('MintC');
+    markBlitzTokenSeen('MintD');
+    const rolled = orderBlitzFeedTokens([
+      makeTok('MintA', 'AAA', 'PoolA2', 200_000),
+      makeTok('MintB', 'BBB', 'PoolB1', 80_000),
+    ]);
+    expect(rolled.allSeen).toBe(true);
+    expect(rolled.tokens.map((t) => t.token_address)).toEqual(['MintA', 'MintB']);
+
+    const afterReset = prepareBlitzDeck([
+      makeTok('MintA', 'AAA', 'PoolA2', 200_000),
+      makeTok('MintB', 'BBB', 'PoolB1', 80_000),
+    ]);
+    expect(afterReset.map((t) => t.token_address)).toEqual(['MintA', 'MintB']);
+    clearSeenBlitzTokens();
   });
 });
