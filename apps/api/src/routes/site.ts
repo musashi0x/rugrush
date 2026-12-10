@@ -110,16 +110,17 @@ const PRIVACY = `
 </ul>
 
 <h2>On your device</h2>
-<p>Your session token and wallet authorization are kept in the device's encrypted storage, together with an unfinished wager or guest round so it is not lost if the app closes. Signing out or deleting your data removes them.</p>
+<p>Your session token and wallet authorization are kept in the device's encrypted storage, and are removed when you sign out or delete your data. An unfinished wager or round is kept there too, so that a stake you already sent is not lost if the app closes: it stays on the device until that wager or round is finished, or until you clear the app's data or uninstall it.</p>
 
 <h2>Who else is involved</h2>
 <ul>
   <li><strong>Solana.</strong> Wagers and payouts are transactions on Solana Devnet. Blockchain data is public and cannot be changed or deleted by anyone.</li>
   <li><strong>Cloudflare</strong> hosts the game server and database.</li>
   <li><strong>CoinGecko</strong> provides market data. Requests for it are made by our server, not by your device; token pictures may be loaded directly from the image host named in that data.</li>
+  <li>A <strong>Solana RPC provider</strong> answers the blockchain lookups. Your wallet address is sent to it, from our server and from the app, to read your balance, confirm your wagers and look up your .skr name and Seeker token.</li>
   <li>Your <strong>wallet app</strong> handles sign-in and transaction approval under its own policy.</li>
 </ul>
-<p>We do not sell or share your data with anyone else.</p>
+<p>We do not sell your data, and we do not share it with anyone other than the services listed above.</p>
 
 <h2>Deleting your data</h2>
 <p>In the app, open <strong>Crew</strong> and choose <strong>Delete my data</strong>. This permanently removes your wallet address, scores, wagers, Arcade rounds, .skr name, Seeker perk record and push notification token from our database, and takes you off the leaderboard. It is refused for a moment only while a round is still being settled.</p>

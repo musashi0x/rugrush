@@ -69,7 +69,7 @@ UNSIGNED="android/app/build/outputs/apk/release/app-release.apk"
 [ -f "$UNSIGNED" ] || fail "Gradle did not produce $UNSIGNED"
 
 # The settings are baked into the JS bundle at build time: make sure these are the ones that got in
-unzip -p "$UNSIGNED" assets/index.android.bundle | LC_ALL=C grep -a -q -F "$API_URL" \
+"$(dirname "$0")/zip-entry-contains.sh" "$UNSIGNED" assets/index.android.bundle "$API_URL" \
   || fail "the built bundle does not contain $API_URL (a .env.local may be overriding it)."
 
 # ---- 4. sign and verify ------------------------------------------------------------------------

@@ -173,6 +173,17 @@ export function LoginScreen({ auth, onClose }: LoginScreenProps) {
             accessibilityLabel="Connect Solana Wallet"
           />
         )}
+        {preferredWalletKind === 'seeker' && !isConnecting && !isRestoring ? (
+          // Seeker Connect has not been run on a device yet: keep every other wallet one tap away
+          <Pressable
+            onPress={() => void connectAndSignIn('mwa')}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Use another wallet"
+          >
+            <Text style={styles.cancel}>Use another wallet</Text>
+          </Pressable>
+        ) : null}
         {connectPhase === 'wallet' ? (
           <Pressable
             onPress={cancelConnect}

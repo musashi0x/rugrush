@@ -329,6 +329,23 @@ describe('Solana Service', () => {
       expect(perk).toEqual({ granted: false, source: null, sgtMints: [], checked: false });
     });
 
+    it('says it could not check when the RPC does not answer within 3 seconds', async () => {
+      vi.useFakeTimers();
+      try {
+        const { env } = createTestEnv({ ENVIRONMENT: 'production' });
+        const conn = { getParsedTokenAccountsByOwner: vi.fn(() => new Promise(() => {})) };
+
+        const pending = getSeekerPerk(env, createTestWallet().publicKeyBase58, false, conn as any);
+        await vi.advanceTimersByTimeAsync(3000);
+
+        await expect(
+          Promise.race([pending, Promise.resolve('still waiting')])
+        ).resolves.toEqual({ granted: false, source: null, sgtMints: [], checked: false });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('grants from the debug override in development only', async () => {
       const wallet = createTestWallet().publicKeyBase58;
       const empty = { getParsedTokenAccountsByOwner: vi.fn(async () => ({ value: [] })) };

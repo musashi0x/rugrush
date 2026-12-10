@@ -647,6 +647,17 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
     return c.json({ error: 'Duplicate bet_tx_sig' }, 409);
   }
 
+  // The session outlives the account: after "Delete my data" there is nobody to hold this bet.
+  // Say so before the wager is checked, so the app keeps it and registers it after a new sign-in.
+  const user = await c.env.DB.prepare(
+    'SELECT has_seeker_sgt FROM users WHERE wallet_address = ?'
+  )
+    .bind(walletAddress)
+    .first<{ has_seeker_sgt: number }>();
+  if (!user) {
+    return c.json({ error: 'Account not found. Sign in again.' }, 401);
+  }
+
   try {
     await verifyBlitzWagerTransaction(c.env, {
       signature: betTxSig,
@@ -671,12 +682,6 @@ blitzRoutes.post('/bet', requireAuth, async (c) => {
     }
     return c.json({ error: 'Failed to lock entry price from CoinGecko' }, 502);
   }
-
-  const user = await c.env.DB.prepare(
-    'SELECT has_seeker_sgt FROM users WHERE wallet_address = ?'
-  )
-    .bind(walletAddress)
-    .first<{ has_seeker_sgt: number }>();
 
   const hasSgt =
     user?.has_seeker_sgt === 1 ||

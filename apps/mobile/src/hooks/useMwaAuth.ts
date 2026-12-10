@@ -68,7 +68,8 @@ export interface UseMwaAuthReturn {
   /** Devnet SOL balance of the connected wallet in lamports; null until first loaded. */
   solBalanceLamports: number | null;
   isRefreshingBalance: boolean;
-  connectAndSignIn: () => Promise<UserProfile | null>;
+  /** Signs in through the device's preferred wallet; `via: 'mwa'` asks for another wallet on a Seeker. */
+  connectAndSignIn: (via?: WalletKind) => Promise<UserProfile | null>;
   /** Stops waiting on a sign-in attempt that is stuck in the wallet. */
   cancelConnect: () => void;
   toggleDebugSgt: (enabled: boolean) => Promise<void>;
@@ -271,7 +272,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
     ]);
   }, []);
 
-  const connectAndSignIn = useCallback(async (): Promise<UserProfile | null> => {
+  const connectAndSignIn = useCallback(async (via?: WalletKind): Promise<UserProfile | null> => {
     const attempt = connectAttemptRef.current + 1;
     connectAttemptRef.current = attempt;
     const isCurrent = () => connectAttemptRef.current === attempt;
@@ -291,7 +292,7 @@ export function useMwaAuth(): UseMwaAuthReturn {
       //    On a Seeker this goes through Seeker Connect, elsewhere through MWA.
       setConnectPhase('wallet');
       const signedIn = await withTimeout(
-        signInWithWallet(nonceResponse.sign_in_payload, null),
+        signInWithWallet(nonceResponse.sign_in_payload, null, via),
         WALLET_APPROVAL_TIMEOUT_MS,
         'The wallet did not answer in time. Open your wallet app, then try connecting again.',
       );

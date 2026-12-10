@@ -27,6 +27,15 @@ describe('Public pages', () => {
     expect(html).toContain('transaction signatures');
   });
 
+  it('the privacy policy names the RPC provider and does not overstate what sign-out clears', async () => {
+    const { html } = await page('/privacy');
+    expect(html).toContain('RPC provider');
+    expect(html).not.toContain('share your data with anyone else');
+    expect(html).not.toContain('Signing out or deleting your data removes them');
+    // The unfinished wager is what protects a stake already sent, so it stays on the device
+    expect(html).toContain('stays on the device until');
+  });
+
   it('the terms say the game runs on Devnet with no real-money value', async () => {
     const { html } = await page('/terms');
     expect(html).toContain('Devnet');

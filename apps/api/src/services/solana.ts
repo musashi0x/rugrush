@@ -112,6 +112,76 @@ export interface SeekerPerk {
 
 const NO_PERK: SeekerPerk = { granted: false, source: null, sgtMints: [], checked: true };
 
+/** How long sign-in waits for the Seeker token lookup before going on without an answer. */
+const SGT_CHECK_BUDGET_MS = 3_000;
+
+async function readSeekerPerk(
+  conn: Connection,
+  owner: PublicKey,
+  allowedMints: Set<string>
+): Promise<SeekerPerk> {
+  const [splAccounts, token2022Accounts] = await Promise.all([
+    conn.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_PROGRAM_ID }),
+    conn.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_2022_PROGRAM_ID }),
+  ]);
+
+  const sgtMints = new Set<string>();
+  const nftMintCandidates: string[] = [];
+  const allAccounts = [...splAccounts.value, ...token2022Accounts.value];
+  for (const account of allAccounts) {
+    const parsedInfo = (account.account.data as { parsed?: { info?: Record<string, any> } })
+      ?.parsed?.info;
+    if (!parsedInfo) continue;
+
+    const mint = String(parsedInfo.mint ?? '');
+    const rawAmount = Number(parsedInfo.tokenAmount?.amount ?? 0);
+    const uiAmount = Number(parsedInfo.tokenAmount?.uiAmount ?? 0);
+    const hasBalance = rawAmount > 0 || uiAmount > 0;
+    if (!hasBalance) continue;
+
+    if (allowedMints.has(mint)) {
+      return { granted: true, source: 'allowlist', sgtMints: [], checked: true };
+    }
+
+    // Some RPCs surface the group membership on the parsed token account itself
+    const extensions = Array.isArray(parsedInfo.extensions) ? parsedInfo.extensions : [];
+    if (mint && hasAllowedGroupMember(extensions, allowedMints)) {
+      sgtMints.add(mint);
+      continue;
+    }
+
+    // NFT-shaped holding (1 token, 0 decimals): its mint may be a group member
+    if (rawAmount === 1 && Number(parsedInfo.tokenAmount?.decimals ?? -1) === 0 && mint) {
+      nftMintCandidates.push(mint);
+    }
+  }
+
+  // The `tokenGroupMember` extension lives on the MINT account, so inspect candidate mints.
+  const getMints = (conn as { getMultipleParsedAccounts?: Connection['getMultipleParsedAccounts'] })
+    .getMultipleParsedAccounts;
+  if (nftMintCandidates.length > 0 && typeof getMints === 'function') {
+    for (let i = 0; i < nftMintCandidates.length && i < 300; i += 100) {
+      const batch = nftMintCandidates.slice(i, i + 100);
+      const res = await getMints.call(
+        conn,
+        batch.map((m) => new PublicKey(m))
+      );
+      (res?.value ?? []).forEach((acct, index) => {
+        const mintInfo = (acct?.data as { parsed?: { info?: Record<string, any> } })?.parsed
+          ?.info;
+        const mintExtensions = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
+        if (hasAllowedGroupMember(mintExtensions, allowedMints)) {
+          sgtMints.add(batch[index]);
+        }
+      });
+    }
+  }
+
+  return sgtMints.size > 0
+    ? { granted: true, source: 'sgt', sgtMints: [...sgtMints], checked: true }
+    : NO_PERK;
+}
+
 /**
  * Reads the wallet's Seeker perk from the chain. It never throws: an RPC failure comes back
  * as `checked: false`.
@@ -134,73 +204,24 @@ export async function getSeekerPerk(
   const owner = new PublicKey(walletAddress);
   const allowedMints = getAllowedSgtMints(env);
 
+  // A stalled or rate-limited RPC must not hold up sign-in: past the budget the answer is "unknown"
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`no answer within ${SGT_CHECK_BUDGET_MS}ms`)),
+      SGT_CHECK_BUDGET_MS
+    );
+  });
   try {
-    const [splAccounts, token2022Accounts] = await Promise.all([
-      conn.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_PROGRAM_ID }),
-      conn.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_2022_PROGRAM_ID }),
-    ]);
-
-    const sgtMints = new Set<string>();
-    const nftMintCandidates: string[] = [];
-    const allAccounts = [...splAccounts.value, ...token2022Accounts.value];
-    for (const account of allAccounts) {
-      const parsedInfo = (account.account.data as { parsed?: { info?: Record<string, any> } })
-        ?.parsed?.info;
-      if (!parsedInfo) continue;
-
-      const mint = String(parsedInfo.mint ?? '');
-      const rawAmount = Number(parsedInfo.tokenAmount?.amount ?? 0);
-      const uiAmount = Number(parsedInfo.tokenAmount?.uiAmount ?? 0);
-      const hasBalance = rawAmount > 0 || uiAmount > 0;
-      if (!hasBalance) continue;
-
-      if (allowedMints.has(mint)) {
-        return { granted: true, source: 'allowlist', sgtMints: [], checked: true };
-      }
-
-      // Some RPCs surface the group membership on the parsed token account itself
-      const extensions = Array.isArray(parsedInfo.extensions) ? parsedInfo.extensions : [];
-      if (mint && hasAllowedGroupMember(extensions, allowedMints)) {
-        sgtMints.add(mint);
-        continue;
-      }
-
-      // NFT-shaped holding (1 token, 0 decimals): its mint may be a group member
-      if (rawAmount === 1 && Number(parsedInfo.tokenAmount?.decimals ?? -1) === 0 && mint) {
-        nftMintCandidates.push(mint);
-      }
-    }
-
-    // The `tokenGroupMember` extension lives on the MINT account, so inspect candidate mints.
-    const getMints = (conn as { getMultipleParsedAccounts?: Connection['getMultipleParsedAccounts'] })
-      .getMultipleParsedAccounts;
-    if (nftMintCandidates.length > 0 && typeof getMints === 'function') {
-      for (let i = 0; i < nftMintCandidates.length && i < 300; i += 100) {
-        const batch = nftMintCandidates.slice(i, i + 100);
-        const res = await getMints.call(
-          conn,
-          batch.map((m) => new PublicKey(m))
-        );
-        (res?.value ?? []).forEach((acct, index) => {
-          const mintInfo = (acct?.data as { parsed?: { info?: Record<string, any> } })?.parsed
-            ?.info;
-          const mintExtensions = Array.isArray(mintInfo?.extensions) ? mintInfo.extensions : [];
-          if (hasAllowedGroupMember(mintExtensions, allowedMints)) {
-            sgtMints.add(batch[index]);
-          }
-        });
-      }
-    }
-
-    return sgtMints.size > 0
-      ? { granted: true, source: 'sgt', sgtMints: [...sgtMints], checked: true }
-      : NO_PERK;
+    return await Promise.race([readSeekerPerk(conn, owner, allowedMints), timedOut]);
   } catch (err) {
     console.warn(
       '[SGT] ownership check failed:',
       err instanceof Error ? err.message : err
     );
     return { granted: false, source: null, sgtMints: [], checked: false };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

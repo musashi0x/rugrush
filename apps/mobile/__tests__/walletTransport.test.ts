@@ -120,6 +120,22 @@ describe('pickWalletTransport', () => {
     expect((await pickWalletTransport()).kind).toBe('mwa');
   });
 
+  it('picks MWA when Seeker Connect has not answered after 3 seconds', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.seeker.walletAvailability.mockReturnValue(new Promise(() => {}));
+      const { pickWalletTransport } = await loadTransport();
+
+      const pending = pickWalletTransport();
+      await vi.advanceTimersByTimeAsync(3000);
+
+      const picked = await Promise.race([pending, Promise.resolve(null)]);
+      expect(picked?.kind).toBe('mwa');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('picks MWA when Seeker Connect cannot be configured', async () => {
     mocks.seeker.configure.mockRejectedValue(new Error('no activity'));
     mocks.seeker.walletAvailability.mockResolvedValue('certified');
@@ -262,7 +278,14 @@ describe('signInWithWallet', () => {
     sign_in_result: { address: ADDRESS_B64, signed_message: 'bXNn', signature: 'c2ln' },
   };
 
-  it.each(['no-wallet-found', 'association-failed'])(
+  it.each([
+    'no-wallet-found',
+    'association-failed',
+    'wallet-error',
+    'session-closed',
+    'no-activity',
+    'not-configured',
+  ])(
     'falls back to MWA sign-in when Seeker Connect reports %s',
     async (code) => {
       mocks.seeker.walletAvailability.mockResolvedValue('certified');
@@ -278,17 +301,36 @@ describe('signInWithWallet', () => {
     },
   );
 
-  it('does not retry through MWA when the player declined in the Seeker wallet', async () => {
+  it('falls back to MWA sign-in when the Seeker Connect module itself breaks', async () => {
     mocks.seeker.walletAvailability.mockResolvedValue('certified');
-    mocks.seeker.signIn.mockRejectedValue(
-      new mocks.SeekerConnectError('authorization-declined', 'nope'),
-    );
+    mocks.seeker.signIn.mockRejectedValue(new TypeError('native module threw'));
+    mocks.wallet.authorize.mockResolvedValue(mwaSignIn);
     const { signInWithWallet } = await loadTransport();
 
-    await expect(signInWithWallet(PAYLOAD, null)).rejects.toMatchObject({
-      code: 'authorization-declined',
-    });
-    expect(mocks.wallet.authorize).not.toHaveBeenCalled();
+    expect((await signInWithWallet(PAYLOAD, null)).kind).toBe('mwa');
+  });
+
+  it.each(['cancelled', 'authorization-declined', 'request-declined'])(
+    'does not retry through MWA when the player said no in the Seeker wallet (%s)',
+    async (code) => {
+      mocks.seeker.walletAvailability.mockResolvedValue('certified');
+      mocks.seeker.signIn.mockRejectedValue(new mocks.SeekerConnectError(code, 'nope'));
+      const { signInWithWallet } = await loadTransport();
+
+      await expect(signInWithWallet(PAYLOAD, null)).rejects.toMatchObject({ code });
+      expect(mocks.wallet.authorize).not.toHaveBeenCalled();
+    },
+  );
+
+  it('goes straight to MWA on a Seeker when the player asks for another wallet', async () => {
+    mocks.seeker.walletAvailability.mockResolvedValue('certified');
+    mocks.wallet.authorize.mockResolvedValue(mwaSignIn);
+    const { signInWithWallet } = await loadTransport();
+
+    const result = await signInWithWallet(PAYLOAD, null, 'mwa');
+
+    expect(result.kind).toBe('mwa');
+    expect(mocks.seeker.signIn).not.toHaveBeenCalled();
   });
 
   it('uses MWA directly when the device has no certified wallet', async () => {

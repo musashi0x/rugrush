@@ -383,5 +383,5 @@ Typefaces are bundled from Google Fonts under the SIL Open Font License (`apps/m
 - **Streak is shared** between Blitz and Arcade by design.
 - **Push notifications** need Firebase credentials (`google-services.json`); without them registration is skipped and the rest of the app is unaffected.
 - **Seeker Connect has not run on a physical Seeker.** The path is covered by unit tests and the native module builds, but the only devices used so far were emulators, where the app correctly falls back to Mobile Wallet Adapter.
-- **A transferred Genesis Token keeps its perk with the first wallet that claimed it.** A new owner of the same token does not get the 2x multiplier.
+- **A transferred Genesis Token gives nobody the perk.** The token stays claimed by the first wallet that presented it, so its new owner does not get the 2x multiplier, and the first wallet loses it at its next sign-in because it no longer holds the token.
 - **Devnet only.** Wagers and payouts use Devnet SOL, which has no monetary value.

@@ -184,6 +184,42 @@ describe('Blitz Routes', () => {
     expect(count?.n).toBe(1);
   });
 
+  it('turns away a bet from an account that was deleted, before looking at the chain', async () => {
+    const { env } = createTestEnv();
+    const { wallet, token } = await seedUserAndToken(env);
+    await env.DB.prepare('DELETE FROM users WHERE wallet_address = ?')
+      .bind(wallet.publicKeyBase58)
+      .run();
+    const verifySpy = vi
+      .spyOn(solanaService, 'verifyBlitzWagerTransaction')
+      .mockResolvedValue(undefined);
+    const tokenAddr = createTestWallet().publicKeyBase58;
+    vi.spyOn(coingeckoService, 'getLivePrice').mockResolvedValue({
+      token_address: tokenAddr,
+      price_usd: 0.45,
+      updated_at: Date.now(),
+    });
+
+    const res = await app.request(
+      '/api/blitz/bet',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          token_address: tokenAddr,
+          token_symbol: 'BONK',
+          direction: 'PUMP',
+          bet_tx_sig: 'SigAfterDeletion1',
+        }),
+      },
+      env
+    );
+
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: 'Account not found. Sign in again.' });
+    expect(verifySpy).not.toHaveBeenCalled();
+  });
+
   it('handles early-settle 409, WIN payout (0.095 SOL), idempotent repeat settle, LOSS, and TIE refund (0.05 SOL)', async () => {
     const { env, kv } = createTestEnv();
     const { wallet, token } = await seedUserAndToken(env, true, 'ExpoPushToken[blitz-player]');
