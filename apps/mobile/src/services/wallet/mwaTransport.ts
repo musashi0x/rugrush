@@ -44,23 +44,32 @@ export const mwaTransport: WalletTransport = {
   },
 
   async sendTransaction(transaction, { session, minContextSlot, onAuthorized }) {
-    return transact(async (wallet) => {
-      // Refuses before anything is signed if the wallet switched to another account
-      const auth = await authorizeSession(wallet, {
-        cachedAuthToken: session.authToken,
-        expectedWalletAddress: session.walletAddress,
+    // Held outside the session: `transact` closes the session after the callback, and a failure
+    // there would otherwise throw away the signature of a transaction the wallet already sent
+    let sent: { signature: string; session: WalletSession } | null = null;
+    try {
+      return await transact(async (wallet) => {
+        // Refuses before anything is signed if the wallet switched to another account
+        const auth = await authorizeSession(wallet, {
+          cachedAuthToken: session.authToken,
+          expectedWalletAddress: session.walletAddress,
+        });
+        onAuthorized?.(toSession(auth));
+        const signatures = await wallet.signAndSendTransactions({
+          transactions: [transaction],
+          minContextSlot,
+          commitment: 'confirmed',
+        });
+        if (!signatures[0]) {
+          throw new Error('Wallet returned no transaction signature.');
+        }
+        sent = { signature: signatures[0], session: toSession(auth) };
+        return sent;
       });
-      onAuthorized?.(toSession(auth));
-      const signatures = await wallet.signAndSendTransactions({
-        transactions: [transaction],
-        minContextSlot,
-        commitment: 'confirmed',
-      });
-      if (!signatures[0]) {
-        throw new Error('Wallet returned no transaction signature.');
-      }
-      return { signature: signatures[0], session: toSession(auth) };
-    });
+    } catch (err) {
+      if (sent) return sent;
+      throw err;
+    }
   },
 
   async signOut(session) {

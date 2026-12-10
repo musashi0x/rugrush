@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { PublicKey } from '@solana/web3.js';
 import { ENV, SOLANA_CONSTANTS, isVaultConfigured } from '../config/env';
 import { ApiError, apiClient } from '../services/apiClient';
@@ -7,12 +8,15 @@ import {
   type TicketPurchaseIntent,
   advancePurchase,
   buildTicketPurchaseTransaction,
+  cashOutFailure,
   clearPurchaseIntent,
   loadPurchaseIntent,
+  purchaseRetryDelayMs,
   restoreTicketPurchases,
   savePurchaseIntent,
+  walletDefinitelyDeclined,
 } from '../services/blitzTickets';
-import { TimeoutError, describeError, withTimeout } from '../services/errors';
+import { describeError, withTimeout } from '../services/errors';
 import { getConnection, waitForSignature } from '../services/solanaRpc';
 import { assertVaultReady } from '../services/vaultCheck';
 import { getWalletTransport, type WalletSession } from '../services/wallet/transport';
@@ -101,6 +105,18 @@ function restoreFor(walletAddress: string) {
     },
     purchase: purchaseWithRetry,
   });
+}
+
+/** `advance`, but a check that itself failed leaves the purchase saved instead of throwing. */
+async function advanceSafely(intent: TicketPurchaseIntent): Promise<PurchaseStep> {
+  try {
+    return await advance(intent);
+  } catch {
+    return {
+      kind: 'pending',
+      reason: 'Could not check your purchase just now. It is saved — retrying.',
+    };
+  }
 }
 
 function advance(intent: TicketPurchaseIntent): Promise<PurchaseStep> {
@@ -200,7 +216,7 @@ export function useBlitzTickets(walletAddress: string | null): UseBlitzTicketsRe
     setPhase('confirming');
     setError(null);
     try {
-      const step = await advance(intent);
+      const step = await advanceSafely(intent);
       await applyStep(intent, step);
       return step;
     } finally {
@@ -208,6 +224,34 @@ export function useBlitzTickets(walletAddress: string | null): UseBlitzTicketsRe
       setPhase('idle');
     }
   }, [applyStep, patch]);
+
+  // An unfinished purchase is checked again by itself, on a backoff and whenever the app comes
+  // back to the front (Android freezes the app while the wallet is open, so the wallet's answer
+  // or the confirmation often arrives exactly then).
+  const hasPendingPurchase = own.pendingPurchase !== null;
+  useEffect(() => {
+    if (!hasPendingPurchase) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = (attempt: number) => {
+      timer = setTimeout(() => {
+        void retryPending()
+          .catch(() => null)
+          .then(() => {
+            if (!cancelled) schedule(attempt + 1);
+          });
+      }, purchaseRetryDelayMs(attempt));
+    };
+    schedule(0);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void retryPending().catch(() => null);
+    });
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      subscription.remove();
+    };
+  }, [hasPendingPurchase, retryPending]);
 
   // On sign-in (and wallet change): load the balance and finish any purchase left unfinished
   useEffect(() => {
@@ -241,12 +285,15 @@ export function useBlitzTickets(walletAddress: string | null): UseBlitzTicketsRe
       setError(null);
       setNotice(null);
       let intent: TicketPurchaseIntent | null = null;
+      // True from the moment the wallet is handed the purchase until it is known to have said no
+      let mayHaveSent = false;
       try {
         // Never sign a second purchase while an earlier one is still uncredited
         const unfinished = await loadPurchaseIntent(params.walletAddress);
         if (unfinished) {
+          mayHaveSent = true;
           setPhase('confirming');
-          const step = await advance(unfinished);
+          const step = await advanceSafely(unfinished);
           await applyStep(unfinished, step);
           return step;
         }
@@ -292,42 +339,58 @@ export function useBlitzTickets(walletAddress: string | null): UseBlitzTicketsRe
           authToken: null,
           accountAddressB64: null,
         };
-        let signature: string;
+        const saved = intent;
+        mayHaveSent = true;
+        const walletVisit = getWalletTransport(session.kind).sendTransaction(transaction, {
+          session,
+          minContextSlot,
+          connection,
+          onAuthorized: params.onSessionUpdated,
+        });
         try {
           const sent = await withTimeout(
-            getWalletTransport(session.kind).sendTransaction(transaction, {
-              session,
-              minContextSlot,
-              connection,
-              onAuthorized: params.onSessionUpdated,
-            }),
+            walletVisit,
             WALLET_SESSION_TIMEOUT_MS,
             'The wallet did not answer in time. If it sent the purchase, your tickets will appear here.',
           );
-          signature = sent.signature;
           params.onSessionUpdated?.(sent.session);
+          intent = { ...saved, txSignature: sent.signature };
+          await savePurchaseIntent(intent);
         } catch (err) {
-          if (err instanceof TimeoutError) {
-            // Unknown whether the wallet sent it: keep the intent and look for it later
-            patch(params.walletAddress, { pendingPurchase: intent });
-          } else {
+          if (walletDefinitelyDeclined(err)) {
             // The wallet said no (declined, wrong account, no wallet): nothing was sent
+            mayHaveSent = false;
             await clearPurchaseIntent();
             intent = null;
+            throw err;
           }
-          throw err;
+          // Anything else proves nothing: the wallet may have sent the purchase before its
+          // session broke or timed out. Keep it saved and go and look for it.
+          // A signature that still arrives late is not thrown away either.
+          void walletVisit
+            .then(async (late) => {
+              const current = await loadPurchaseIntent(saved.walletAddress);
+              if (current && current.createdAt === saved.createdAt && !current.txSignature) {
+                const withSignature = { ...current, txSignature: late.signature };
+                await savePurchaseIntent(withSignature);
+                patch(saved.walletAddress, { pendingPurchase: withSignature });
+              }
+            })
+            .catch(() => null);
         }
-
-        intent = { ...intent, txSignature: signature };
-        await savePurchaseIntent(intent);
         patch(params.walletAddress, { pendingPurchase: intent });
 
+        // From here on the purchase may be on-chain: nothing below may report "nothing was sent"
         setPhase('confirming');
-        const step = await advance(intent);
+        const step = await advanceSafely(intent);
         await applyStep(intent, step);
         return step;
       } catch (err) {
-        setError(describeError(err, 'The tickets could not be bought. Nothing was sent.'));
+        setError(
+          mayHaveSent
+            ? 'Could not finish checking your purchase. It is saved — open this sheet again to retry.'
+            : describeError(err, 'The tickets could not be bought. Nothing was sent.'),
+        );
         throw err;
       } finally {
         busyRef.current = false;
@@ -385,7 +448,10 @@ export function useBlitzTickets(walletAddress: string | null): UseBlitzTicketsRe
       }
       return refund;
     } catch (err) {
-      setError(describeError(err, 'The cash-out could not be started. Your tickets are unchanged.'));
+      const failure = cashOutFailure(err);
+      setError(failure.message);
+      // A lost answer may hide a cash-out that went through: show what the server has
+      if (failure.stackUnknown) void refresh();
       throw err;
     } finally {
       busyRef.current = false;

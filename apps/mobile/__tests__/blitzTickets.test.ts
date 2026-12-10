@@ -6,12 +6,15 @@ import {
   type TicketPurchaseIntent,
   advancePurchase,
   buildTicketPurchaseTransaction,
+  cashOutFailure,
   clampTicketQuantity,
   formatSolAmount,
   maxAffordableTickets,
   parseTicketMemo,
+  purchaseRetryDelayMs,
   restoreTicketPurchases,
   ticketPurchaseMemo,
+  walletDefinitelyDeclined,
 } from '../src/services/blitzTickets';
 
 vi.mock('expo-secure-store', () => ({
@@ -288,5 +291,91 @@ describe('restoreTicketPurchases', () => {
         },
       }),
     ).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe('walletDefinitelyDeclined', () => {
+  it('is sure only when the wallet itself said no', () => {
+    for (const err of [
+      Object.assign(new Error('declined'), { code: 'ERROR_NOT_SIGNED' }),
+      Object.assign(new Error('authorization failed'), { code: 'ERROR_AUTHORIZATION_FAILED' }),
+      Object.assign(new Error('x'), { code: -1 }),
+      Object.assign(new Error('x'), { code: -3 }),
+      Object.assign(new Error('x'), { code: 'request-declined' }),
+      Object.assign(new Error('x'), { code: 'authorization-declined' }),
+      Object.assign(new Error('x'), { code: 'cancelled' }),
+      Object.assign(new Error('no wallet'), { code: 'ERROR_WALLET_NOT_FOUND' }),
+      Object.assign(new Error('other account'), { name: 'WalletAccountMismatchError' }),
+    ]) {
+      expect(walletDefinitelyDeclined(err)).toBe(true);
+    }
+  });
+
+  it('does not take a broken or slow wallet session for a refusal: the wallet may have sent it', () => {
+    for (const err of [
+      new Error('Local association cancelled by user'),
+      Object.assign(new Error('session closed'), { code: 'ERROR_SESSION_CLOSED' }),
+      Object.assign(new Error('timed out'), { code: 'ERROR_SESSION_TIMEOUT' }),
+      new Error('Wallet returned no transaction signature.'),
+      new Error('The wallet did not answer in time.'),
+      'cancelled',
+      null,
+    ]) {
+      expect(walletDefinitelyDeclined(err)).toBe(false);
+    }
+  });
+});
+
+describe('advancePurchase without a signature', () => {
+  it('never declares a purchase dead on a block height read AFTER the wallet history', async () => {
+    // The transaction lands in the last valid blocks while the history is being read
+    let historyRead = false;
+    const d = deps({
+      restore: vi.fn(async () => {
+        historyRead = true;
+        return null;
+      }),
+      isBlockhashExpired: vi.fn(async () => historyRead),
+    });
+    const step = await advancePurchase(intent({ txSignature: null }), d);
+    expect(step.kind).toBe('pending');
+  });
+
+  it('declares it dead only when it had expired before the history was read and is not there', async () => {
+    const isBlockhashExpired = vi.fn(async () => true);
+    const restore = vi.fn(async () => null);
+    const step = await advancePurchase(
+      intent({ txSignature: null }),
+      deps({ isBlockhashExpired, restore }),
+    );
+    expect(step.kind).toBe('cleared');
+    expect(isBlockhashExpired.mock.invocationCallOrder[0]).toBeLessThan(
+      restore.mock.invocationCallOrder[0],
+    );
+  });
+});
+
+describe('purchaseRetryDelayMs', () => {
+  it('backs off from 5 seconds to a steady 30 seconds', () => {
+    expect([0, 1, 2, 3, 10].map(purchaseRetryDelayMs)).toEqual([
+      5_000, 10_000, 20_000, 30_000, 30_000,
+    ]);
+  });
+});
+
+describe('cashOutFailure', () => {
+  it('says the stack is unchanged only when the server refused', () => {
+    expect(cashOutFailure(new ApiError(400, 'no tickets', undefined, 'no_tickets'))).toEqual({
+      stackUnknown: false,
+      message: 'The cash-out could not be started. Your tickets are unchanged.',
+    });
+  });
+
+  it('does not claim anything when the answer was lost', () => {
+    for (const err of [new ApiError(0, 'offline'), new ApiError(502, 'bad gateway'), new Error('timeout')]) {
+      const failure = cashOutFailure(err);
+      expect(failure.stackUnknown).toBe(true);
+      expect(failure.message).not.toMatch(/unchanged/i);
+    }
   });
 });

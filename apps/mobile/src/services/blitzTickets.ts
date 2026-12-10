@@ -150,6 +150,59 @@ export async function clearPurchaseIntent(): Promise<void> {
 // Carrying a purchase to its end
 // ---------------------------------------------------------------------------------------------
 
+/** Codes a wallet answers with when it (or the player in it) refused: nothing was signed. */
+const WALLET_DECLINE_CODES: ReadonlySet<unknown> = new Set([
+  // Mobile Wallet Adapter protocol
+  'ERROR_AUTHORIZATION_FAILED',
+  'ERROR_NOT_SIGNED',
+  -1,
+  -3,
+  // No wallet app to open
+  'ERROR_WALLET_NOT_FOUND',
+  // Seeker Connect
+  'cancelled',
+  'authorization-declined',
+  'request-declined',
+]);
+
+/**
+ * True only when it is certain the wallet sent nothing: it answered with a refusal, there is no
+ * wallet, or it offered another account (checked before anything is signed).
+ *
+ * Everything else — a session that closed, timed out or broke — proves nothing: the wallet may
+ * have broadcast the purchase before the session failed. Those keep the saved purchase.
+ */
+export function walletDefinitelyDeclined(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const { code, name } = err as { code?: unknown; name?: unknown };
+  return name === 'WalletAccountMismatchError' || WALLET_DECLINE_CODES.has(code);
+}
+
+const PURCHASE_RETRY_DELAYS_MS = [5_000, 10_000, 20_000, 30_000];
+
+/** How long to wait before automatic check number `attempt` (0-based) of an unfinished purchase. */
+export function purchaseRetryDelayMs(attempt: number): number {
+  return PURCHASE_RETRY_DELAYS_MS[Math.min(Math.max(0, attempt), PURCHASE_RETRY_DELAYS_MS.length - 1)];
+}
+
+/**
+ * What to tell the player when a cash-out request failed. Only a refusal from the server means
+ * the stack is unchanged; a lost answer may hide a cash-out that went through.
+ */
+export function cashOutFailure(err: unknown): { stackUnknown: boolean; message: string } {
+  if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+    return {
+      stackUnknown: false,
+      message: 'The cash-out could not be started. Your tickets are unchanged.',
+    };
+  }
+  return {
+    stackUnknown: true,
+    message:
+      'The server did not answer. If the cash-out went through, your stack shows 0 and the SOL is on its way.',
+  };
+}
+
 export type PurchaseStep =
   | { kind: 'credited'; tickets: number; credited: number }
   /** Certain that nothing more will be credited for this purchase; `reason` is shown once. */
@@ -181,8 +234,18 @@ export async function advancePurchase(
   deps: AdvancePurchaseDeps,
 ): Promise<PurchaseStep> {
   if (!intent.txSignature) {
-    // The app never learned the signature (killed while the wallet was open). If the wallet did
-    // send the transaction, it is in the wallet's history with our memo.
+    // The app never learned the signature (killed or frozen while the wallet was open, or the
+    // wallet session broke). If the wallet did send the transaction, it is in the wallet's
+    // history with our memo.
+    //
+    // Expiry is read BEFORE the history: only a transaction that could no longer land when the
+    // history was read, and is not in it, is certain never to arrive.
+    let expiredBeforeLooking = false;
+    try {
+      expiredBeforeLooking = await deps.isBlockhashExpired(intent.lastValidBlockHeight);
+    } catch {
+      expiredBeforeLooking = false;
+    }
     let found: { tickets: number; credited: number } | null;
     try {
       found = await deps.restore();
@@ -192,13 +255,7 @@ export async function advancePurchase(
     if (found && found.credited > 0) {
       return { kind: 'credited', tickets: found.tickets, credited: found.credited };
     }
-    let expired = false;
-    try {
-      expired = await deps.isBlockhashExpired(intent.lastValidBlockHeight);
-    } catch {
-      expired = false;
-    }
-    return expired
+    return expiredBeforeLooking
       ? { kind: 'cleared', reason: NOTHING_LEFT }
       : { kind: 'pending', reason: 'Waiting for your wallet to send the ticket purchase…' };
   }
