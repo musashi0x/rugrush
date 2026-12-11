@@ -606,7 +606,9 @@ function ArcadeScreenContent({
         setSessionStreak(0);
         phaseRef.current = 'TIMED_OUT';
         setPhase('TIMED_OUT');
+        // The keg goes up, then the losing tune: the run is over
         playArcadeSfx('boom');
+        playResultStinger('defeat');
         triggerRugHaptic();
         triggerShake('rug');
         triggerImpactFlash(colors.krakenCrimson, 0.36);
@@ -845,6 +847,7 @@ function ArcadeScreenContent({
           setPhase('TIMED_OUT');
           setModalOpen(true);
           playArcadeSfx('boom');
+          playResultStinger('defeat');
           triggerRugHaptic();
           triggerShake('rug');
           return;
