@@ -29,23 +29,19 @@ import { FAUCET_URL } from '../services/errors';
 import { formatCaptainShareText, shareWantedPoster } from '../services/posterShare';
 import { playSmallButtonTap } from '../services/arcadeSfx';
 import { pirateTheme } from '../theme/pirateTheme';
-import { isSeekerDevice } from '../utils/device';
-import { formatPoints, formatSol, formatSolAmount, truncateAddress } from '../utils/format';
+import { formatPoints, formatSol } from '../utils/format';
 import { getPirateRank, resolveCaptainIdentity } from '../utils/pirateIdentity';
-import { ENV, SOLANA_CONSTANTS } from '../config/env';
+import { ENV } from '../config/env';
 
 export interface ConnectScreenProps {
   auth?: UseMwaAuthReturn;
 }
-
-const TICKET_PRICE_SOL = formatSolAmount(SOLANA_CONSTANTS.BLITZ_TICKET_LAMPORTS);
 
 function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
   const {
     user,
     walletAddress,
     isConnected,
-    preferredWalletKind,
     isTogglingSgt,
     isUpdatingProfile,
     hasSeekerSgt,
@@ -85,6 +81,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
   };
 
   const captainPosterRef = useRef<ComponentRef<typeof View> | null>(null);
+  const settingsScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [shareStatus, setShareStatus] = useState<string | null>(null);
@@ -121,6 +118,8 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
   const openNameEditor = useCallback(() => {
     setNameDraft(user?.captain_name ?? '');
     setEditingName(true);
+    // The editor opens at the top of the list below the poster
+    settingsScrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [user?.captain_name]);
 
   const handleSaveName = useCallback(async () => {
@@ -155,10 +154,6 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
 
   return (
     <View style={styles.root}>
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        showsVerticalScrollIndicator={false}
-      >
         {isConnected && walletAddress && user && identity && rankInfo ? (
           <>
             <ScreenHeader title="Crew" />
@@ -196,9 +191,9 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                   numberOfLines={1}
                   adjustsFontSizeToFit
                 >
-                  {truncateAddress(walletAddress, 6, 6)} · {walletAddress}
+                  {walletAddress}
                 </Text>
-                <Text style={styles.posterCopyHint}>HOLD ADDRESS TO COPY FOR FAUCET</Text>
+                <Text style={styles.posterCopyHint}>HOLD TO COPY</Text>
 
                 <View style={styles.posterRule} />
 
@@ -207,7 +202,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                   <Text style={[styles.balance, lowOnSol && styles.balanceLow]}>
                     {solBalanceLamports === null ? '—' : formatSol(solBalanceLamports)}
                   </Text>
-                  <Text style={styles.balanceUnit}>SOL · Devnet</Text>
+                  <Text style={styles.balanceUnit}>SOL</Text>
                   <View style={styles.grow} />
                   <Pressable
                     onPressIn={playSmallButtonTap}
@@ -230,7 +225,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                     accessibilityLabel="Low Devnet SOL balance. Open Solana faucet"
                   >
                     <Text style={styles.lowSolPillText}>
-                      LOW SOL FOR A BLITZ TICKET · GET FREE DEVNET SOL ↗
+                      LOW SOL · GET FREE DEVNET SOL ↗
                     </Text>
                   </Pressable>
                 ) : null}
@@ -284,41 +279,6 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
               />
             </View>
 
-            {editingName ? (
-              <View style={styles.nameEditor}>
-                <Text style={styles.nameEditorLabel}>CAPTAIN NAME OR .SOL / .SKR HANDLE</Text>
-                <TextInput
-                  value={nameDraft}
-                  onChangeText={setNameDraft}
-                  placeholder="e.g. Captain Luffy.sol"
-                  placeholderTextColor={pirateTheme.colors.slate}
-                  maxLength={24}
-                  autoCapitalize="words"
-                  autoCorrect={false}
-                  style={styles.nameInput}
-                  returnKeyType="done"
-                  onSubmitEditing={() => void handleSaveName()}
-                />
-                <View style={styles.nameEditorActions}>
-                  <ChunkyButton
-                    label="Save"
-                    compact
-                    tone="emerald"
-                    busy={isUpdatingProfile}
-                    onPress={() => void handleSaveName()}
-                    style={styles.grow}
-                  />
-                  <GhostButton
-                    onPress={() => setEditingName(false)}
-                    disabled={isUpdatingProfile}
-                    label="Cancel"
-                    accessibilityLabel="Cancel editing captain name"
-                  >
-                    {null}
-                  </GhostButton>
-                </View>
-              </View>
-            ) : null}
           </>
         ) : null}
 
@@ -334,18 +294,56 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           </Pressable>
         ) : null}
 
+      {/* The account stays put; only what is below it scrolls */}
+      <ScrollView
+        ref={settingsScrollRef}
+        style={styles.settingsScroll}
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        {editingName ? (
+          <View style={styles.nameEditor}>
+            <Text style={styles.nameEditorLabel}>CAPTAIN NAME OR .SOL / .SKR HANDLE</Text>
+            <TextInput
+              value={nameDraft}
+              onChangeText={setNameDraft}
+              placeholder="e.g. Captain Luffy.sol"
+              placeholderTextColor={pirateTheme.colors.slate}
+              maxLength={24}
+              autoCapitalize="words"
+              autoCorrect={false}
+              style={styles.nameInput}
+              returnKeyType="done"
+              onSubmitEditing={() => void handleSaveName()}
+            />
+            <View style={styles.nameEditorActions}>
+              <ChunkyButton
+                label="Save"
+                compact
+                tone="emerald"
+                busy={isUpdatingProfile}
+                onPress={() => void handleSaveName()}
+                style={styles.grow}
+              />
+              <GhostButton
+                onPress={() => setEditingName(false)}
+                disabled={isUpdatingProfile}
+                label="Cancel"
+                accessibilityLabel="Cancel editing captain name"
+              >
+                {null}
+              </GhostButton>
+            </View>
+          </View>
+        ) : null}
         <View style={styles.settings}>
           <View style={styles.settingsHeader}>
             <Text style={styles.settingsHeaderText}>SHIP&apos;S QUARTERS</Text>
-            <Text style={styles.settingsHeaderSub}>PERKS &amp; DEVNET</Text>
           </View>
           <SettingRow
             title="Seeker perks"
-            detail={
-              isSeekerDevice()
-                ? 'Seeker detected. Genesis Token holders earn double bounty points.'
-                : 'Genesis Token holders earn double bounty points.'
-            }
+            detail="Genesis Token holders earn 2× bounty points."
             trailing={
               <View style={[styles.statusPill, hasSeekerSgt && styles.statusPillOn]}>
                 <Text style={[styles.rowValue, hasSeekerSgt && styles.rowValueOn]}>
@@ -357,8 +355,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           {/* Development builds only: the deployed API refuses this override */}
           {__DEV__ ? (
             <SettingRow
-              title="Devnet perk override"
-              detail="Switches the Seeker perks on for testing."
+              title="Test Seeker perks"
               trailing={
                 <Switch
                   value={debugSgtEnabled}
@@ -371,15 +368,15 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                   thumbColor={
                     debugSgtEnabled ? pirateTheme.colors.treasureGold : pirateTheme.colors.slate
                   }
-                  accessibilityLabel="Devnet perk override"
+                  accessibilityLabel="Test Seeker perks"
                 />
               }
             />
           ) : null}
           {IS_DEV_BUILD ? (
             <SettingRow
-              title="Practice Blitz (0 SOL)"
-              detail="Play 5s–30s Blitz rounds locally without Devnet SOL or wallet signing."
+              title="Practice Blitz"
+              detail="No SOL, no wallet."
               trailing={
                 <Switch
                   value={practiceBlitzEnabled}
@@ -400,12 +397,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           ) : null}
           <SettingRow
             title="Get Devnet SOL"
-            detail={
-              lowOnSol
-                ? `Your balance is below one ${TICKET_PRICE_SOL} SOL Blitz ticket. The faucet is free.`
-                : `Free from ${FAUCET_URL.replace('https://', '')}. A Blitz ticket costs ${TICKET_PRICE_SOL} SOL.`
-            }
-            detailTone={lowOnSol ? 'warn' : 'muted'}
+            detail={`Free from ${FAUCET_URL.replace('https://', '')}`}
             last={!isConnected}
             onPress={() => void openFaucet()}
             accessibilityRole="link"
@@ -413,7 +405,6 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           />
           <SettingRow
             title="Privacy & terms"
-            detail="What RugRush stores about your wallet, and the rules of the game."
             onPress={() => void Linking.openURL(`${ENV.apiUrl}/privacy`).catch(() => undefined)}
             accessibilityRole="link"
             trailing={<Text style={styles.rowChevron}>↗</Text>}
@@ -428,7 +419,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
               />
               <SettingRow
                 title={isDeletingAccount ? 'Deleting…' : 'Delete my data'}
-                detail="Removes your scores, wagers and wallet address from RugRush."
+                detail="Removes your scores, wagers and wallet address."
                 destructive
                 last
                 onPress={isDeletingAccount ? undefined : () => void confirmDelete()}
@@ -438,9 +429,6 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           ) : null}
         </View>
 
-        <Text style={styles.footnote}>
-          Solana Devnet · {preferredWalletKind === 'seeker' ? 'Seeker Connect' : 'Mobile Wallet Adapter'}
-        </Text>
       </ScrollView>
 
     </View>
@@ -546,8 +534,11 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
+  settingsScroll: {
+    flex: 1,
+    marginTop: 14,
+  },
   scroll: {
-    flexGrow: 1,
     paddingBottom: 28,
   },
   grow: {
@@ -836,7 +827,6 @@ const styles = StyleSheet.create({
     width: '90%',
     maxWidth: 460,
     alignSelf: 'center',
-    marginTop: 20,
     borderRadius: 16,
     backgroundColor: 'rgba(19, 39, 74, 0.9)',
     borderWidth: 2,
@@ -858,12 +848,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.hudBold,
     fontSize: 12,
     color: colors.treasureGold,
-  },
-  settingsHeaderSub: {
-    ...type.label,
-    fontSize: 10.5,
-    color: colors.slate,
-    opacity: 0.75,
   },
   row: {
     minHeight: 60,
@@ -927,12 +911,5 @@ const styles = StyleSheet.create({
     fontFamily: fonts.hudBold,
     fontSize: 20,
     color: colors.treasureGold,
-  },
-  footnote: {
-    ...type.caption,
-    color: colors.slate,
-    textAlign: 'center',
-    marginTop: 16,
-    opacity: 0.8,
   },
 });

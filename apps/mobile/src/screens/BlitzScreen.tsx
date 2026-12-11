@@ -446,7 +446,6 @@ function BlitzScreenContent({
   const [tokens, setTokens] = useState<BlitzToken[]>([]);
   const [deckIndex, setDeckIndex] = useState(0);
   const [isLoadingFeed, setIsLoadingFeed] = useState(true);
-  const [isRefreshingFeed, setIsRefreshingFeed] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [actionBanner, setActionBanner] = useState<string | null>(null);
   const [showFaucetCta, setShowFaucetCta] = useState(false);
@@ -568,9 +567,6 @@ function BlitzScreenContent({
       const quietOnError = Boolean(options?.quietOnError);
       if (isRefreshingFeedRef.current) return;
       isRefreshingFeedRef.current = true;
-      if (silent) {
-        setIsRefreshingFeed(true);
-      }
       try {
         const res = await apiClient.getBlitzFeed();
         if (!isActive()) return;
@@ -600,7 +596,6 @@ function BlitzScreenContent({
         isRefreshingFeedRef.current = false;
         if (isActive()) {
           setIsLoadingFeed(false);
-          setIsRefreshingFeed(false);
         }
       }
     },
@@ -611,12 +606,6 @@ function BlitzScreenContent({
     setIsLoadingFeed(true);
     setFeedError(null);
     void fetchFeed();
-  }, [fetchFeed]);
-
-  const handleRefreshFeed = useCallback(() => {
-    if (isRefreshingFeedRef.current || activeRoundRef.current) return;
-    setActionBanner(null);
-    void fetchFeed({ silent: true });
   }, [fetchFeed]);
 
   useEffect(() => {
@@ -1534,19 +1523,6 @@ function BlitzScreenContent({
         >
           {sfxMuted ? <SoundOffIcon size={18} /> : <SoundOnIcon size={18} />}
         </GhostButton>
-        {!activeRound && tokens.length > 0 ? (
-          <GhostButton
-            onPress={handleRefreshFeed}
-            disabled={isRefreshingFeed || isLoadingFeed || deckLocked}
-            accessibilityLabel="Refresh trending Solana pools"
-          >
-            {isRefreshingFeed ? (
-              <Sprite name="helmSpin" width={18} />
-            ) : (
-              <RefreshIcon size={18} />
-            )}
-          </GhostButton>
-        ) : null}
         {practiceBlitzEnabled ? (
           <Pressable
             onPressIn={playSmallButtonTap}
@@ -2354,15 +2330,13 @@ function BlitzScreenContent({
                     />
                     {!settlementIsPractice ? (
                       <>
-                        <LedgerRow
-                          label="Bounty"
-                          value={`+${formatPoints(settlementResult.points_awarded)} pts`}
-                          valueStyle={
-                            settlementResult.points_awarded > 0
-                              ? { color: EMERALD_INK }
-                              : undefined
-                          }
-                        />
+                        {settlementResult.points_awarded > 0 ? (
+                          <LedgerRow
+                            label="Bounty"
+                            value={`+${formatPoints(settlementResult.points_awarded)} pts`}
+                            valueStyle={{ color: EMERALD_INK }}
+                          />
+                        ) : null}
                         <LedgerRow label="Streak" value={`${settlementResult.current_streak}`} />
                         {typeof settlementResult.tickets === 'number' ? (
                           <LedgerRow label="Tickets left" value={`${settlementResult.tickets}`} />
@@ -2377,20 +2351,12 @@ function BlitzScreenContent({
                     ) : null}
                   </View>
 
-                  {settlementIsPractice ? (
-                    <View style={styles.payoutRow}>
-                      <Text style={styles.payoutText}>
-                        Practice mode · no SOL left or entered your wallet
-                      </Text>
-                    </View>
-                  ) : settlementResult.status === 'TIE' &&
-                    isTicketStake(settlementResult.stake_lamports) ? (
-                    <View style={styles.payoutRow}>
-                      <Text style={styles.payoutText}>
-                        Your ticket is back in your stack · nothing left your wallet
-                      </Text>
-                    </View>
-                  ) : settlementResult.status !== 'LOST' ? (
+                  {/* The headline already says what happened to the stake; this row is only for
+                      SOL that is actually travelling to the wallet */}
+                  {settlementIsPractice ||
+                  (settlementResult.status === 'TIE' &&
+                    isTicketStake(settlementResult.stake_lamports)) ? null : settlementResult.status !==
+                    'LOST' ? (
                     <View style={styles.payoutRow}>
                       {settlementResult.payout_state === 'CONFIRMED' ? (
                         <Text style={[styles.payoutText, { color: EMERALD_INK }]}>

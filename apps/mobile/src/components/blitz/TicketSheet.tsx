@@ -142,8 +142,7 @@ function TicketSheetBody({
         </View>
 
         <Text style={styles.rules}>
-          One ticket = one call. A win pays {winPays} SOL to your wallet, a flat price returns the
-          ticket, a miss spends it. Your wallet opens once, for the purchase.
+          1 ticket = 1 call · win pays {winPays} SOL · a flat price returns it
         </Text>
 
         {pendingPurchase && !busy ? (
@@ -234,11 +233,10 @@ function TicketSheetBody({
             ) : (
               <View style={[styles.note, styles.noteWarn]}>
                 <Text style={styles.noteText}>
-                  Your wallet has {formatSol(solBalanceLamports ?? 0)} SOL. One ticket costs {price}{' '}
-                  SOL plus a small network fee. Devnet SOL is free at the Solana faucet.
+                  One ticket costs {price} SOL. Your wallet has {formatSol(solBalanceLamports ?? 0)}.
                 </Text>
                 <ChunkyButton
-                  label="Open Solana faucet ↗"
+                  label="Get free Devnet SOL ↗"
                   compact
                   tone="emerald"
                   onPress={onOpenFaucet}
@@ -279,8 +277,7 @@ function TicketSheetBody({
         {askCashOut ? (
           <View style={[styles.note, styles.noteWarn]}>
             <Text style={styles.noteText}>
-              {summary.cashOut}? The vault sends it to your wallet in one transfer and your stack
-              goes to zero.
+              {summary.cashOut}?
             </Text>
             <View style={styles.confirmRow}>
               <ChunkyButton
