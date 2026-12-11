@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import tapWav from '../assets/audio/tap.wav';
 import {
+  getSfxMutedSnapshot,
+  loadSfxMuted,
   playArcadeSfx,
+  playButtonTap,
   releaseArcadeSfx,
   setSfxMuted,
+  subscribeSfxMuted,
   warmupArcadeSfx,
 } from '../src/services/arcadeSfx';
 
@@ -196,12 +201,12 @@ describe('arcadeSfx native playback', () => {
 
   it('reuses pre-warmed players on warmupArcadeSfx', async () => {
     warmupArcadeSfx();
-    expect(createAudioPlayerMock).toHaveBeenCalledTimes(8);
+    expect(createAudioPlayerMock).toHaveBeenCalledTimes(9);
 
     playArcadeSfx('win', { pitchRatio: 1.2 });
     await Promise.resolve();
 
-    expect(createAudioPlayerMock).toHaveBeenCalledTimes(8);
+    expect(createAudioPlayerMock).toHaveBeenCalledTimes(9);
     const winPlayer = createdPlayers.find((p) => p.play.mock.calls.length > 0);
     expect(winPlayer).toBeDefined();
     expect(winPlayer?.setPlaybackRate).toHaveBeenCalledWith(1.2);
@@ -269,3 +274,63 @@ describe('arcadeSfx native playback', () => {
     }
   });
 });
+
+describe('button tap', () => {
+  beforeEach(async () => {
+    platformState.OS = 'android';
+    createdPlayers.length = 0;
+    createAudioPlayerMock.mockClear();
+    releaseArcadeSfx();
+    await setSfxMuted(false);
+  });
+
+  it('plays the wooden tap for a main button, and a higher, quieter one for a small button', async () => {
+    playButtonTap('main');
+    await Promise.resolve();
+    const player = createdPlayers.find((p) => p.source === tapWav);
+    expect(player).toBeDefined();
+    expect(player!.setPlaybackRate).toHaveBeenLastCalledWith(1);
+    expect(player!.play).toHaveBeenCalledTimes(1);
+    const mainVolume = player!.volume;
+
+    playButtonTap('small');
+    await Promise.resolve();
+    expect(createdPlayers.filter((p) => p.source === tapWav)).toHaveLength(1);
+    expect(player!.setPlaybackRate).toHaveBeenLastCalledWith(1.22);
+    expect(player!.volume).toBeLessThan(mainVolume);
+    expect(player!.play).toHaveBeenCalledTimes(2);
+  });
+
+  it('is silent while sound is muted', async () => {
+    await setSfxMuted(true);
+    playButtonTap('main');
+    await Promise.resolve();
+    expect(createdPlayers).toHaveLength(0);
+  });
+});
+
+describe('mute state for listeners', () => {
+  it('tells listeners when sound is muted or unmuted, and stops after unsubscribing', async () => {
+    await setSfxMuted(false);
+    const seen: string[] = [];
+    const unsubscribe = subscribeSfxMuted(() => seen.push(getSfxMutedSnapshot()));
+
+    await setSfxMuted(true);
+    await setSfxMuted(false);
+    expect(seen).toEqual(['muted', 'on']);
+
+    unsubscribe();
+    await setSfxMuted(true);
+    expect(seen).toEqual(['muted', 'on']);
+    await setSfxMuted(false);
+  });
+
+  it('reports the saved choice once it has been read from storage', async () => {
+    const seen: string[] = [];
+    const unsubscribe = subscribeSfxMuted(() => seen.push(getSfxMutedSnapshot()));
+    await loadSfxMuted();
+    unsubscribe();
+    expect(getSfxMutedSnapshot()).toBe('on');
+  });
+});
+

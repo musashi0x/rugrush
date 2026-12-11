@@ -8,6 +8,7 @@ import {
   maxAffordableTickets,
 } from '../../services/blitzTickets';
 import { pirateTheme } from '../../theme/pirateTheme';
+import { playSmallButtonTap } from '../../services/arcadeSfx';
 import type { BlitzTicketRefund } from '../../types/api';
 import { ticketSheetSummary } from '../../utils/blitzStake';
 import { formatSol, formatSolAmount } from '../../utils/format';
@@ -118,6 +119,7 @@ function TicketSheetBody({
         <Text style={styles.title}>Blitz tickets</Text>
         <View style={styles.grow} />
         <Pressable
+          onPressIn={playSmallButtonTap}
           onPress={onClose}
           hitSlop={12}
           style={styles.closeBtn}
@@ -161,6 +163,7 @@ function TicketSheetBody({
                 const tooMany = pick > affordable;
                 return (
                   <Pressable
+                    onPressIn={playSmallButtonTap}
                     key={pick}
                     disabled={busy || tooMany}
                     onPress={() => setWanted(pick)}
@@ -177,6 +180,7 @@ function TicketSheetBody({
 
             <View style={styles.stepperRow}>
               <Pressable
+                onPressIn={playSmallButtonTap}
                 onPress={() => step(-1)}
                 onLongPress={() => step(-10)}
                 disabled={busy || !canAfford || quantity <= 1}
@@ -198,6 +202,7 @@ function TicketSheetBody({
                 </Text>
               </View>
               <Pressable
+                onPressIn={playSmallButtonTap}
                 onPress={() => step(1)}
                 onLongPress={() => step(10)}
                 disabled={busy || !canAfford || quantity >= affordable}
@@ -297,6 +302,7 @@ function TicketSheetBody({
         ) : (
           <View style={styles.footRow}>
             <Pressable
+              onPressIn={playSmallButtonTap}
               onPress={() => setAskCashOut(true)}
               disabled={busy || held < 1}
               hitSlop={10}
@@ -308,6 +314,7 @@ function TicketSheetBody({
               </Text>
             </Pressable>
             <Pressable
+              onPressIn={playSmallButtonTap}
               onPress={onRestore}
               disabled={busy}
               hitSlop={10}

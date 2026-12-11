@@ -13,6 +13,7 @@ import { Sprite, spriteHeight } from '../components/art/Sprite';
 import { SPRITES } from '../components/art/sprites';
 import { ChunkyButton } from '../components/ui/Buttons';
 import type { UseMwaAuthReturn } from '../hooks/useMwaAuth';
+import { playSmallButtonTap } from '../services/arcadeSfx';
 import { pirateTheme } from '../theme/pirateTheme';
 
 const CONNECT_PHASE_LABEL = {
@@ -166,6 +167,7 @@ export function LoginScreen({ auth, onClose }: LoginScreenProps) {
         {preferredWalletKind === 'seeker' && !isConnecting && !isRestoring ? (
           // Seeker Connect has not been run on a device yet: keep every other wallet one tap away
           <Pressable
+            onPressIn={playSmallButtonTap}
             onPress={() => void connectAndSignIn('mwa')}
             hitSlop={10}
             accessibilityRole="button"
@@ -176,6 +178,7 @@ export function LoginScreen({ auth, onClose }: LoginScreenProps) {
         ) : null}
         {connectPhase === 'wallet' ? (
           <Pressable
+            onPressIn={playSmallButtonTap}
             onPress={cancelConnect}
             hitSlop={10}
             accessibilityRole="button"

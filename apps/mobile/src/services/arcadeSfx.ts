@@ -9,6 +9,7 @@ import heartbeatWav from '../../assets/audio/heartbeat.wav';
 import jitterWav from '../../assets/audio/jitter.wav';
 import rugWav from '../../assets/audio/rug.wav';
 import slamWav from '../../assets/audio/slam.wav';
+import tapWav from '../../assets/audio/tap.wav';
 import tickWav from '../../assets/audio/tick.wav';
 import winWav from '../../assets/audio/win.wav';
 
@@ -20,7 +21,8 @@ export type ArcadeSfxName =
   | 'win'
   | 'fever'
   | 'rug'
-  | 'boom';
+  | 'boom'
+  | 'tap';
 
 const SFX_MUTED_KEY = 'rugrush_arcade_sfx_muted';
 
@@ -33,9 +35,39 @@ const NATIVE_SOURCES: Record<ArcadeSfxName, number> = {
   fever: feverWav,
   rug: rugWav,
   boom: boomWav,
+  tap: tapWav,
 };
 
 let mutedState = false;
+// False until the saved choice has been read (or the player has made one this session)
+let mutedKnown = false;
+const mutedListeners = new Set<() => void>();
+
+function notifyMutedListeners() {
+  for (const listener of [...mutedListeners]) {
+    try {
+      listener();
+    } catch {
+      // A listener's failure never blocks the others
+    }
+  }
+}
+
+/** 'unknown' until the saved mute choice has been read; then 'muted' or 'on'. */
+export type SfxMutedSnapshot = 'unknown' | 'muted' | 'on';
+
+export function getSfxMutedSnapshot(): SfxMutedSnapshot {
+  if (!mutedKnown) return 'unknown';
+  return mutedState ? 'muted' : 'on';
+}
+
+/** Calls `listener` whenever the mute choice is read or changed. Returns the unsubscribe. */
+export function subscribeSfxMuted(listener: () => void): () => void {
+  mutedListeners.add(listener);
+  return () => {
+    mutedListeners.delete(listener);
+  };
+}
 let nativeModeConfigured = false;
 const nativePlayers = new Map<ArcadeSfxName, AudioPlayer>();
 const nativePlaySeq = new Map<ArcadeSfxName, number>();
@@ -125,6 +157,15 @@ function playWebTone(
 function scheduleWebSfx(ctx: WebAudioContextLike, name: ArcadeSfxName, pitchRatio: number) {
   try {
     switch (name) {
+      case 'tap':
+        playWebTone(ctx, {
+          type: 'sine',
+          freqStart: 440 * pitchRatio,
+          freqEnd: 250 * pitchRatio,
+          duration: 0.05,
+          volume: 0.2,
+        });
+        break;
       case 'tick':
         playWebTone(ctx, {
           type: 'triangle',
@@ -267,7 +308,7 @@ function playWebSfx(name: ArcadeSfxName, pitchRatio: number) {
   scheduleWebSfx(ctx, name, pitchRatio);
 }
 
-async function ensureNativeAudioMode() {
+export async function ensureNativeAudioMode() {
   if (nativeModeConfigured || Platform.OS === 'web') return;
   nativeModeConfigured = true;
   try {
@@ -281,7 +322,7 @@ async function ensureNativeAudioMode() {
   }
 }
 
-function playNativeSfx(name: ArcadeSfxName, pitchRatio: number) {
+function playNativeSfx(name: ArcadeSfxName, pitchRatio: number, volume?: number) {
   void ensureNativeAudioMode();
   try {
     let player = nativePlayers.get(name);
@@ -294,7 +335,7 @@ function playNativeSfx(name: ArcadeSfxName, pitchRatio: number) {
     // `playbackRate` is getter-only on native expo-audio AudioPlayer (Android & iOS);
     // assigning to it throws a TypeError in strict mode and aborts playback.
     player.setPlaybackRate(clampedRate);
-    player.volume = name === 'jitter' ? 0.5 : 0.9;
+    player.volume = volume ?? (name === 'jitter' ? 0.5 : 0.9);
 
     const seq = (nativePlaySeq.get(name) ?? 0) + 1;
     nativePlaySeq.set(name, seq);
@@ -326,14 +367,18 @@ export async function loadSfxMuted(): Promise<boolean> {
   try {
     const raw = await AsyncStorage.getItem(SFX_MUTED_KEY);
     mutedState = raw === '1';
-    return mutedState;
   } catch {
-    return mutedState;
+    // Keep the current choice
   }
+  mutedKnown = true;
+  notifyMutedListeners();
+  return mutedState;
 }
 
 export async function setSfxMuted(muted: boolean): Promise<void> {
   mutedState = muted;
+  mutedKnown = true;
+  notifyMutedListeners();
   try {
     await AsyncStorage.setItem(SFX_MUTED_KEY, muted ? '1' : '0');
   } catch {
@@ -345,14 +390,34 @@ export function isSfxMuted(): boolean {
   return mutedState;
 }
 
-export function playArcadeSfx(name: ArcadeSfxName, options?: { pitchRatio?: number }): void {
+export function playArcadeSfx(
+  name: ArcadeSfxName,
+  options?: { pitchRatio?: number; volume?: number },
+): void {
   if (mutedState) return;
   const pitchRatio = options?.pitchRatio ?? 1;
   if (Platform.OS === 'web') {
     playWebSfx(name, pitchRatio);
   } else {
-    playNativeSfx(name, pitchRatio);
+    playNativeSfx(name, pitchRatio, options?.volume);
   }
+}
+
+/**
+ * The sound of pressing a button: a knock on the hull. 'main' is a full button, 'small' a chip,
+ * tab or text link (higher and quieter, so a row of them does not thud).
+ */
+export function playButtonTap(kind: 'main' | 'small' = 'main'): void {
+  if (kind === 'main') {
+    playArcadeSfx('tap', { pitchRatio: 1, volume: 0.7 });
+  } else {
+    playArcadeSfx('tap', { pitchRatio: 1.22, volume: 0.5 });
+  }
+}
+
+/** `onPressIn` handler for chips, tabs and text links. */
+export function playSmallButtonTap(): void {
+  playButtonTap('small');
 }
 
 /** Pre-warms native SFX players so the first call/reveal has zero audio latency. */

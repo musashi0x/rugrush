@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Sprite } from '../art/Sprite';
 import type { SpriteName } from '../art/sprites';
+import { playSmallButtonTap } from '../../services/arcadeSfx';
 import { pirateTheme } from '../../theme/pirateTheme';
 
 const { colors, type } = pirateTheme;
@@ -74,6 +75,7 @@ export function HudStat({
   if (onPress) {
     return (
       <Pressable
+        onPressIn={playSmallButtonTap}
         onPress={onPress}
         hitSlop={6}
         accessibilityRole="button"

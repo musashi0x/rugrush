@@ -49,6 +49,7 @@ import {
   isSfxMuted,
   loadSfxMuted,
   playArcadeSfx,
+  playSmallButtonTap,
   setSfxMuted,
   triggerHeartbeatHaptic,
   triggerJitterHaptic,
@@ -1227,6 +1228,7 @@ function ArcadeScreenContent({
         {phase === 'WIN_BANNER' && guessResult && revealSummary ? (
           <Animated.View style={[styles.winBannerWrap, winBannerAnimStyle]}>
             <Pressable
+              onPressIn={playSmallButtonTap}
               onPress={advanceFromWin}
               style={styles.winBanner}
               accessibilityRole="button"
@@ -1473,6 +1475,7 @@ function ArcadeScreenContent({
                 />
                 {phase !== 'ERROR' ? (
                   <Pressable
+                    onPressIn={playSmallButtonTap}
                     onPress={() => setModalOpen(false)}
                     style={styles.modalSecondaryBtn}
                     accessibilityRole="button"

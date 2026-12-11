@@ -10,6 +10,7 @@ import {
   type ViewStyle,
 } from 'react-native'
 import * as Haptics from 'expo-haptics'
+import { playButtonTap } from '../../services/arcadeSfx'
 import { Sprite } from '../art/Sprite'
 import { pirateTheme } from '../../theme/pirateTheme'
 
@@ -22,6 +23,18 @@ function triggerLightPressHaptic() {
 
 function triggerSelectionHaptic() {
   void Haptics.selectionAsync().catch(() => {})
+}
+
+// What a press feels and sounds like: the haptic tick plus a knock on the hull. The DUMP/PUMP
+// bar keeps the haptic only, because the call itself lands with its own slam.
+function pressMainButton() {
+  triggerLightPressHaptic()
+  playButtonTap('main')
+}
+
+function pressSmallButton() {
+  triggerSelectionHaptic()
+  playButtonTap('small')
 }
 
 export type ButtonTone = 'gold' | 'emerald' | 'crimson' | 'hull' | 'parchment'
@@ -76,7 +89,7 @@ export function ChunkyButton({
   return (
     <Pressable
       onPress={onPress}
-      onPressIn={blocked ? undefined : triggerLightPressHaptic}
+      onPressIn={blocked ? undefined : pressMainButton}
       disabled={blocked}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label ?? 'Action button'}
@@ -155,7 +168,7 @@ export function GhostButton({
   return (
     <Pressable
       onPress={onPress}
-      onPressIn={disabled ? undefined : triggerSelectionHaptic}
+      onPressIn={disabled ? undefined : pressSmallButton}
       disabled={disabled}
       hitSlop={8}
       accessibilityRole="button"

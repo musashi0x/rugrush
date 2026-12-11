@@ -21,6 +21,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
+import { playSmallButtonTap } from '../services/arcadeSfx';
 import { pirateTheme } from '../theme/pirateTheme';
 import { Sprite, spriteHeight } from './art/Sprite';
 import { type SpriteName } from './art/sprites';
@@ -383,6 +384,7 @@ function TabButton<T extends string>({
   });
   return (
     <Pressable
+      onPressIn={playSmallButtonTap}
       style={styles.tab}
       onPress={onPress}
       accessibilityRole="tab"

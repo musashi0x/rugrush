@@ -27,6 +27,7 @@ import { loadPendingWager } from '../services/blitzSession';
 import { maxAffordableTickets } from '../services/blitzTickets';
 import { FAUCET_URL } from '../services/errors';
 import { formatCaptainShareText, shareWantedPoster } from '../services/posterShare';
+import { playSmallButtonTap } from '../services/arcadeSfx';
 import { pirateTheme } from '../theme/pirateTheme';
 import { isSeekerDevice } from '../utils/device';
 import { formatPoints, formatSol, formatSolAmount, truncateAddress } from '../utils/format';
@@ -209,6 +210,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                   <Text style={styles.balanceUnit}>SOL · Devnet</Text>
                   <View style={styles.grow} />
                   <Pressable
+                    onPressIn={playSmallButtonTap}
                     onPress={() => void refreshBalance()}
                     disabled={isRefreshingBalance}
                     hitSlop={12}
@@ -221,6 +223,7 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
 
                 {lowOnSol ? (
                   <Pressable
+                    onPressIn={playSmallButtonTap}
                     onPress={() => void openFaucet()}
                     style={styles.lowSolPill}
                     accessibilityRole="link"
@@ -507,6 +510,7 @@ function SettingRow({
   if (!onPress) return <View style={rowStyle}>{body}</View>;
   return (
     <Pressable
+      onPressIn={playSmallButtonTap}
       onPress={onPress}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={title}

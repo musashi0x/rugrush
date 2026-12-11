@@ -20,6 +20,7 @@ import { TabBar, type TabSpec } from './components/TabBar';
 import { Tiled } from './components/art/Tiled';
 import { TideTransition } from './components/art/TideTransition';
 import { MwaAuthProvider, useMwaAuthContext } from './hooks/useMwaAuth';
+import { useAppMusic } from './hooks/useMusic';
 import { ArcadeScreen } from './screens/ArcadeScreen';
 import { BlitzScreen } from './screens/BlitzScreen';
 import { stageFor, type AppTab } from './navigation/stage';
@@ -57,6 +58,7 @@ function AppShell() {
   const tide = useSharedValue(0);
   const insets = useSafeAreaInsets();
   const auth = useMwaAuthContext();
+  useAppMusic();
 
   const goToTab = useCallback(
     (tab: AppTab) => {

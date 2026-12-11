@@ -55,6 +55,7 @@ import {
   type BlitzBetPhase,
   type PlacedBlitzBet,
 } from '../hooks/useBlitzBet';
+import { useRoundMusic } from '../hooks/useMusic';
 import { useBlitzTickets } from '../hooks/useBlitzTickets';
 import {
   IS_DEV_BUILD,
@@ -73,6 +74,7 @@ import {
   isSfxMuted,
   loadSfxMuted,
   playArcadeSfx,
+  playSmallButtonTap,
   setSfxMuted,
   warmupArcadeSfx,
 } from '../services/arcadeSfx';
@@ -472,6 +474,8 @@ function BlitzScreenContent({
     DEFAULT_BLITZ_DURATION_SECONDS,
   );
   const [activeRound, setActiveRound] = useState<ActiveBlitzRound | null>(null);
+  // The lobby tune hands over to the jig while a call is live
+  useRoundMusic(activeRound !== null);
   const activeRoundRef = useRef<ActiveBlitzRound | null>(null);
   const [priceSamples, setPriceSamples] = useState<PriceSample[]>([]);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(DEFAULT_BLITZ_DURATION_SECONDS);
@@ -1545,6 +1549,7 @@ function BlitzScreenContent({
         ) : null}
         {practiceBlitzEnabled ? (
           <Pressable
+            onPressIn={playSmallButtonTap}
             onPress={onNavigateToConnect}
             disabled={!onNavigateToConnect}
             hitSlop={6}
@@ -1857,6 +1862,7 @@ function BlitzScreenContent({
                     style={styles.noticeGrow}
                   />
                   <Pressable
+                    onPressIn={playSmallButtonTap}
                     onPress={handleDiscardPendingWager}
                     hitSlop={10}
                     accessibilityRole="button"
@@ -1884,6 +1890,7 @@ function BlitzScreenContent({
                     style={styles.noticeGrow}
                   />
                   <Pressable
+                    onPressIn={playSmallButtonTap}
                     onPress={() => setHiddenPurchaseAt(pendingPurchase.createdAt)}
                     hitSlop={10}
                     accessibilityRole="button"
@@ -1897,6 +1904,7 @@ function BlitzScreenContent({
                 <View style={styles.noticeHeaderRow}>
                   <Text style={[styles.noticeText, styles.noticeGrow]}>{actionBanner}</Text>
                   <Pressable
+                    onPressIn={playSmallButtonTap}
                     onPress={() => {
                       setActionBanner(null);
                       setShowFaucetCta(false);
@@ -2088,6 +2096,7 @@ function BlitzScreenContent({
               <Text style={styles.sheetTitle}>Spyglass X-ray</Text>
               <View style={styles.noticeGrow} />
               <Pressable
+                onPressIn={playSmallButtonTap}
                 onPress={() => setXRayOpen(false)}
                 hitSlop={12}
                 style={styles.sheetCloseBtn}
