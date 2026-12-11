@@ -6,10 +6,10 @@
 Outputs
   blitz-round.wav  "Fair Wind for the Bounty": an original 6/8 sea-jig in D minor, 32 bars. Plays
                    while a Blitz call is live.
-  lobby-theme.wav  "All Hands, Easy Water": an original hornpipe in E minor with a lift into
-                   G major, 16 bars of swung 4/4: concertina lead doubled by a soft chip pulse,
-                   whistle and low brass on the lift, walking bass, strummed chords, frame drum
-                   and tambourine. Plays everywhere else in the app.
+  lobby-theme.wav  "Out on the Morning Tide": an original jig in D Dorian with a lift into
+                   F major, 32 bars of 6/8: wooden flute and concertina over a harp that runs
+                   up the chord and back, strings, the crew humming far off, a ship's bell,
+                   frame drum, tambourine and bass. Plays everywhere else in the app.
   tap.wav          the button press: a short knock on a wooden hull.
   result-victory.wav  "Colours Up": a fanfare when a Blitz call wins.
   result-defeat.wav   "Down with the Ship": the tune walks down and the last note sinks.
@@ -19,8 +19,11 @@ Outputs
   intro-roll.wav, intro-crown.wav, intro-plunge.wav, intro-wave.wav
                       the opening sequence: the coin rolls in and rings, the hat drops and the
                       logo arrives, the logo dives and splashes, the wave runs up and drains.
+The tunes are rendered circularly (note tails and reverb wrap round), so they loop with no seam.
 
-Both tunes are rendered circularly (note tails and reverb wrap round), so they loop with no seam.
+Not made here: coins.wav (the cash register for a payment or a refund) is a recording, "Retro
+cash register ka-ching with coin drawer 1" by vadim_makes_sound on Pixabay, cut to 1.6 s and
+converted to mono 32 kHz. boom, fever, heartbeat, jitter, rug, slam, tick and win are older files.
 """
 from __future__ import annotations
 
@@ -817,6 +820,186 @@ def render_intro_wave() -> np.ndarray:
     return finish_cue(track, seconds, 0.8, wet=0.15, decay=0.14)
 
 
+# ---------------------------------------------------------------------------------------------
+# "Out on the Morning Tide": the tune the app sits on. A jig in D Dorian that keeps the colours
+# of old sea music (harp up the chord and back, wooden flute, strings, concertina, the crew
+# humming far off, a ship's bell) and moves at a game's pace: frame drum, tambourine, bass.
+# ---------------------------------------------------------------------------------------------
+SEA_BPM = 104  # dotted quarters a minute, two to the bar
+SEA_EIGHTH = 60.0 / SEA_BPM / 3.0
+SEA_LILT = [0.0, 0.08, 0.02, 0.0, 0.08, 0.02]  # the middle eighth of each beat sits late
+SEA_MELODY = [bar(b) for b in [
+    # A: the flute calls over harp and a quiet drum
+    'D5:2 A4:1 D5:2 E5:1', 'F5:2 E5:1 D5:3', 'E5:2 C5:1 E5:2 G5:1', 'D5:2 B4:1 G4:3',
+    'D5:2 A4:1 D5:2 E5:1', 'F5:2 G5:1 A5:3', 'G5:2 E5:1 C5:2 E5:1', 'E5:3 A4:2 C5:1',
+    # A2: the same call, answered and brought home
+    'D5:2 A4:1 D5:2 E5:1', 'F5:2 E5:1 D5:2 F5:1', 'G5:2 E5:1 C5:2 E5:1', 'D5:2 B4:1 D5:3',
+    'C5:2 F5:1 A5:2 F5:1', 'G5:2 E5:1 C5:3', 'C5:2 B4:1 A4:2 C5:1', 'D5:4 A4:1 D5:1',
+    # B: the lift into F, the concertina takes the tune and the crew come in
+    'F5:2 A5:1 A5:2 F5:1', 'G5:2 E5:1 G5:2 A5:1', 'B5:2 G5:1 D5:3', 'F5:2 E5:1 D5:2 A4:1',
+    'C5:2 F5:1 A5:2 C6:1', 'G5:3 E5:2 G5:1', 'A5:2 G5:1 E5:2 C5:1', 'E5:3 A4:3',
+    # A3: everyone, ending on a step back up into bar one
+    'D5:2 A4:1 D5:2 E5:1', 'F5:2 E5:1 D5:3', 'E5:2 C5:1 E5:2 G5:1', 'D5:2 B4:1 G4:2 B4:1',
+    'D5:2 E5:1 F5:2 A5:1', 'A5:2 F5:1 C5:2 F5:1', 'E5:2 D5:1 C5:2 E5:1', 'D5:4 A4:2',
+]]
+SEA_CHORDS = ['Dm', 'Dm', 'C', 'G', 'Dm', 'F', 'C', 'Am',
+              'Dm', 'Dm', 'C', 'G', 'F', 'C', 'Am', 'Dm',
+              'F', 'C', 'G', 'Dm', 'F', 'C', 'Am', 'Am',
+              'Dm', 'Dm', 'C', 'G', 'Dm', 'F', 'C', 'Dm']
+# name: (the four harp strings from the bottom, the bass note, the two sung notes)
+SEA_CHORD = {
+    'Dm': (('D3', 'A3', 'D4', 'F4'), 'D2', ('D3', 'A3')),
+    'C': (('C3', 'G3', 'C4', 'E4'), 'C2', ('C3', 'G3')),
+    'G': (('D3', 'G3', 'B3', 'D4'), 'G2', ('D3', 'G3')),
+    'F': (('F3', 'A3', 'C4', 'F4'), 'F2', ('F3', 'C4')),
+    'Am': (('E3', 'A3', 'C4', 'E4'), 'A2', ('E3', 'A3')),
+}
+assert len(SEA_MELODY) == len(SEA_CHORDS) == 32
+
+
+def flute(m: int, dur: float, vel: float) -> np.ndarray:
+    """A wooden flute: breath in the tone, a long note slow to speak, vibrato only late."""
+    n = int((dur + 0.12) * SR)
+    t = np.arange(n) / SR
+    vib = 1.0 + 0.004 * np.sin(2 * np.pi * 4.6 * t + rng.uniform(0, 6.28)) * np.clip(
+        (t - 0.25) / 0.3, 0, 1)
+    tone = harmonics(hz(m) * vib, n, [1.0, 0.34, 0.12, 0.05, 0.02])
+    breath = rng.standard_normal(n)
+    breath = np.convolve(breath, np.ones(7) / 7, mode='same') - np.convolve(
+        breath, np.ones(61) / 61, mode='same')
+    swell = 0.72 + 0.28 * np.sin(np.pi * t / t[-1])
+    return (tone * swell + 0.06 * breath) * env(n, min(0.07, dur * 0.16), 0.1) * vel
+
+
+def strings(m: int, dur: float, vel: float) -> np.ndarray:
+    """Three bowed strings a few cents apart: a slow bow and a soft top end."""
+    n = int((dur + 0.5) * SR)
+    t = np.arange(n) / SR
+    weights = [1.0 / k ** 1.7 for k in range(1, 16)]
+    tone = np.zeros(n)
+    for cents in (-9.0, 0.0, 8.0):
+        drift = 1.0 + 0.003 * np.sin(2 * np.pi * rng.uniform(4.4, 5.4) * t + rng.uniform(0, 6.28))
+        tone += harmonics(hz(m + cents / 100) * drift, n, weights)
+    return tone * env(n, 0.45, 0.6) * vel / 3
+
+
+def chant(m: int, dur: float, vel: float) -> np.ndarray:
+    """Men's voices a long way off, on an open vowel: a buzzing source shaped by three vowel
+    bands, three singers who do not quite agree."""
+    n = int((dur + 0.6) * SR)
+    t = np.arange(n) / SR
+    out = np.zeros(n)
+    for cents in (-11.0, 3.0, 12.0):
+        f = hz(m + cents / 100)
+        vib = 1.0 + 0.006 * np.sin(2 * np.pi * rng.uniform(4.6, 5.6) * t + rng.uniform(0, 6.28))
+        phase = 2 * np.pi * np.cumsum(f * vib) / SR
+        k = 1
+        while f * k < 4200:
+            fk = f * k
+            vowel = 0.03 + sum(a * np.exp(-((fk - centre) / width) ** 2) for centre, width, a in (
+                (520, 170, 1.0), (920, 210, 0.5), (2500, 380, 0.1)))
+            out += vowel / k * np.sin(k * phase + rng.uniform(0, 6.28))
+            k += 1
+    return out * env(n, 0.5, 0.6) * vel / 3
+
+
+def sea_air(total: int, bars: int) -> np.ndarray:
+    """Wind and water under everything, swelling once every two bars. The noise is filtered in
+    the frequency domain, which makes it circular: it loops with the tune."""
+    t = np.arange(total) / total
+    swell = 0.5 - 0.5 * np.cos(2 * np.pi * (bars / 2) * t)
+    wash = band_noise(total, 250, 1800) * (0.35 + 0.65 * swell ** 2)
+    foam = band_noise(total, 2500, 7000) * swell ** 3
+    return wash + 0.5 * foam
+
+
+def render_sea() -> np.ndarray:
+    bars = len(SEA_MELODY)
+    bar_len = 6 * SEA_EIGHTH
+    total = int(round(bars * bar_len * SR))
+    pipe, box, harp, pad, choir, low, perc, bells = (np.zeros(total) for _ in range(8))
+    stroke = (1.0, 0.6, 0.74, 0.9, 0.62, 0.72)
+
+    def at(b: int, eighth: int) -> float:
+        return b * bar_len + (eighth + SEA_LILT[eighth % 6]) * SEA_EIGHTH
+
+    for b in range(bars):
+        section = b // 8
+        tones, bass_note, sung = SEA_CHORD[SEA_CHORDS[b]]
+
+        pos = 0
+        for pitch, length in SEA_MELODY[b]:
+            if pitch is not None:
+                dur = length * SEA_EIGHTH * (0.94 if length > 1 else 0.84)
+                vel = stroke[pos % 6]
+                if section != 2:
+                    put(pipe, at(b, pos), flute(pitch, dur, vel))
+                if section >= 1:
+                    put(box, at(b, pos),
+                        squeezebox(pitch - 12, dur, vel * (1.0 if section == 2 else 0.55)))
+                if section == 2:  # a whistle rides an octave over the concertina
+                    put(pipe, at(b, pos), whistle(pitch, dur, 0.5 * vel))
+            pos += length
+
+        # The harp goes up the chord and comes back, a stroke and its return
+        for eighth, step in enumerate((0, 1, 2, 3, 2, 1)):
+            put(harp, at(b, eighth) + rng.uniform(-0.004, 0.004),
+                pluck(midi(tones[step]), stroke[eighth], 0.3))
+        if section == 3:
+            put(harp, at(b, 0), pluck(midi(tones[3]) + 12, 0.5, 0.28))
+            put(harp, at(b, 3), pluck(midi(tones[2]) + 12, 0.42, 0.28))
+
+        level = (0.5, 0.7, 1.0, 0.9)[section]
+        for name in tones[1:]:
+            put(pad, at(b, 0) - 0.12, strings(midi(name), bar_len * 0.9, level))
+
+        put(low, at(b, 0), bass(midi(bass_note), 1.0))
+        put(low, at(b, 3), bass(midi(bass_note) + 7, 0.7))
+        if b % 4 == 3:
+            put(low, at(b, 5), bass(midi(bass_note) + 2, 0.5))
+
+        if section >= 2:
+            for name, vel in zip(sung, (1.0, 0.7)):
+                put(choir, at(b, 0) - 0.1, chant(midi(name), bar_len * 0.85, vel))
+
+        # Frame drum on the two beats with a pickup; it starts quiet and the rest joins in
+        quiet = section == 0
+        put(perc, at(b, 0), drum(0.6 if quiet else 1.0))
+        put(perc, at(b, 3), drum(0.42 if quiet else 0.75))
+        if not quiet:
+            put(perc, at(b, 5), drum(0.32))
+            put(perc, at(b, 2), tambourine(0.6))
+            put(perc, at(b, 5), tambourine(0.75))
+        if section >= 2:
+            for eighth in range(6):
+                put(perc, at(b, eighth), shaker(0.22 * stroke[eighth]))
+        if b % 8 == 7:  # a short roll into the next section
+            for i, eighth in enumerate((4, 5)):
+                put(perc, at(b, eighth), drum(0.45 + 0.15 * i))
+
+        # Ship's bells: a pair to open each half
+        if b % 16 == 0:
+            put(bells, at(b, 0), bell(0.9, hz(midi('D5'))))
+            put(bells, at(b, 3), bell(0.7, hz(midi('D5'))))
+
+    air = sea_air(total, bars)
+    stems = {'pipe': pipe, 'box': box, 'harp': harp, 'pad': pad, 'choir': choir, 'low': low,
+             'perc': perc, 'bells': bells, 'air': air}
+    dry = sum(SEA_MIX[name] * stem for name, stem in stems.items())
+    wet = room_reverb(sum(SEA_WET[name] * stems[name] for name in SEA_WET), 0.26)
+    if os.environ.get('SEA_STEMS'):
+        for name, stem in stems.items():
+            print(f'  stem {name:6s} rms {np.sqrt(np.mean((SEA_MIX[name] * stem) ** 2)):.4f}')
+        print(f'  wet rms {np.sqrt(np.mean((0.45 * wet) ** 2)):.4f}')
+    return master(dry + 0.45 * wet, 1.2, 0.8)
+
+
+SEA_MIX = {'pipe': 0.25, 'box': 0.25, 'harp': 0.17, 'pad': 0.10, 'choir': 0.30, 'low': 0.30,
+           'perc': 0.33, 'bells': 0.12, 'air': 0.05}
+SEA_WET = {'pipe': 0.26, 'box': 0.22, 'harp': 0.20, 'pad': 0.14, 'choir': 0.40, 'bells': 0.14,
+           'perc': 0.08}
+
+
 def write_wav(path: str, samples: np.ndarray, sr: int) -> None:
     pcm = np.clip(np.round(samples * 32767), -32768, 32767).astype('<i2')
     with wave.open(path, 'wb') as f:
@@ -830,13 +1013,20 @@ def main() -> None:
     out_dir = sys.argv[1] if len(sys.argv) > 1 else OUT_DIR
     os.makedirs(out_dir, exist_ok=True)
     report = []
-    for name, tune in (('blitz-round.wav', render_theme()), ('lobby-theme.wav', render_lobby())):
-        write_wav(os.path.join(out_dir, name), tune, SR)
+    def report_tune(name: str, tune: np.ndarray) -> None:
         seam = abs(tune[0] - tune[-1])
         typical = float(np.percentile(np.abs(np.diff(tune)), 95))
         report.append(f'{name}  {len(tune) / SR:.2f}s  peak {np.max(np.abs(tune)):.2f}  '
                       f'rms {np.sqrt(np.mean(tune ** 2)):.3f}  seam step {seam:.4f} '
                       f'(95th pct step {typical:.4f})')
+
+    round_tune = render_theme()
+    write_wav(os.path.join(out_dir, 'blitz-round.wav'), round_tune, SR)
+    report_tune('blitz-round.wav', round_tune)
+    # The hornpipe that used to be the lobby tune. It is no longer written, but it still has to
+    # be rendered here: every sound below draws from the same random stream, and skipping it
+    # would change the bytes of all of them.
+    render_lobby()
     tap, tap_sr = render_tap()
     write_wav(os.path.join(out_dir, 'tap.wav'), tap, tap_sr)
     # Rendered after the tunes, so adding or changing a stinger leaves their bytes alone
@@ -857,6 +1047,10 @@ def main() -> None:
         write_wav(os.path.join(out_dir, f'intro-{name}.wav'), cue, SR)
         report.append(f'intro-{name}.wav  {len(cue) / SR:.2f}s  peak {np.max(np.abs(cue)):.2f}  '
                       f'rms {np.sqrt(np.mean(cue ** 2)):.3f}')
+    # Last, so that reworking this tune changes no other file
+    sea = render_sea()
+    write_wav(os.path.join(out_dir, 'lobby-theme.wav'), sea, SR)
+    report_tune('lobby-theme.wav', sea)
     print('\n'.join(report))
     print(f'tap.wav          {len(tap) / tap_sr * 1000:.0f}ms  peak {np.max(np.abs(tap)):.2f}')
 

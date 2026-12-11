@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import { PublicKey } from '@solana/web3.js';
 import { ENV, SOLANA_CONSTANTS, isVaultConfigured } from '../config/env';
 import { ApiError, apiClient } from '../services/apiClient';
+import { playCoinsPaid, playCoinsReturned } from '../services/arcadeSfx';
 import {
   type PurchaseStep,
   type TicketPurchaseIntent,
@@ -174,6 +175,8 @@ export function useBlitzTickets(walletAddress: string | null): UseBlitzTicketsRe
       if (step.kind === 'credited') {
         await clearPurchaseIntent();
         patch(intent.walletAddress, { tickets: step.tickets, pendingPurchase: null });
+        // Only for tickets this call added: a purchase already in the stack was heard before
+        if (step.credited > 0) playCoinsPaid();
         setNotice(
           step.credited > 0
             ? `${step.credited} ticket${step.credited === 1 ? '' : 's'} added to your stack.`
@@ -411,6 +414,7 @@ export function useBlitzTickets(walletAddress: string | null): UseBlitzTicketsRe
       const found = await restoreFor(wallet);
       if (found) patch(wallet, { tickets: found.tickets });
       const credited = found?.credited ?? 0;
+      if (credited > 0) playCoinsPaid();
       setNotice(
         credited > 0
           ? `${credited} ticket${credited === 1 ? '' : 's'} restored.`
@@ -436,6 +440,7 @@ export function useBlitzTickets(walletAddress: string | null): UseBlitzTicketsRe
     setNotice(null);
     try {
       const refund = await apiClient.refundBlitzTickets();
+      playCoinsReturned();
       patch(wallet, {
         tickets: 0,
         pendingRefund: refund.payout_state === 'SENT' ? refund : null,

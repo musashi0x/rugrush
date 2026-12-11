@@ -4,6 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { Platform } from 'react-native';
 
 import boomWav from '../../assets/audio/boom.wav';
+import coinsWav from '../../assets/audio/coins.wav';
 import feverWav from '../../assets/audio/fever.wav';
 import heartbeatWav from '../../assets/audio/heartbeat.wav';
 import jitterWav from '../../assets/audio/jitter.wav';
@@ -22,7 +23,8 @@ export type ArcadeSfxName =
   | 'fever'
   | 'rug'
   | 'boom'
-  | 'tap';
+  | 'tap'
+  | 'coins';
 
 const SFX_MUTED_KEY = 'rugrush_arcade_sfx_muted';
 
@@ -36,6 +38,7 @@ const NATIVE_SOURCES: Record<ArcadeSfxName, number> = {
   rug: rugWav,
   boom: boomWav,
   tap: tapWav,
+  coins: coinsWav,
 };
 
 let mutedState = false;
@@ -283,6 +286,25 @@ function scheduleWebSfx(ctx: WebAudioContextLike, name: ArcadeSfxName, pitchRati
           volume: 0.34,
         });
         break;
+      case 'coins':
+        // The till: a clack, then two strokes of its bell
+        playWebTone(ctx, {
+          type: 'square',
+          freqStart: 320,
+          freqEnd: 140,
+          duration: 0.04,
+          volume: 0.1,
+        });
+        [2100, 2800].forEach((freq, i) => {
+          playWebTone(ctx, {
+            type: 'triangle',
+            freqStart: freq * pitchRatio,
+            duration: 0.3,
+            delay: 0.09 + i * 0.125,
+            volume: 0.16,
+          });
+        });
+        break;
     }
   } catch (err) {
     warnDev(`playWebSfx(${name}) failed`, err);
@@ -418,6 +440,21 @@ export function playButtonTap(kind: 'main' | 'small' = 'main'): void {
 /** `onPressIn` handler for chips, tabs and text links. */
 export function playSmallButtonTap(): void {
   playButtonTap('small');
+}
+
+// One recording of a cash register serves both: as it is for a payment, and a little quicker
+// and higher when the money comes the other way, so the two can be told apart
+const COINS_VOLUME = 0.9;
+const COINS_RETURNED_RATE = 1.12;
+
+/** The till rings: tickets were paid for and are in the stack. */
+export function playCoinsPaid(): void {
+  playArcadeSfx('coins', { pitchRatio: 1, volume: COINS_VOLUME });
+}
+
+/** The till rings higher: a cash-out was accepted, or a payout reached the wallet. */
+export function playCoinsReturned(): void {
+  playArcadeSfx('coins', { pitchRatio: COINS_RETURNED_RATE, volume: COINS_VOLUME });
 }
 
 /** Pre-warms native SFX players so the first call/reveal has zero audio latency. */

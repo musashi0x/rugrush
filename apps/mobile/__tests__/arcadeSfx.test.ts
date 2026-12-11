@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import coinsWav from '../assets/audio/coins.wav';
 import tapWav from '../assets/audio/tap.wav';
 import {
   getSfxMutedSnapshot,
   loadSfxMuted,
   playArcadeSfx,
   playButtonTap,
+  playCoinsPaid,
+  playCoinsReturned,
   releaseArcadeSfx,
   setSfxMuted,
   subscribeSfxMuted,
@@ -201,12 +204,12 @@ describe('arcadeSfx native playback', () => {
 
   it('reuses pre-warmed players on warmupArcadeSfx', async () => {
     warmupArcadeSfx();
-    expect(createAudioPlayerMock).toHaveBeenCalledTimes(9);
+    expect(createAudioPlayerMock).toHaveBeenCalledTimes(10);
 
     playArcadeSfx('win', { pitchRatio: 1.2 });
     await Promise.resolve();
 
-    expect(createAudioPlayerMock).toHaveBeenCalledTimes(9);
+    expect(createAudioPlayerMock).toHaveBeenCalledTimes(10);
     const winPlayer = createdPlayers.find((p) => p.play.mock.calls.length > 0);
     expect(winPlayer).toBeDefined();
     expect(winPlayer?.setPlaybackRate).toHaveBeenCalledWith(1.2);
@@ -306,6 +309,49 @@ describe('button tap', () => {
     playButtonTap('main');
     await Promise.resolve();
     expect(createdPlayers).toHaveLength(0);
+  });
+});
+
+describe('coins', () => {
+  beforeEach(async () => {
+    platformState.OS = 'android';
+    createdPlayers.length = 0;
+    createAudioPlayerMock.mockClear();
+    releaseArcadeSfx();
+    await setSfxMuted(false);
+  });
+
+  it('rings the till when tickets are paid for', async () => {
+    playCoinsPaid();
+    await Promise.resolve();
+    const player = createdPlayers.find((p) => p.source === coinsWav);
+    expect(player).toBeDefined();
+    expect(player!.setPlaybackRate).toHaveBeenLastCalledWith(1);
+    expect(player!.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('rings the same till a little higher when money is returned', async () => {
+    playCoinsPaid();
+    await Promise.resolve();
+    playCoinsReturned();
+    await Promise.resolve();
+    expect(createdPlayers.filter((p) => p.source === coinsWav)).toHaveLength(1);
+    const player = createdPlayers.find((p) => p.source === coinsWav)!;
+    expect(player.playbackRate).toBeGreaterThan(1);
+    expect(player.play).toHaveBeenCalledTimes(2);
+  });
+
+  it('is silent while sound is muted', async () => {
+    await setSfxMuted(true);
+    playCoinsPaid();
+    playCoinsReturned();
+    await Promise.resolve();
+    expect(createdPlayers).toHaveLength(0);
+  });
+
+  it('is loaded before the first purchase', () => {
+    warmupArcadeSfx();
+    expect(createdPlayers.filter((p) => p.source === coinsWav)).toHaveLength(1);
   });
 });
 
