@@ -2,7 +2,7 @@
   "expo": {
     "name": "RugRush",
     "slug": "rugrush",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "rugrush",
@@ -21,7 +21,8 @@
         "android.permission.SYSTEM_ALERT_WINDOW"
       ],
       "predictiveBackGestureEnabled": false,
-      "package": "com.rugrush.app"
+      "package": "com.rugrush.app",
+      "versionCode": 2
     },
     "web": {
       "output": "single",
