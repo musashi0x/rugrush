@@ -11,6 +11,9 @@ Outputs
                    whistle and low brass on the lift, walking bass, strummed chords, frame drum
                    and tambourine. Plays everywhere else in the app.
   tap.wav          the button press: a short knock on a wooden hull.
+  result-victory.wav  "Colours Up": a fanfare when a Blitz call wins.
+  result-defeat.wav   "Down with the Ship": the tune walks down and the last note sinks.
+  result-draw.wav     "Dead Calm": two strokes of the ship's bell over an open chord.
 
 Both tunes are rendered circularly (note tails and reverb wrap round), so they loop with no seam.
 """
@@ -464,6 +467,143 @@ def render_tap() -> tuple[np.ndarray, int]:
     return out / np.max(np.abs(out)) * 0.8, sr
 
 
+# ---------------------------------------------------------------------------------------------
+# Result stingers: one-shots, rendered straight (not circular) with spare room for the tail
+# ---------------------------------------------------------------------------------------------
+STINGER_SECONDS = {'victory': 2.8, 'defeat': 2.7, 'draw': 1.8}
+STINGER_SPARE = 1.0  # rendered past the end and cut off, so no tail wraps round to the start
+
+
+def bell(vel: float, f0: float = 1046.5) -> np.ndarray:
+    """A small ship's bell: partials that are not quite in tune, the high ones gone first."""
+    n = int(1.1 * SR)
+    t = np.arange(n) / SR
+    out = np.zeros(n)
+    for ratio, weight, decay in ((0.5, 0.25, 0.9), (1.0, 1.0, 0.55), (1.19, 0.45, 0.4),
+                                 (1.5, 0.3, 0.32), (2.0, 0.5, 0.26), (2.51, 0.22, 0.17),
+                                 (3.01, 0.16, 0.12), (4.1, 0.1, 0.08)):
+        out += weight * np.sin(2 * np.pi * f0 * ratio * t + rng.uniform(0, 6.28)) * np.exp(
+            -t / decay)
+    strike = rng.standard_normal(n) * np.exp(-t / 0.003) * 0.4
+    return (out + strike) * np.minimum(1, t / 0.001) * vel * 0.4
+
+
+def sinking(m: int, dur: float, vel: float, drop: float) -> np.ndarray:
+    """A concertina note that sags `drop` semitones as the bellows give out."""
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    sag = np.clip((t - dur * 0.3) / (dur * 0.7), 0, 1) ** 1.6
+    weights = [1.0, 0.42, 0.55, 0.22, 0.3, 0.12, 0.16, 0.07, 0.09, 0.04, 0.05]
+    tone = np.zeros(n)
+    for cents in (-7.0, 6.0):
+        tone += harmonics(hz(m + cents / 100) * 2 ** (-drop * sag / 12), n, weights)
+    wobble = 1.0 + 0.1 * np.sin(2 * np.pi * 4.2 * t)
+    return tone * wobble * env(n, 0.012, dur * 0.5) * vel * 0.5
+
+
+def finish_stinger(dry: np.ndarray, wet: np.ndarray, seconds: float, decay: float,
+                   peak: float) -> np.ndarray:
+    out = master(dry + room_reverb(wet, decay), 1.3, peak)[: int(seconds * SR)]
+    fade = int(0.14 * SR)
+    out[-fade:] *= np.cos(np.linspace(0, np.pi / 2, fade)) ** 2
+    return out
+
+
+def render_victory() -> np.ndarray:
+    """"Colours Up": a run up the D major chord, a turn through C, and the whole crew on D."""
+    total = int((STINGER_SECONDS['victory'] + STINGER_SPARE) * SR)
+    lead, horn, pipe, strum, low, perc = (np.zeros(total) for _ in range(6))
+    g = 0.105  # one step of the run
+    # (step, note, steps held, weight)
+    tune = ((0, 'A4', 1, 0.8), (1, 'D5', 1, 0.85), (2, 'F#5', 1, 0.9), (3, 'A5', 2.6, 1.0),
+            (6, 'G5', 1, 0.85), (7, 'A5', 1, 0.9), (8, 'D6', 1.6, 1.0), (11, 'D6', 12.5, 1.0))
+    for step, name, held, vel in tune:
+        dur = held * g * 0.92
+        put(lead, step * g, squeezebox(midi(name), dur, vel))
+        put(lead, step * g, 0.22 * chip(midi(name), min(dur, 0.3), vel))
+        put(horn, step * g, brass(midi(name) - 12, max(dur, 0.16), 0.9 * vel))
+        if step >= 3:
+            put(pipe, step * g, whistle(midi(name) + (0 if step >= 8 else 12), dur, 0.6 * vel))
+    # The crew's chord under the last two notes: D major, the short one and then the long one
+    for step, held in ((8, 1.6), (11, 12.5)):
+        for name, vel in (('D3', 1.0), ('A3', 0.8), ('D4', 0.8), ('F#4', 0.7)):
+            put(horn, step * g, brass(midi(name), held * g * 0.92, vel * 0.7))
+        for name, vel in (('A4', 0.7), ('F#5', 0.6)):
+            put(lead, step * g, squeezebox(midi(name), held * g * 0.92, vel * 0.6))
+    chords = ((0, ('D3', 'A3', 'D4', 'F#4')), (3, ('D3', 'A3', 'D4', 'F#4', 'A4')),
+              (6, ('C3', 'G3', 'C4', 'E4')), (8, ('D3', 'A3', 'D4', 'F#4', 'A4')),
+              (11, ('D3', 'A3', 'D4', 'F#4', 'A4', 'D5')))
+    for step, voicing in chords:
+        for i, name in enumerate(voicing):
+            put(strum, step * g + i * 0.011, pluck(midi(name), 0.9, 0.3 if step == 11 else 0.2))
+    for step, name in ((0, 'D2'), (3, 'D2'), (6, 'C2'), (8, 'D2'), (11, 'D2')):
+        put(low, step * g, bass(midi(name), 1.0))
+    for step, vel in ((0, 0.9), (3, 0.9), (6, 0.8), (7, 0.6), (8, 1.0), (10, 0.5), (10.5, 0.7),
+                      (11, 1.0)):
+        put(perc, step * g, drum(vel))
+    for step in range(8):
+        put(perc, step * g, shaker(0.3))
+    put(perc, 8 * g, clap(0.9))
+    put(perc, 11 * g, clap(1.0))
+    put(perc, 8 * g, tambourine(1.0))
+    for i in range(16):  # the tambourine shaken out under the last chord
+        put(perc, 11 * g + i * 0.062, tambourine(1.0 * 0.86 ** i))
+    dry = (0.30 * lead + 0.20 * horn + 0.16 * pipe + 0.15 * strum + 0.28 * low + 0.30 * perc)
+    wet = 0.4 * (0.30 * lead + 0.26 * horn + 0.3 * pipe + 0.16 * strum + 0.1 * perc)
+    return finish_stinger(dry, wet, STINGER_SECONDS['victory'], 0.26, 0.9)
+
+
+def render_defeat() -> np.ndarray:
+    """"Down with the Ship": D minor walking down to a last note that sinks."""
+    total = int((STINGER_SECONDS['defeat'] + STINGER_SPARE) * SR)
+    lead, horn, strum, low, perc = (np.zeros(total) for _ in range(5))
+    g = 0.27
+    for step, name, vel in ((0, 'A4', 1.0), (1, 'G4', 0.9), (2, 'F4', 0.85), (3, 'E4', 0.85)):
+        put(lead, step * g, squeezebox(midi(name), g * 0.95, vel))
+        put(lead, step * g, squeezebox(midi(name) - 12, g * 0.95, vel * 0.5))
+    last = 4 * g
+    put(lead, last, sinking(midi('D4'), 1.5, 1.0, 1.7))
+    put(lead, last, sinking(midi('D3'), 1.5, 0.6, 1.7))
+    # Dm, Bb, A, then the empty fifth of D: no third left in it
+    for step, names in ((0, ('D3', 'F3', 'A3')), (2, ('Bb2', 'D3', 'F3')), (3, ('A2', 'C#3', 'E3'))):
+        for name in names:
+            put(horn, step * g, brass(midi(name), g * (1.9 if step == 0 else 0.95), 0.7))
+        for i, name in enumerate(names):
+            put(strum, step * g + i * 0.02, pluck(midi(name) + 12, 0.7, 0.2))
+    for name in ('D2', 'A2'):
+        put(horn, last, brass(midi(name), 1.3, 0.8))
+    for step, name in ((0, 'D2'), (2, 'Bb1'), (3, 'A1'), (4, 'D2')):
+        put(low, step * g, bass(midi(name), 1.0))
+    put(perc, 0, drum(1.0))
+    put(perc, 2 * g, drum(0.6))
+    put(perc, 3 * g, drum(0.7))
+    put(perc, last, drum(1.0))
+    put(perc, last + 0.13, drum(0.45))
+    dry = 0.34 * lead + 0.17 * horn + 0.10 * strum + 0.32 * low + 0.30 * perc
+    wet = 0.5 * (0.34 * lead + 0.24 * horn + 0.14 * strum + 0.14 * perc)
+    return finish_stinger(dry, wet, STINGER_SECONDS['defeat'], 0.34, 0.9)
+
+
+def render_draw() -> np.ndarray:
+    """"Dead Calm": two strokes of the ship's bell over an open D chord with no third in it,
+    and a whistle that ends on a question."""
+    total = int((STINGER_SECONDS['draw'] + STINGER_SPARE) * SR)
+    ring, pipe, strum, low, perc = (np.zeros(total) for _ in range(5))
+    put(ring, 0.0, bell(1.0))
+    put(ring, 0.24, bell(0.85))
+    for i, name in enumerate(('D3', 'A3', 'D4', 'G4', 'A4')):
+        put(strum, i * 0.016, pluck(midi(name), 0.9, 0.3))
+    for at, name, dur, vel in ((0.05, 'D5', 0.15, 0.7), (0.24, 'G5', 0.15, 0.8),
+                               (0.43, 'A5', 0.6, 0.9)):
+        put(pipe, at, whistle(midi(name), dur, vel))
+    put(low, 0.0, bass(midi('D2'), 0.9))
+    put(perc, 0.0, drum(0.7))
+    put(perc, 0.24, shaker(0.5))
+    dry = 0.30 * ring + 0.20 * pipe + 0.18 * strum + 0.26 * low + 0.22 * perc
+    wet = 0.45 * (0.3 * ring + 0.3 * pipe + 0.18 * strum + 0.1 * perc)
+    return finish_stinger(dry, wet, STINGER_SECONDS['draw'], 0.3, 0.85)
+
+
 def write_wav(path: str, samples: np.ndarray, sr: int) -> None:
     pcm = np.clip(np.round(samples * 32767), -32768, 32767).astype('<i2')
     with wave.open(path, 'wb') as f:
@@ -486,6 +626,13 @@ def main() -> None:
                       f'(95th pct step {typical:.4f})')
     tap, tap_sr = render_tap()
     write_wav(os.path.join(out_dir, 'tap.wav'), tap, tap_sr)
+    # Rendered after the tunes, so adding or changing a stinger leaves their bytes alone
+    for name, render in (('victory', render_victory), ('defeat', render_defeat),
+                         ('draw', render_draw)):
+        sting = render()
+        write_wav(os.path.join(out_dir, f'result-{name}.wav'), sting, SR)
+        report.append(f'result-{name}.wav  {len(sting) / SR:.2f}s  '
+                      f'peak {np.max(np.abs(sting)):.2f}  rms {np.sqrt(np.mean(sting ** 2)):.3f}')
     print('\n'.join(report))
     print(f'tap.wav          {len(tap) / tap_sr * 1000:.0f}ms  peak {np.max(np.abs(tap)):.2f}')
 

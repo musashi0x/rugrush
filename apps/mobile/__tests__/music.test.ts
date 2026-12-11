@@ -1,7 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import lobbyWav from '../assets/audio/lobby-theme.wav';
 import roundWav from '../assets/audio/blitz-round.wav';
+import defeatWav from '../assets/audio/result-defeat.wav';
+import drawWav from '../assets/audio/result-draw.wav';
+import victoryWav from '../assets/audio/result-victory.wav';
 import {
+  playResultStinger,
+  resultStingerRate,
   roundThemeEntrySeconds,
   releaseMusic,
   musicScene,
@@ -16,6 +21,7 @@ interface MockPlayer {
   pause: ReturnType<typeof vi.fn>;
   seekTo: ReturnType<typeof vi.fn>;
   remove: ReturnType<typeof vi.fn>;
+  setPlaybackRate: ReturnType<typeof vi.fn>;
   volume: number;
   loop: boolean;
   shouldCorrectPitch: boolean;
@@ -31,6 +37,7 @@ const { platformState, players, createAudioPlayerMock } = vi.hoisted(() => {
       pause: vi.fn(),
       seekTo: vi.fn(async () => undefined),
       remove: vi.fn(),
+      setPlaybackRate: vi.fn(),
       volume: 1,
       loop: false,
       shouldCorrectPitch: true,
@@ -71,6 +78,9 @@ const flush = async () => {
 };
 const lobby = () => players.find((p) => p.source === lobbyWav)!;
 const round = () => players.find((p) => p.source === roundWav)!;
+const victory = () => players.find((p) => p.source === victoryWav)!;
+const defeat = () => players.find((p) => p.source === defeatWav)!;
+const draw = () => players.find((p) => p.source === drawWav)!;
 
 describe('musicScene', () => {
   it('is the lobby tune across the app and the round tune while a Blitz call is live', () => {
@@ -244,3 +254,149 @@ describe('updateMusic', () => {
   });
 });
 
+
+describe('resultStingerRate', () => {
+  it('plays a first win as written and each win of a streak a semitone higher, up to four', () => {
+    expect(resultStingerRate(0)).toBe(1);
+    expect(resultStingerRate(1)).toBe(1);
+    expect(resultStingerRate(2)).toBeCloseTo(2 ** (1 / 12), 6);
+    expect(resultStingerRate(5)).toBeCloseTo(2 ** (4 / 12), 6);
+    expect(resultStingerRate(40)).toBeCloseTo(2 ** (4 / 12), 6);
+  });
+});
+
+describe('playResultStinger', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    platformState.OS = 'android';
+    releaseMusic();
+    players.length = 0;
+    createAudioPlayerMock.mockClear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const settle = async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  };
+
+  it('stops the round tune for the result, plays it from the top, then brings the lobby back', async () => {
+    updateMusic({ onStage: true, appActive: true, sound: 'on', inRound: true });
+    await settle();
+    expect(round().play).toHaveBeenCalledTimes(1);
+
+    expect(playResultStinger('defeat')).toBe(true);
+    await settle();
+    expect(round().pause).toHaveBeenCalledTimes(1);
+    expect(defeat().loop).toBe(false);
+    expect(defeat().seekTo).toHaveBeenCalledWith(0);
+    expect(defeat().play).toHaveBeenCalledTimes(1);
+
+    // The round is over, but the lobby waits for the result to finish
+    updateMusic({ inRound: false });
+    expect(players.find((p) => p.source === lobbyWav)).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(players.find((p) => p.source === lobbyWav)).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(lobby().play).toHaveBeenCalledTimes(1);
+  });
+
+  it('has its own sound for a win, a loss and a flat price', async () => {
+    updateMusic({ onStage: true, appActive: true, sound: 'on' });
+    playResultStinger('victory');
+    playResultStinger('draw');
+    playResultStinger('defeat');
+    await settle();
+    expect(victory()).toBeDefined();
+    expect(draw()).toBeDefined();
+    expect(defeat()).toBeDefined();
+    // Only the last one asked for is heard
+    expect(victory().play).not.toHaveBeenCalled();
+    expect(draw().play).not.toHaveBeenCalled();
+    expect(defeat().play).toHaveBeenCalledTimes(1);
+  });
+
+  it('plays a streak win higher and hands back to the lobby that much sooner', async () => {
+    updateMusic({ onStage: true, appActive: true, sound: 'on' });
+    expect(lobby().play).toHaveBeenCalledTimes(1);
+    playResultStinger('victory', { streak: 5 });
+    await settle();
+    expect(victory().shouldCorrectPitch).toBe(false);
+    expect(victory().setPlaybackRate).toHaveBeenLastCalledWith(resultStingerRate(5));
+    expect(lobby().pause).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2800 / resultStingerRate(5) - 50);
+    expect(lobby().play).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(lobby().play).toHaveBeenCalledTimes(2);
+  });
+
+  it('is cut short by the next call going live', async () => {
+    updateMusic({ onStage: true, appActive: true, sound: 'on', inRound: true });
+    await settle();
+    playResultStinger('victory');
+    updateMusic({ inRound: false });
+    await settle();
+    expect(victory().play).toHaveBeenCalledTimes(1);
+
+    updateMusic({ inRound: true });
+    await settle();
+    expect(victory().pause).toHaveBeenCalledTimes(1);
+    expect(round().play).toHaveBeenCalledTimes(2);
+    // Its timer is gone too: nothing swaps the tune again when it would have ended
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(round().pause).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops when sound is muted or the app goes behind another one', async () => {
+    updateMusic({ onStage: true, appActive: true, sound: 'on' });
+    playResultStinger('draw');
+    await settle();
+    updateMusic({ sound: 'muted' });
+    expect(draw().pause).toHaveBeenCalledTimes(1);
+
+    updateMusic({ sound: 'on' });
+    expect(lobby().play).toHaveBeenCalledTimes(2);
+    playResultStinger('draw');
+    await settle();
+    updateMusic({ appActive: false });
+    expect(draw().pause).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(lobby().play).toHaveBeenCalledTimes(2);
+  });
+
+  it('declines, and touches nothing, when sound is off, unknown, in the background or on web', () => {
+    expect(playResultStinger('victory')).toBe(false);
+    updateMusic({ onStage: true, appActive: true, sound: 'muted' });
+    expect(playResultStinger('victory')).toBe(false);
+    updateMusic({ sound: 'unknown' });
+    expect(playResultStinger('victory')).toBe(false);
+    updateMusic({ sound: 'on', appActive: false });
+    expect(playResultStinger('victory')).toBe(false);
+    expect(players).toHaveLength(0);
+
+    platformState.OS = 'web';
+    updateMusic({ appActive: true });
+    expect(playResultStinger('victory')).toBe(false);
+    expect(players).toHaveLength(0);
+  });
+
+  it('gives the lobby back at once if the audio player throws', async () => {
+    updateMusic({ onStage: true, appActive: true, sound: 'on' });
+    createAudioPlayerMock.mockImplementationOnce(() => {
+      throw new Error('no audio');
+    });
+    expect(playResultStinger('victory')).toBe(false);
+    expect(lobby().play.mock.calls.length - lobby().pause.mock.calls.length).toBe(1);
+  });
+
+  it('is released with the rest of the music', async () => {
+    updateMusic({ onStage: true, appActive: true, sound: 'on' });
+    playResultStinger('victory');
+    await settle();
+    releaseMusic();
+    expect(victory().remove).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(createAudioPlayerMock).toHaveBeenCalledTimes(2);
+  });
+});

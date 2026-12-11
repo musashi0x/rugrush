@@ -760,4 +760,29 @@ describe('Arcade uncredited rounds, reveal delta, Blitz & Leaderboard helpers', 
       spy.mockRestore();
     }
   });
+
+  it('plays a Blitz result as its own tune, and keeps the short effects only as the fallback', async () => {
+    const musicModule = await import('../src/services/music');
+    const sfxModule = await import('../src/services/arcadeSfx');
+    const stinger = vi.spyOn(musicModule, 'playResultStinger').mockReturnValue(true);
+    const sfx = vi.spyOn(sfxModule, 'playArcadeSfx');
+
+    try {
+      playBlitzSettlementSfx({ status: 'WON', current_streak: 3, rug_hunter_bonus: true });
+      expect(stinger).toHaveBeenLastCalledWith('victory', { streak: 3 });
+      playBlitzSettlementSfx({ status: 'TIE', current_streak: 0, rug_hunter_bonus: false });
+      expect(stinger).toHaveBeenLastCalledWith('draw', { streak: 0 });
+      playBlitzSettlementSfx({ status: 'LOST', current_streak: 0, rug_hunter_bonus: false });
+      expect(stinger).toHaveBeenLastCalledWith('defeat', { streak: 0 });
+      expect(sfx).not.toHaveBeenCalled();
+
+      // Sound it cannot play (web, or the mute choice not read yet): the short effect instead
+      stinger.mockReturnValue(false);
+      playBlitzSettlementSfx({ status: 'LOST', current_streak: 0, rug_hunter_bonus: false });
+      expect(sfx).toHaveBeenCalledWith('rug');
+    } finally {
+      stinger.mockRestore();
+      sfx.mockRestore();
+    }
+  });
 });

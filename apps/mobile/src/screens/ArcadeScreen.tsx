@@ -59,6 +59,7 @@ import {
   warmupArcadeSfx,
 } from '../services/arcadeSfx';
 import { describeError } from '../services/errors';
+import { playResultStinger } from '../services/music';
 import { serverNow } from '../services/serverClock';
 import { pirateTheme } from '../theme/pirateTheme';
 import type {
@@ -742,7 +743,8 @@ function ArcadeScreenContent({
         advanceFromWin();
       }, WIN_AUTO_ADVANCE_MS);
     } else {
-      playArcadeSfx('rug');
+      // The run is over: the losing tune, or the crash where that cannot play (web)
+      if (!playResultStinger('defeat')) playArcadeSfx('rug');
       triggerRugHaptic();
       triggerShake('rug');
       triggerImpactFlash(colors.krakenCrimson, 0.34);

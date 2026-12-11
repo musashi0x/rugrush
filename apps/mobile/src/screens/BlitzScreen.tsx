@@ -87,6 +87,7 @@ import {
 } from '../services/blitzSession';
 import { maxAffordableTickets } from '../services/blitzTickets';
 import { describeError } from '../services/errors';
+import { playResultStinger, type ResultStinger } from '../services/music';
 import {
   formatBlitzWinShareText,
   shareWantedPoster,
@@ -280,6 +281,11 @@ export function getLiveRoundStanding(
 export function playBlitzSettlementSfx(
   settled: Pick<BlitzSettleResponse, 'status' | 'current_streak' | 'rug_hunter_bonus'>,
 ): void {
+  const stinger: ResultStinger =
+    settled.status === 'WON' ? 'victory' : settled.status === 'TIE' ? 'draw' : 'defeat';
+  // The result has its own tune. The short effects below stand in where it cannot play (web).
+  if (playResultStinger(stinger, { streak: settled.current_streak })) return;
+
   if (settled.status === 'WON') {
     const pitchRatio = Math.min(1.4, 1 + Math.max(0, settled.current_streak - 1) * 0.06);
     playArcadeSfx('win', { pitchRatio });
