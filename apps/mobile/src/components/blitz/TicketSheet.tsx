@@ -9,9 +9,10 @@ import {
 } from '../../services/blitzTickets';
 import { pirateTheme } from '../../theme/pirateTheme';
 import { playSmallButtonTap } from '../../services/arcadeSfx';
+import { openSolscanUrl, solscanTxUrl } from '../../services/solscan';
 import type { BlitzTicketRefund } from '../../types/api';
 import { ticketSheetSummary } from '../../utils/blitzStake';
-import { formatSol, formatSolAmount } from '../../utils/format';
+import { formatSol, formatSolAmount, truncateMiddle } from '../../utils/format';
 import { Sprite } from '../art/Sprite';
 import { ChunkyButton } from '../ui/Buttons';
 import { CloseIcon, RefreshIcon, WalletIcon } from '../ui/PirateIcons';
@@ -108,6 +109,10 @@ function TicketSheetBody({
         ? 'Confirming on Solana'
         : `Buy ${quantity} ticket${quantity === 1 ? '' : 's'}`;
 
+  const pendingPurchaseTxUrl = solscanTxUrl(pendingPurchase?.txSignature);
+  const pendingRefundTxUrl = solscanTxUrl(pendingRefund?.payout_tx_sig);
+  const lastCashOutTxUrl = solscanTxUrl(lastCashOut?.payout_tx_sig);
+
   const confirmCashOut = async () => {
     setAskCashOut(false);
     const refund = await onCashOut();
@@ -155,6 +160,20 @@ function TicketSheetBody({
               {pendingPurchase.tickets} ticket{pendingPurchase.tickets === 1 ? '' : 's'}:{' '}
               {pendingPurchase.lastError ?? 'still being checked on Solana.'}
             </Text>
+            {pendingPurchase.txSignature && pendingPurchaseTxUrl ? (
+              <Pressable
+                onPressIn={playSmallButtonTap}
+                onPress={() => void openSolscanUrl(pendingPurchaseTxUrl)}
+                hitSlop={8}
+                style={({ pressed }) => pressed && styles.linkPressed}
+                accessibilityRole="link"
+                accessibilityLabel="View ticket purchase transaction on Solscan"
+              >
+                <Text style={styles.txLink}>
+                  Tx {truncateMiddle(pendingPurchase.txSignature, 6, 6)} · Solscan ↗
+                </Text>
+              </Pressable>
+            ) : null}
             <ChunkyButton label="Check again" compact onPress={onRetryPending} />
           </View>
         ) : (
@@ -260,18 +279,50 @@ function TicketSheetBody({
         ) : null}
 
         {pendingRefund ? (
-          <View style={styles.refundRow}>
-            <Sprite name="coinSpin" width={20} />
-            <Text style={styles.refundText}>
-              Cash-out on its way: {pendingRefund.tickets} ticket
-              {pendingRefund.tickets === 1 ? '' : 's'} → {formatSolAmount(pendingRefund.lamports)} SOL
-            </Text>
+          <View style={styles.refundBlock}>
+            <View style={styles.refundRow}>
+              <Sprite name="coinSpin" width={20} />
+              <Text style={styles.refundText}>
+                Cash-out on its way: {pendingRefund.tickets} ticket
+                {pendingRefund.tickets === 1 ? '' : 's'} → {formatSolAmount(pendingRefund.lamports)} SOL
+              </Text>
+            </View>
+            {pendingRefund.payout_tx_sig && pendingRefundTxUrl ? (
+              <Pressable
+                onPressIn={playSmallButtonTap}
+                onPress={() => void openSolscanUrl(pendingRefundTxUrl)}
+                hitSlop={8}
+                style={({ pressed }) => pressed && styles.linkPressed}
+                accessibilityRole="link"
+                accessibilityLabel="View cash-out transaction on Solscan"
+              >
+                <Text style={styles.txLink}>
+                  Tx {truncateMiddle(pendingRefund.payout_tx_sig, 6, 6)} · Solscan ↗
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : lastCashOut ? (
-          <View style={styles.refundRow}>
-            <Text style={[styles.refundText, styles.refundDone]}>
-              ✓ {formatSolAmount(lastCashOut.lamports)} SOL is back in your wallet
-            </Text>
+          <View style={styles.refundBlock}>
+            <View style={styles.refundRow}>
+              <Text style={[styles.refundText, styles.refundDone]}>
+                ✓ {formatSolAmount(lastCashOut.lamports)} SOL is back in your wallet
+              </Text>
+            </View>
+            {lastCashOut.payout_tx_sig && lastCashOutTxUrl ? (
+              <Pressable
+                onPressIn={playSmallButtonTap}
+                onPress={() => void openSolscanUrl(lastCashOutTxUrl)}
+                hitSlop={8}
+                style={({ pressed }) => pressed && styles.linkPressed}
+                accessibilityRole="link"
+                accessibilityLabel="View cash-out transaction on Solscan"
+              >
+                <Text style={styles.txLink}>
+                  Tx {truncateMiddle(lastCashOut.payout_tx_sig, 6, 6)} · Solscan ↗
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
@@ -513,10 +564,22 @@ const styles = StyleSheet.create({
     ...type.body,
     color: colors.ivory,
   },
+  refundBlock: {
+    gap: 4,
+  },
   refundRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  txLink: {
+    ...type.mono,
+    fontSize: 12,
+    color: colors.treasureGold,
+    textDecorationLine: 'underline',
+  },
+  linkPressed: {
+    opacity: 0.65,
   },
   refundText: {
     ...type.body,

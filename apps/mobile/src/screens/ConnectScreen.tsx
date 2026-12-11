@@ -38,6 +38,7 @@ import { copyText } from '../services/clipboard';
 import { FAUCET_URL } from '../services/errors';
 import { formatCaptainShareText, shareWantedPoster } from '../services/posterShare';
 import { playSmallButtonTap } from '../services/arcadeSfx';
+import { openSolscanUrl, solscanAccountUrl } from '../services/solscan';
 import { pirateTheme } from '../theme/pirateTheme';
 import { formatPoints, formatSol } from '../utils/format';
 import { getPirateRank, resolveCaptainIdentity } from '../utils/pirateIdentity';
@@ -173,6 +174,7 @@ function ConnectScreenContent({
       ? resolveCaptainIdentity(walletAddress, user.captain_name, user.skr_name)
       : null;
   const rankInfo = user ? getPirateRank(user.total_points) : null;
+  const walletSolscanUrl = solscanAccountUrl(walletAddress);
 
   const openNameEditor = useCallback(() => {
     setNameDraft(user?.captain_name ?? '');
@@ -455,6 +457,16 @@ function ConnectScreenContent({
               title="How to play"
               onPress={onShowHowToPlay}
               accessibilityRole="button"
+            />
+          ) : null}
+          {walletSolscanUrl ? (
+            <SettingRow
+              icon={spyglassArt}
+              title="View wallet on Solscan"
+              detail="Inspect on-chain wagers, tickets & payouts"
+              onPress={() => void openSolscanUrl(walletSolscanUrl)}
+              accessibilityRole="link"
+              trailing={<GoBadge />}
             />
           ) : null}
           <SettingRow

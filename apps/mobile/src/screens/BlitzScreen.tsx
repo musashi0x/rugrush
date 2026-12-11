@@ -88,6 +88,7 @@ import {
   saveStoredRound,
 } from '../services/blitzSession';
 import { maxAffordableTickets } from '../services/blitzTickets';
+import { openSolscanUrl, solscanTxUrl } from '../services/solscan';
 import { blitzProofLink } from '../services/chartProof';
 import { describeError } from '../services/errors';
 import { playResultStinger, type ResultStinger } from '../services/music';
@@ -1868,6 +1869,17 @@ function BlitzScreenContent({
                     onPress={() => void handleRetryPendingWager()}
                     style={styles.noticeGrow}
                   />
+                  {solscanTxUrl(pendingWager.txSignature) ? (
+                    <Pressable
+                      onPressIn={playSmallButtonTap}
+                      onPress={() => void openSolscanUrl(solscanTxUrl(pendingWager.txSignature))}
+                      hitSlop={10}
+                      accessibilityRole="link"
+                      accessibilityLabel="View pending wager transaction on Solscan"
+                    >
+                      <Text style={styles.noticeLink}>Solscan ↗</Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     onPressIn={playSmallButtonTap}
                     onPress={handleDiscardPendingWager}
@@ -1896,6 +1908,17 @@ function BlitzScreenContent({
                     onPress={() => void handleRetryPurchase()}
                     style={styles.noticeGrow}
                   />
+                  {solscanTxUrl(pendingPurchase.txSignature) ? (
+                    <Pressable
+                      onPressIn={playSmallButtonTap}
+                      onPress={() => void openSolscanUrl(solscanTxUrl(pendingPurchase.txSignature))}
+                      hitSlop={10}
+                      accessibilityRole="link"
+                      accessibilityLabel="View ticket purchase transaction on Solscan"
+                    >
+                      <Text style={styles.noticeLink}>Solscan ↗</Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     onPressIn={playSmallButtonTap}
                     onPress={() => setHiddenPurchaseAt(pendingPurchase.createdAt)}
@@ -2415,9 +2438,29 @@ function BlitzScreenContent({
                     </View>
                   ) : null}
                   {settlementResult.payout_tx_sig ? (
-                    <Text style={styles.payoutSig} selectable>
-                      Vault tx {truncateMiddle(settlementResult.payout_tx_sig, 10, 10)}
-                    </Text>
+                    solscanTxUrl(settlementResult.payout_tx_sig) ? (
+                      <Pressable
+                        onPressIn={playSmallButtonTap}
+                        onPress={() =>
+                          void openSolscanUrl(solscanTxUrl(settlementResult.payout_tx_sig))
+                        }
+                        hitSlop={8}
+                        style={({ pressed }) => [
+                          styles.payoutSigBtn,
+                          pressed && styles.payoutSigPressed,
+                        ]}
+                        accessibilityRole="link"
+                        accessibilityLabel="View vault payout transaction on Solscan"
+                      >
+                        <Text style={styles.payoutSigLink}>
+                          Vault tx {truncateMiddle(settlementResult.payout_tx_sig, 8, 8)} · Solscan ↗
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      <Text style={styles.payoutSig} selectable>
+                        Vault tx {truncateMiddle(settlementResult.payout_tx_sig, 10, 10)}
+                      </Text>
+                    )
                   ) : null}
 
                   <View style={styles.resultActions}>
@@ -3176,5 +3219,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.ink,
     opacity: 0.6,
+  },
+  payoutSigBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: 'rgba(20, 17, 15, 0.28)',
+    backgroundColor: 'rgba(20, 17, 15, 0.06)',
+  },
+  payoutSigPressed: {
+    opacity: 0.65,
+  },
+  payoutSigLink: {
+    ...type.mono,
+    fontSize: 12,
+    color: colors.ink,
+    textDecorationLine: 'underline',
   },
 });
