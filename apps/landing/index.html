@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RugRush: call the candle before the fuse burns out</title>
+<meta name="description" content="RugRush is a pirate prediction arcade for Solana Mobile. Call the next move of a trending Solana token on live CoinGecko data, dodge the rugs and claim the bounty.">
+<meta name="theme-color" content="#0B1A33">
+<meta property="og:title" content="RugRush">
+<meta property="og:description" content="Call the candle before the fuse burns out. A pirate prediction arcade for Solana Mobile.">
+<meta property="og:image" content="/assets/share-1200x600.jpg">
+<meta property="og:type" content="website">
+<link rel="icon" href="/assets/icon-192.png">
+<link rel="preload" href="/assets/fonts/AlfaSlabOne-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="/assets/fonts/BarlowCondensed-Bold.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="/src/styles.css">
+</head>
+
+<!--
+  THE DOWNLOAD LINK
+  Put the APK address in data-download-url below. Every download button on the page picks it
+  up. While it is empty the buttons say "coming soon" and lead to the map at the bottom.
+
+  PRIVACY AND TERMS
+  Put the address of the deployed RugRush API (no trailing slash) in data-legal-url: the footer
+  then links to its /privacy and /terms pages. While it is empty those two links are left out.
+-->
+<body data-download-url="" data-legal-url="">
+
+<header class="topbar" id="topbar">
+  <a class="brand" href="#top" aria-label="RugRush, back to the top">
+    <img src="/assets/art/icon-coin.webp" alt="" width="34" height="34">
+    <span>RugRush</span>
+  </a>
+  <nav class="topnav" aria-label="Sections">
+    <a href="#arcade">Arcade</a>
+    <a href="#blitz">Blitz</a>
+    <a href="#bounty">Bounty</a>
+  </nav>
+  <a class="btn btn-small" data-download href="#download">Download</a>
+</header>
+
+<!-- How deep the page has dived: an anchor on its line -->
+<aside class="gauge" aria-hidden="true">
+  <div class="gauge-line"></div>
+  <div class="gauge-anchor"><img src="/assets/art/icon-anchor.webp" alt="" width="34" height="34"></div>
+  <div class="gauge-read"><b id="fathoms">0</b><span>fathoms</span></div>
+</aside>
+
+<main>
+
+<!-- 1. THE HARBOUR ------------------------------------------------------------------------ -->
+<section class="scene scene-harbour" id="top" data-scene="harbour">
+  <div class="stage">
+    <div class="rays"><i class="spr" data-sprite="login-rays"></i></div>
+    <div class="hero">
+      <i class="spr hero-logo" data-sprite="login-logo" role="img" aria-label="The RugRush coin under a straw hat"></i>
+      <h1 class="wordmark" data-fx="float">RugRush</h1>
+      <p class="tagline" data-fx="words">Call the candle before the fuse burns out.</p>
+      <p class="lede" data-fx="words">A pirate prediction arcade for Solana Mobile. Real tokens, live CoinGecko data, and a bounty for every right call.</p>
+      <div class="cta-row">
+        <a class="btn" data-download href="#download">Download for Android</a>
+        <a class="btn btn-hull" href="#arcade">See how it plays</a>
+      </div>
+      <ul class="chips">
+        <li>Android &amp; Seeker</li>
+        <li>Solana Devnet</li>
+        <li>CoinGecko data</li>
+      </ul>
+    </div>
+    <div class="sea">
+      <i class="spr ship" data-sprite="ship-ride"></i>
+      <div class="tile-row" data-sprite="sea-strip" data-tile="512"></div>
+      <div class="sea-body"></div>
+    </div>
+    <div class="dive-hint"><span>Scroll to dive</span><img src="/assets/art/icon-anchor.webp" alt="" width="30" height="30"></div>
+    <!-- The wave that swallows the harbour -->
+    <div class="wipe" aria-hidden="true"><img src="/assets/art/fx-wave-wipe.webp" alt=""><div class="wipe-body"></div></div>
+  </div>
+</section>
+
+<!-- 2. THE CHART: Blind Chart Arcade -------------------------------------------------------- -->
+<section class="scene scene-arcade" data-scene="arcade" data-enter="surface">
+  <span class="anchor" id="arcade"></span>
+  <div class="stage">
+    <div class="beams" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="ghost" aria-hidden="true">Pump or dump · Pump or dump · Pump or dump</div>
+    <div class="school" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="bubbles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="split">
+      <div class="copy">
+        <p class="kicker" data-fx="slide"><img src="/assets/art/icon-arcade.webp" alt="" width="26" height="26">Mode 01 · Blind Chart Arcade</p>
+        <h2 data-fx="rise">Thirty candles.<br>One lost in the fog.</h2>
+        <p data-fx="words">A real token's chart with the name scratched off. Does candle 31 close higher or lower? Call it before the fuse reaches the keg.</p>
+        <ul class="facts" data-fx="rows">
+          <li><img src="/assets/art/icon-crew.webp" alt="" width="30" height="30"><span><b>No wallet, no SOL.</b> Open the app and play.</span></li>
+          <li><img src="/assets/art/icon-flame.webp" alt="" width="30" height="30"><span><b>Streaks pay up to 5×</b> and the fuse gets shorter.</span></li>
+        </ul>
+      </div>
+      <div class="visual">
+        <div class="fuse" aria-hidden="true">
+          <div class="fuse-burnt"></div>
+          <i class="spr fuse-spark" data-sprite="fuse-spark"></i>
+          <div class="fuse-rope"></div>
+          <i class="spr fuse-keg" data-sprite="keg"></i>
+        </div>
+        <figure class="chart" aria-label="A candlestick chart with the last candle hidden by fog">
+          <figcaption><span class="tag tag-gold">15M</span><span>30 candles</span><span class="chart-token">Token hidden</span></figcaption>
+          <div class="chart-plot">
+            <svg id="candles" viewBox="0 0 640 360" preserveAspectRatio="none" aria-hidden="true"></svg>
+            <div class="chart-slot">
+              <i class="spr fog" data-sprite="fog"></i>
+              <i class="spr fog-clear" data-sprite="fog-clear" data-play="once"></i>
+            </div>
+            <img class="stamp chart-stamp" src="/assets/art/fx-stamp-pump.webp" alt="">
+            <div class="pop">+100 pts</div>
+          </div>
+        </figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3. THE WRECK: Live Blitz --------------------------------------------------------------- -->
+<section class="scene scene-blitz" data-scene="blitz" data-enter="ink">
+  <span class="anchor" id="blitz"></span>
+  <div class="stage">
+    <!-- The ink blot that spreads over the chart; the wreck shows through a second, smaller blot -->
+    <img class="ink" src="/assets/art/fx-ink-splash.webp" alt="" aria-hidden="true">
+    <div class="stage-body">
+    <div class="ghost" aria-hidden="true">Wanted · Wanted · Wanted · Wanted</div>
+    <i class="spr wreck" data-sprite="scene-loss" data-play="scrub" aria-hidden="true"></i>
+    <div class="bubbles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <svg class="kelp kelp-left" viewBox="0 0 120 220" aria-hidden="true">
+      <path d="M22 220 C 6 170, 40 140, 22 96 S 34 40, 20 6 C 44 40, 30 84, 48 122 S 34 176, 44 220 Z"/>
+      <path d="M60 220 C 48 180, 76 156, 62 120 S 72 76, 62 48 C 84 78, 72 112, 86 146 S 74 190, 82 220 Z"/>
+      <path d="M92 220 C 84 196, 104 178, 94 152 S 102 122, 96 104 C 112 124, 104 150, 114 172 S 106 204, 112 220 Z"/>
+    </svg>
+    <svg class="kelp kelp-right" viewBox="0 0 120 220" aria-hidden="true">
+      <path d="M22 220 C 6 170, 40 140, 22 96 S 34 40, 20 6 C 44 40, 30 84, 48 122 S 34 176, 44 220 Z"/>
+      <path d="M60 220 C 48 180, 76 156, 62 120 S 72 76, 62 48 C 84 78, 72 112, 86 146 S 74 190, 82 220 Z"/>
+      <path d="M92 220 C 84 196, 104 178, 94 152 S 102 122, 96 104 C 112 124, 104 150, 114 172 S 106 204, 112 220 Z"/>
+    </svg>
+    <div class="split split-reverse">
+      <div class="copy">
+        <p class="kicker" data-fx="slide"><img src="/assets/art/icon-blitz.webp" alt="" width="26" height="26">Mode 02 · Live Blitz</p>
+        <h2 data-fx="swipe">Swipe the poster.<br>Dodge the rug.</h2>
+        <p data-fx="words">Every wanted poster is a trending Solana token. Swipe right for PUMP, left for DUMP, and the call settles against the live price 5, 15 or 30 seconds later.</p>
+        <dl class="ledger" data-fx="rows">
+          <div><dt>One ticket, one call</dt><dd>0.0025 SOL</dd></div>
+          <div><dt>A right call pays</dt><dd class="good">0.00475 SOL</dd></div>
+          <div><dt>A flat price</dt><dd>ticket back</dd></div>
+          <div><dt>Unspent tickets</dt><dd>cash out any time</dd></div>
+        </dl>
+      </div>
+      <div class="visual">
+        <div class="poster-rig">
+          <figure class="poster" aria-label="An example wanted poster for a token">
+            <img class="poster-pin" src="/assets/art/pin.webp" alt="">
+            <img class="poster-title" src="/assets/art/wanted-title.webp" alt="Wanted">
+            <div class="mugshot">
+              <img src="/assets/art/icon-bounties.webp" alt="">
+              <span class="badge">Clean</span>
+            </div>
+            <img class="poster-sub" src="/assets/art/wanted-sub.webp" alt="Pump or dump">
+            <div class="poster-name"><b>$KRAKEN</b><span>$0.004217<em>▲ +3.1% · 5m</em></span></div>
+            <div class="xray">
+              <div><small>Liquidity</small><b>$48.2K</b></div>
+              <div><small>Top 10</small><b>21%</b></div>
+              <div><small>Safety</small><b class="ok">Mint ✓ Frz ✓</b></div>
+            </div>
+            <div class="poster-foot"><span>Solana Devnet · 15s call</span><img src="/assets/art/wanted-marine.webp" alt="RugRush"></div>
+            <img class="stamp poster-stamp" src="/assets/art/fx-stamp-pump.webp" alt="">
+            <i class="spr spyglass" data-sprite="spyglass-scan"></i>
+          </figure>
+          <div class="call-strip" aria-hidden="true">
+            <span class="count"><i class="spr hourglass" data-sprite="hourglass" data-play="scrub"></i><b id="countdown">15</b>s</span>
+            <span class="paid">Paid · +0.00475 SOL</span>
+          </div>
+        </div>
+        <p class="caption">An example poster. In the app each one carries a live token and its Spyglass X-Ray: liquidity, buy and sell flow, top holders, mint and freeze authority.</p>
+      </div>
+    </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. THE HOARD: bounties ----------------------------------------------------------------- -->
+<section class="scene scene-hoard" data-scene="hoard" data-enter="rise">
+  <span class="anchor" id="bounty"></span>
+  <!-- The sea bed that rises over the wreck -->
+  <svg class="edge" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true">
+    <path class="edge-fill" d="M0 78 C 160 30, 300 104, 500 66 S 820 14, 1020 58 S 1300 108, 1440 46 L1440 121 L0 121 Z"/>
+    <path class="edge-crust" d="M0 78 C 160 30, 300 104, 500 66 S 820 14, 1020 58 S 1300 108, 1440 46"/>
+    <path class="edge-sand" d="M0 78 C 160 30, 300 104, 500 66 S 820 14, 1020 58 S 1300 108, 1440 46"/>
+  </svg>
+  <div class="stage">
+    <div class="ghost" aria-hidden="true">Bounty · Bounty · Bounty · Bounty</div>
+    <div class="relics" aria-hidden="true">
+      <i class="spr relic relic-helm" data-sprite="helm-spin" data-play="scrub"></i>
+      <img class="relic relic-anchor" src="/assets/art/icon-anchor.webp" alt="">
+      <img class="relic relic-skull" src="/assets/art/icon-bounties.webp" alt="">
+      <i class="spr relic relic-keg" data-sprite="keg" data-play="scrub"></i>
+      <img class="relic relic-glass" src="/assets/art/icon-spyglass.webp" alt="">
+      <img class="relic relic-coin" src="/assets/art/icon-coin.webp" alt="">
+    </div>
+    <div class="hoard">
+      <p class="kicker" data-fx="slide"><img src="/assets/art/icon-chest.webp" alt="" width="26" height="26">The bounty</p>
+      <h2 data-fx="drop">Right calls fill the chest.</h2>
+      <div class="chest-rig">
+        <div class="chest-glow"></div>
+        <div class="chest-rays"><i class="spr" data-sprite="login-rays"></i></div>
+        <i class="spr chest" data-sprite="scene-win" data-play="scrub" role="img" aria-label="A treasure chest bursting open"></i>
+        <div class="dirt"></div>
+        <i class="spr coin coin-a" data-sprite="coin-spin"></i>
+        <i class="spr coin coin-b" data-sprite="coin-spin"></i>
+        <i class="spr coin coin-c" data-sprite="coin-spin"></i>
+        <i class="spr coin coin-d" data-sprite="coin-spin"></i>
+      </div>
+      <ul class="cards">
+        <li class="card">
+          <img src="/assets/art/icon-coin.webp" alt="" width="44" height="44">
+          <div><h3>Paid on-chain</h3><p>A Blitz win is sent from the vault to your wallet in Devnet SOL, with the transaction to show for it.</p></div>
+        </li>
+        <li class="card">
+          <img src="/assets/art/icon-bounties.webp" alt="" width="44" height="44">
+          <div><h3>The bounty board</h3><p>Every right call adds bounty points. Hold your streak, climb the ranks, and put your .skr name on the board.</p></div>
+        </li>
+        <li class="card">
+          <img src="/assets/art/seal-verified.webp" alt="" width="44" height="44">
+          <div><h3>Seeker perks</h3><p>Hold a Seeker Genesis Token and every bounty counts double.</p></div>
+        </li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 5. THE MAP: download ------------------------------------------------------------------- -->
+<section class="map" id="download" data-scene="map">
+  <i class="spr map-helm" data-sprite="helm-spin" data-play="scrub" aria-hidden="true"></i>
+  <div class="sheet-wrap">
+  <div class="sheet">
+    <svg class="rose" viewBox="-60 -60 120 120" aria-hidden="true">
+      <circle r="47"/><circle r="39"/>
+      <path d="M0 -57 L8 -8 L57 0 L8 8 L0 57 L-8 8 L-57 0 L-8 -8 Z"/>
+      <path d="M27 -27 L5 0 L27 27 L0 5 L-27 27 L-5 0 L-27 -27 L0 -5 Z"/>
+    </svg>
+    <div class="sheet-body">
+      <p class="kicker kicker-ink" data-fx="slide">The map</p>
+      <h2 data-fx="write">X marks the spot.</h2>
+      <ol class="steps" data-fx="rows">
+        <li><b>Install the APK</b> on an Android phone or a Seeker.</li>
+        <li><b>Play the Arcade</b> straight away. No wallet needed.</li>
+        <li><b>Connect a Devnet wallet</b>, take free Devnet SOL from the faucet, and buy tickets for Blitz.</li>
+      </ol>
+      <div class="route-strip" aria-hidden="true">
+        <svg class="route" viewBox="0 0 1000 200" preserveAspectRatio="none">
+          <path id="route-path" d="M50 70 C 170 -10, 250 200, 400 150 S 560 20, 690 80 S 830 200, 925 112"/>
+        </svg>
+        <i class="spr route-ship" data-sprite="ship-ride"></i>
+        <div class="route-x">✕</div>
+      </div>
+      <div class="download-box">
+        <a class="btn btn-big" data-download data-download-main href="#download">Download the APK</a>
+        <p class="soon" id="soon-note">The download link lands here soon.</p>
+      </div>
+      <p class="fine">RugRush runs on <b>Solana Devnet</b>. Devnet SOL has no monetary value: nothing in the game can be bought, sold or cashed out for real money.</p>
+    </div>
+  </div>
+  <img class="rod rod-top" src="/assets/art/modal-scroll-top.webp" alt="" aria-hidden="true">
+  <img class="rod rod-bottom" src="/assets/art/modal-scroll-bottom.webp" alt="" aria-hidden="true">
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <i class="spr sunset" data-sprite="scene-tie" data-play="scrub" role="img" aria-label="A ship sailing into the sunset"></i>
+  <p class="farewell" data-fx="float">Fair winds, captain.</p>
+  <p>Market data powered by <a href="https://www.coingecko.com" rel="noopener">CoinGecko</a></p>
+  <p class="foot-links">
+    <a href="https://github.com/musashi0x/rugrush" rel="noopener">GitHub</a>
+    <a data-legal="/privacy" href="#" rel="noopener" hidden>Privacy</a>
+    <a data-legal="/terms" href="#" rel="noopener" hidden>Terms</a>
+  </p>
+</footer>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
