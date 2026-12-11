@@ -7,7 +7,8 @@
  */
 
 /** A scored chart whose clock was started and which nobody has closed yet. */
-const ON_THE_CLOCK = `ticketed = 1 AND resolved_at IS NULL AND started_at IS NOT NULL`;
+export const ARCADE_ON_THE_CLOCK_SQL = `ticketed = 1 AND resolved_at IS NULL AND started_at IS NOT NULL`;
+const ON_THE_CLOCK = ARCADE_ON_THE_CLOCK_SQL;
 
 /**
  * Takes the run's ticket and streak, only if the round is still on the clock. Put it FIRST in a

@@ -37,8 +37,8 @@ npm test
 |---|---|
 | `src/App.tsx` | Tab shell, wave-wipe transition, auth provider |
 | `src/screens/` | Connect (Crew), Blitz, Arcade, Leaderboard (Bounties) |
-| `src/hooks/` | MWA sign-in, Blitz wager flow, shake-to-skip |
-| `src/services/` | API client, server clock, Solana RPC helpers, persisted sessions, error messages |
+| `src/hooks/` | MWA sign-in, shared ticket counter, Blitz wager flow, Arcade demo loop, shake-to-skip |
+| `src/services/` | API client, server clock, Solana RPC & Solscan explorer helpers, GeckoTerminal chart proof, persisted sessions, error messages |
 | `src/components/art/` | Drawn icons, 9-slice frames, scroll modal, effects |
 | `assets/art/`, `art-src/` | Generated art and its Python generators (see root README, *Art Assets*) |
 | `__tests__/` | Vitest unit tests |

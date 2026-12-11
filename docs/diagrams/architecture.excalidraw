@@ -570,13 +570,13 @@
       "updated": 1733800000000,
       "link": null,
       "locked": false,
-      "text": "Your Solana Wallet\nBuy tickets (0.0025 SOL)\nor practise Arcade free",
+      "text": "Your Solana Wallet\nBuy tickets (0.0025 SOL)\n& cash out anytime",
       "fontSize": 14,
       "fontFamily": 1,
       "textAlign": "center",
       "verticalAlign": "middle",
       "containerId": "mobile-wallet",
-      "originalText": "Your Solana Wallet\nBuy tickets (0.0025 SOL)\nor practise Arcade free",
+      "originalText": "Your Solana Wallet\nBuy tickets (0.0025 SOL)\n& cash out anytime",
       "lineHeight": 1.25
     },
     {

@@ -512,4 +512,15 @@ describe('apiClient request handling', () => {
       ),
     ).rejects.toBeInstanceOf(RequestAbortedError);
   });
+
+  it('maps arcade_in_progress to a clear player message', () => {
+    const err = new ApiError(
+      409,
+      'Finish your Arcade chart before starting a Blitz round',
+      { code: 'arcade_in_progress' },
+    );
+    expect(describeError(err, 'fallback')).toBe(
+      'Finish your Arcade chart before spending a ticket here.',
+    );
+  });
 });

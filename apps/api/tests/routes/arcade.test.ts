@@ -803,6 +803,103 @@ describe('Arcade Routes', () => {
       expect(await player(env, address)).toMatchObject({ tickets: 2 });
     });
 
+    it('lets no Blitz ticket bet spend a ticket while a scored Arcade chart is on the clock', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 1 });
+      vi.spyOn(coingeckoService, 'getLivePrice').mockResolvedValue({
+        token_address: mockOhlcv.token_address,
+        price_usd: 1.5,
+        updated_at: Date.now(),
+      });
+
+      await play(env, auth);
+      const res = await app.request(
+        '/api/blitz/bet',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: JSON.stringify({
+            use_ticket: true,
+            client_bet_id: crypto.randomUUID(),
+            token_address: mockOhlcv.token_address,
+            token_symbol: 'BONK',
+            direction: 'PUMP',
+            duration_seconds: 5,
+          }),
+        },
+        env
+      );
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: 'arcade_in_progress' });
+      expect(await player(env, address)).toMatchObject({ tickets: 1 });
+    });
+
+    it('settles an expired Arcade chart before accepting a Blitz ticket bet', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 1, streak: 2 });
+
+      const left = await play(env, auth);
+      await runOutTheClock(env, left.round_id);
+
+      const res = await app.request(
+        '/api/blitz/bet',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: JSON.stringify({
+            use_ticket: true,
+            client_bet_id: crypto.randomUUID(),
+            token_address: mockOhlcv.token_address,
+            token_symbol: 'BONK',
+            direction: 'PUMP',
+            duration_seconds: 5,
+          }),
+        },
+        env
+      );
+      expect(res.status).toBe(402);
+      expect(await res.json()).toMatchObject({ code: 'no_tickets' });
+      expect(await player(env, address)).toMatchObject({ tickets: 0, streak: 0 });
+    });
+
+    it('returns code prefetch_expired when starting a stale prefetched chart and keeps ticket and streak', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2, streak: 3 });
+
+      const prefetched = (await (await deal(env, auth, '&prefetch=1')).json()) as any;
+      await env.DB.prepare('UPDATE arcade_rounds SET created_at = ? WHERE id = ?')
+        .bind(Date.now() - 180_000, prefetched.round_id)
+        .run();
+
+      const res = await post(env, 'start', auth, { round_id: prefetched.round_id });
+      expect(res.status).toBe(410);
+      expect(await res.json()).toMatchObject({ code: 'prefetch_expired', expired: true });
+      expect(await player(env, address)).toMatchObject({ tickets: 2, streak: 3 });
+    });
+
+    it('clears the leaderboard cache on timeout and late 410 guesses', async () => {
+      const { env, kv } = createTestEnv();
+      const { auth } = await seedPlayer(env, { tickets: 3, streak: 4 });
+
+      const r1 = await play(env, auth);
+      await kv.put('leaderboard:top50', JSON.stringify({ updated_at: Date.now(), entries: [] }), {
+        expirationTtl: 60,
+      });
+      const timeoutRes = await post(env, 'timeout', auth, { round_id: r1.round_id });
+      expect(timeoutRes.status).toBe(200);
+      expect(await kv.get('leaderboard:top50')).toBeNull();
+
+      const r2 = await play(env, auth);
+      await runOutTheClock(env, r2.round_id);
+      await kv.put('leaderboard:top50', JSON.stringify({ updated_at: Date.now(), entries: [] }), {
+        expirationTtl: 60,
+      });
+      const lateRes = await post(env, 'guess', auth, { round_id: r2.round_id, direction: 'PUMP' });
+      expect(lateRes.status).toBe(410);
+      expect(await lateRes.json()).toMatchObject({ code: 'round_expired', expired: true });
+      expect(await kv.get('leaderboard:top50')).toBeNull();
+    });
+
     it('deals practice to an app that predates tickets: it would start charts nobody is watching', async () => {
       const { env } = createTestEnv();
       const { address, auth } = await seedPlayer(env, { tickets: 2, streak: 3 });

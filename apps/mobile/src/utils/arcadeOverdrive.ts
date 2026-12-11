@@ -110,9 +110,18 @@ export function getArcadeOverdrive(streak: number): ArcadeOverdriveVisual {
  * The Arcade prompt. Each round shows a fresh 30-candle chart and asks about the next one, so
  * the prompt counts rounds in the current run instead of naming a candle. A hit is counted as
  * soon as it lands, so while its win banner shows `hitsThisRun` already includes that round.
+ * When resuming a streak from an earlier visit, `activeStreak` keeps the round number aligned.
  */
-export function arcadePrompt(hitsThisRun: number, showingWin: boolean, practice = false): string {
-  const round = showingWin ? Math.max(1, hitsThisRun) : hitsThisRun + 1;
+export function arcadePrompt(
+  hitsThisRun: number,
+  showingWin: boolean,
+  practice = false,
+  activeStreak = 0,
+): string {
+  const safeStreak = Number.isFinite(activeStreak) && activeStreak > 0 ? Math.floor(activeStreak) : 0;
+  const round = showingWin
+    ? Math.max(1, hitsThisRun, safeStreak)
+    : Math.max(hitsThisRun, safeStreak) + 1;
   // A guest's run is a demo: free, and never scored
   return `${practice ? 'Demo' : 'Round'} ${round} · Next candle: higher or lower?`;
 }

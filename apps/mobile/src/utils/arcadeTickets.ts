@@ -37,3 +37,29 @@ export function isNoTicketsError(err: unknown): boolean {
     typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'no_tickets'
   );
 }
+
+/** A prefetched chart expired before its clock started: never a burnt fuse or a lost ticket. */
+export function isPrefetchExpiredError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const candidate = err as { code?: unknown; status?: unknown; message?: unknown };
+  if (candidate.code === 'prefetch_expired') return true;
+  return (
+    candidate.status === 410 &&
+    typeof candidate.message === 'string' &&
+    candidate.message.toLowerCase().includes('prefetched')
+  );
+}
+
+/** Prefetched charts live 120s on the server; skip promoting one once it is near expiry. */
+export const ARCADE_PREFETCH_MAX_AGE_MS = 90_000;
+
+export function isPrefetchFresh(
+  round: { server_time?: number } | null | undefined,
+  nowMs: number,
+  maxAgeMs = ARCADE_PREFETCH_MAX_AGE_MS,
+): boolean {
+  if (!round || !Number.isFinite(round.server_time) || (round.server_time ?? 0) <= 0) {
+    return true;
+  }
+  return nowMs - (round.server_time as number) < maxAgeMs;
+}

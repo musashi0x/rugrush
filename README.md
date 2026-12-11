@@ -80,10 +80,10 @@ RugRush is an anime pirate crypto prediction arcade built for **Solana Mobile / 
 
 ### Mode B — Blind Chart Arcade (`ArcadeScreen`)
 - Study **30 anonymized OHLCV candles** (`1m` or `15m`) with the token name, real prices, and timestamps stripped server-side so charts cannot be looked up.
-- Beat the **10-second** compass timer to predict whether hidden **Candle 31** closes **PUMP** (above Candle 30) or **DUMP** (below Candle 30). Candle 31 never leaves the server until your guess is locked in.
-- Watch the wanted-poster identity & `%` delta reveal (`+50 × multiplier` points per correct call).
-- **Signed in, a run rides on one ticket** (the tickets Blitz uses). Before a run the chart plays a how-to-play loop (a swipe each way, a right call, a wrong one and a burnt fuse) and nothing is dealt until you press *PLAY*; with no ticket, *PLAY* opens the ticket sheet; the ticket stays yours while your calls are right and is taken when the run is lost: a wrong call, a burnt fuse, or a chart left unanswered (leaving the tab or closing the app counts). The Arcade pays points, never SOL.
-- **As a guest the charts are practice:** free, never scored, and never credited later.
+- Beat the **Overdrive fuse** (`10s` at streak 0, compressing down to `5s` at streak 8+) to predict whether hidden **Candle 31** closes **PUMP** (above Candle 30) or **DUMP** (below Candle 30). Candle 31 never leaves the server until your guess is locked in.
+- Watch the live Candle 31 battle and wanted-poster identity & `%` delta reveal (`+50 × Overdrive (1×–5×) × Snap Call (+25% within 3s) × Seeker SGT (2×)` points on scored runs), plus a **GeckoTerminal** verification link after any loss.
+- **Signed in, a run rides on one ticket** (the same tickets Blitz uses). Before a run the chart plays a how-to-play loop (a swipe each way, a right call, a wrong one and a burnt fuse) and nothing is dealt until you press *PLAY*; with no ticket, *PLAY* opens the ticket sheet; the ticket stays yours while your calls are right and is taken when the run is lost: a wrong call, a burnt fuse, or leaving a live chart unanswered (switching tabs mid-chart asks to confirm `Stay` / `Forfeit & Leave`, and Blitz ticket bets/cash-outs are blocked while a scored Arcade chart is on the clock). The Arcade pays points, never SOL.
+- **As a guest the charts are practice:** free, show no points, never score, and never credit later.
 
 ### Grand Line Bounty Board (`LeaderboardScreen`)
 - Tracks the **Top 50** captains ranked by total bounty points, win/loss records, best streaks, a pinned personal rank card, and **Seeker SGT `2X`** perk badges.
@@ -169,7 +169,8 @@ Mounted on **`BlitzScreen`**, **`ArcadeScreen`**, and inside the **Spyglass X-Ra
   - **The purchase** is one transaction built in the app and sent through the wallet's `signAndSendTransactions`: `SystemProgram.transfer` of `N × 2_500_000` lamports to `VAULT_PUBLIC_KEY` plus an SPL Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) with the UTF-8 payload `` `blitz-tickets:${N}` `` (`N` from 1 to 1000). The app waits for confirmation by **HTTP polling** `getSignatureStatuses` (no WebSocket), then `POST /api/blitz/tickets/purchase` reads the confirmed transaction from Devnet RPC and credits `N` tickets only if it holds exactly that transfer and that memo.
   - **A purchase is credited once**: the call is idempotent on the transaction signature (a retry returns the balance with `credited: 0`), and a signature already used as a wager, or by another wallet, is refused with `409`.
   - **A paid purchase is never lost**: the app saves the purchase before the wallet opens and adds the signature as soon as the wallet returns it. If the answer never arrives, the next launch finishes it, and *Restore purchases* finds `blitz-tickets:` memos in the wallet's own history.
-  - **A call** is `POST /api/blitz/bet` with a `client_bet_id` (a UUID naming one swipe): the server takes one ticket and opens the round in a single D1 transaction, so two fast swipes can never spend the last ticket twice, and a repeated request returns the round it already opened. One ticket round runs per wallet at a time.
+  - **A call** is `POST /api/blitz/bet` with a `client_bet_id` (a UUID naming one swipe): the server settles any expired Arcade charts first, blocks while a scored Arcade chart is still on the clock (`409 arcade_in_progress`), and takes one ticket and opens the round in a single D1 transaction, so two fast swipes—or an overlapping Arcade run—can never spend the last ticket twice, and a repeated request returns the round it already opened. One ticket round runs per wallet at a time.
+  - **On-chain explorer links (`services/solscan.ts`)**: Blitz settlement Vault payouts, pending wager/purchase banners, Ticket Counter purchases/cash-outs, and the Crew screen's *"View wallet on Solscan"* row link directly to Solscan (with `?cluster=devnet` inferred from the configured RPC URL).
   - **Outcomes**: a win pays `4_750_000` lamports (1.9×) from the vault with the memo `` `blitz-win:${bet_id}` ``; a flat price puts the ticket back in the stack with no transaction; a miss spends it.
   - **Cash-out**: `POST /api/blitz/tickets/refund` sets the stack to zero and sends every unspent ticket back at `2_500_000` lamports each in one vault transfer with the memo `` `blitz-refund:${refund_id}` ``, signed and stored before it is broadcast, like a payout.
   - **Wagers signed with the first APK still work**: `POST /api/blitz/bet` keeps accepting the earlier `0.05 SOL` transfer (`bet_tx_sig`, memo `` `blitz:${token_address}:${direction}` ``) with its `0.095 SOL` win and `0.05 SOL` tie refund, so an older install is not broken by the server update.
@@ -283,7 +284,7 @@ cd apps/api && npx tsc --noEmit && npx wrangler d1 migrations apply rugrush-db -
 
 **Rolling out Blitz tickets to a deployed server.** Order matters:
 
-1. Apply the migration that adds the ticket tables: `cd apps/api && npx wrangler d1 migrations apply rugrush-db --remote` (`0006_blitz_tickets.sql`).
+1. Apply the D1 migrations that add ticket tables, chart proof, and Arcade ticket tracking: `cd apps/api && npx wrangler d1 migrations apply rugrush-db --remote` (`0006_blitz_tickets.sql`, `0007_arcade_chart_proof.sql`, `0008_arcade_tickets.sql`).
 2. Deploy the Worker. It answers both kinds of call, so the first APK (a `0.05 SOL` transfer per round) keeps working.
 3. Only then ship the ticket APK. Before any purchase the app asks `GET /api/blitz/vault` whether the server sells tickets at the price it expects; against an older server it refuses and nothing leaves the wallet.
 
@@ -330,9 +331,9 @@ adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 ```
 
 Verify end-to-end on device:
-1. **Connect tab (`Crew`)**: Connect Wallet via MWA SIWS, toggle **Devnet SGT Debug Override**, check the Devnet balance, and fund the wallet through **Open Solana Faucet** if it is empty.
-2. **Arcade tab (`Arcade`)**: Predict Candle 31 within the 10-second timer, verify the wanted-poster identity & `%` delta reveal. Signed in, press **PLAY** and check the 🎟 counter: a right call keeps it, a wrong call, a burnt fuse or leaving the tab mid-chart takes one, and at 0 **PLAY** opens the ticket sheet.
-3. **Blitz tab (`Blitz`)**: Tap the 🎟 counter, pick a quantity and buy tickets: the single `N × 0.0025 SOL` + SPL Memo Devnet transaction (in Fake Wallet: **Authorize**, then **Send transaction to cluster**). Open the **Spyglass X-Ray** drawer, test shake-to-skip, then swipe **PUMP** / **DUMP**: the round starts with no wallet prompt and the counter drops by one. Observe 3s sparkline updates + final-5s heartbeat haptics, and verify settlement (`0.00475 SOL` win ending in *Payout confirmed on Devnet*, ticket returned on a tie, ticket spent on a miss). Finish with **Cash out** in the ticket sheet and check the refund arrives in the wallet.
+1. **Connect tab (`Crew`)**: Connect Wallet via MWA SIWS, toggle **Devnet SGT Debug Override**, check the Devnet balance, tap **View wallet on Solscan**, and fund the wallet through **Get Devnet SOL** if it is empty.
+2. **Arcade tab (`Arcade`)**: Predict Candle 31 before the Overdrive fuse runs out, verify the wanted-poster identity, `%` delta reveal, and GeckoTerminal proof on loss. Signed in, press **PLAY** and check the 🎟 counter: a right call keeps it, switching tabs mid-chart prompts before forfeiting, a wrong call or burnt fuse takes one, and at 0 **PLAY** opens the ticket sheet.
+3. **Blitz tab (`Blitz`)**: Tap the 🎟 counter, pick a quantity and buy tickets: the single `N × 0.0025 SOL` + SPL Memo Devnet transaction (in Fake Wallet: **Authorize**, then **Send transaction to cluster**). Open the **Spyglass X-Ray** drawer, test shake-to-skip, then swipe **PUMP** / **DUMP**: the round starts with no wallet prompt and the counter drops by one. Observe 3s sparkline updates + final-5s heartbeat haptics, and verify settlement (`0.00475 SOL` win ending in *Payout confirmed on Devnet* with a tappable Solscan link, ticket returned on a tie, ticket spent on a miss). Finish with **Cash out** in the ticket sheet and check the Solscan link and refund arrival in the wallet.
 4. **Bounties tab (`Bounties`)**: Confirm Top-50 ranking, Seeker `SGT 2X` badge, and pinned caller rank card.
 
 Fake Wallet notes:

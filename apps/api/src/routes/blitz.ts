@@ -25,6 +25,7 @@ import {
   verifyBlitzWagerTransaction,
   type PreparedVaultTransfer,
 } from '../services/solana';
+import { hasChartOnTheClock, settleAbandonedRuns } from '../services/arcadeRuns';
 import {
   TICKET_BET_PREFIX,
   findTicketPurchase,
@@ -790,6 +791,9 @@ async function placeBetWithTicket(
     return c.json({ error: 'No bet was placed for this swipe', code: 'bet_not_found' }, 404);
   }
 
+  // An expired Arcade chart already cost its ticket, and one still on the clock holds one
+  await settleAbandonedRuns(env.DB, p.walletAddress, Date.now());
+
   const user = await env.DB.prepare(
     'SELECT has_seeker_sgt, blitz_tickets FROM users WHERE wallet_address = ?'
   )
@@ -801,6 +805,11 @@ async function placeBetWithTicket(
 
   const noTickets = () =>
     c.json({ error: 'You have no tickets left', code: 'no_tickets' }, 402);
+  const arcadeInProgress = () =>
+    c.json(
+      { error: 'Finish your Arcade chart before starting a Blitz round', code: 'arcade_in_progress' },
+      409
+    );
   const roundInProgress = async () => {
     // The running round may be THIS swipe's own (a retry that raced the first attempt):
     // then the answer is that round, never "another round is running, no ticket was spent"
@@ -830,6 +839,7 @@ async function placeBetWithTicket(
   };
 
   if (await hasLiveTicketRound(env, p.walletAddress, Date.now())) return roundInProgress();
+  if (await hasChartOnTheClock(env.DB, p.walletAddress)) return arcadeInProgress();
   if (Number(user.blitz_tickets) < 1) return noTickets();
 
   let entryPrice: number;
@@ -872,6 +882,7 @@ async function placeBetWithTicket(
 
   if (outcome === 'no_tickets') return noTickets();
   if (outcome === 'round_in_progress') return roundInProgress();
+  if (outcome === 'arcade_in_progress') return arcadeInProgress();
   if (outcome === 'duplicate') {
     // A concurrent request for the same swipe won the insert
     const raced = await existingBetResponse(

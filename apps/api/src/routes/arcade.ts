@@ -286,7 +286,10 @@ arcadeRoutes.post('/start', optionalAuth, async (c) => {
   }
 
   if (now - Number(round.created_at) > ARCADE_PREFETCH_TTL_MS) {
-    return c.json({ error: 'Prefetched chart expired', expired: true }, 410);
+    return c.json(
+      { error: 'Prefetched chart expired', code: 'prefetch_expired', expired: true },
+      410
+    );
   }
 
   const deadlineAt = now + guessSeconds * 1000 + ARCADE_GUESS_GRACE_MS;
@@ -386,6 +389,7 @@ arcadeRoutes.post('/timeout', optionalAuth, async (c) => {
       chargeIfRoundOpen(c.env.DB, { walletAddress: rankedWallet, roundId, now }),
       close,
     ]);
+    await c.env.CACHE.delete('leaderboard:top50');
   } else {
     await close.run();
   }
@@ -455,12 +459,14 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
         chargeIfRoundOpen(c.env.DB, { walletAddress: rankedWallet, roundId, now }),
         close,
       ]);
+      await c.env.CACHE.delete('leaderboard:top50');
     } else {
       await close.run();
     }
     return c.json(
       {
         error: 'Time is up for this chart',
+        code: 'round_expired',
         expired: true,
         tickets: rankedWallet ? await getTicketBalance(c.env, rankedWallet) : null,
       },
