@@ -534,10 +534,18 @@ import SPRITES from './sprites.json';
   }
 
   /* ----- links ------------------------------------------------------------------------------- */
-  const downloadUrl = (document.body.dataset.downloadUrl || '').trim();
+  const downloadUrl = (
+    import.meta.env.VITE_DOWNLOAD_URL ||
+    document.body.dataset.downloadUrl ||
+    ''
+  ).trim();
   const mainButton = $('[data-download-main]');
   if (downloadUrl) {
-    for (const link of $$('[data-download]')) link.href = downloadUrl;
+    for (const link of $$('[data-download]')) {
+      link.href = downloadUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
     $('#soon-note').hidden = true;
   } else {
     mainButton.textContent = 'APK coming soon';
@@ -545,7 +553,13 @@ import SPRITES from './sprites.json';
     mainButton.setAttribute('aria-disabled', 'true');
   }
 
-  const legalUrl = (document.body.dataset.legalUrl || '').trim().replace(/\/+$/, '');
+  const legalUrl = (
+    import.meta.env.VITE_LEGAL_URL ||
+    document.body.dataset.legalUrl ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
   if (legalUrl) {
     for (const link of $$('[data-legal]')) {
       link.href = legalUrl + link.dataset.legal;

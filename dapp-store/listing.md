@@ -9,7 +9,7 @@ Replace it everywhere below once the API is deployed, then run `python3 dapp-sto
 | Field | Value |
 | --- | --- |
 | App name (7 / 25) | `RugRush` |
-| Short description (46 / 50) | `Call PUMP or DUMP on live Solana tokens in 60s` |
+| Short description (48 / 50) | `Call PUMP or DUMP on live Solana tokens in 5-30s` |
 | Package name | `com.rugrush.app` |
 | Category | Games |
 | Version | 1.0.0 (version code 1) |
@@ -26,9 +26,9 @@ RugRush is a fast prediction game for people who watch Solana tokens move.
 
 **Blitz.** A trending token comes up as a wanted poster: live price, 5-minute change, liquidity, buys against sells, top-holder share, and whether mint and freeze authority are revoked. Buy a stack of tickets with one wallet approval (0.0025 SOL each), then swipe right for PUMP or left for DUMP: each call spends a ticket, never opens your wallet again, and runs 5, 15 or 30 seconds on a live price line. Call it right and the vault pays 0.00475 SOL straight to your wallet; a flat price gives the ticket back. Shake the phone to skip a token you don't trust, and cash out unspent tickets at full price whenever you like.
 
-**Blind Chart Arcade.** Thirty anonymous candles, ten seconds, one question: does candle 31 close higher or lower? The token stays hidden until you call it. No wallet needed to start; sign in to put your run on the board.
+**Blind Chart Arcade.** Thirty anonymous candles, a burning fuse, one question: does candle 31 close higher or lower? The token stays hidden until you call it. Practise free with no wallet, or sign in and press PLAY to put a scored run on one ticket — the ticket stays yours while your calls are right and is only spent when the run ends. Streaks speed up the fuse and multiply points up to 5×.
 
-**Bounty board.** Every right call earns bounty points and builds your streak. The top fifty are posted for everyone to see.
+**Bounty board.** Every right call earns bounty points and builds your streak. The top fifty captains are posted on the points and streak boards.
 
 **Made for Seeker.**
 - One-tap Sign In With Solana through Seeker Connect, or any Mobile Wallet Adapter wallet.
