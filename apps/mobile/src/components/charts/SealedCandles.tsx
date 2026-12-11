@@ -22,7 +22,11 @@ import { pirateTheme } from '../../theme/pirateTheme';
 import type { ArcadeCandle, Direction } from '../../types/api';
 import { formatMovePct } from '../../utils/format';
 import { Sprite, spriteHeight } from '../art/Sprite';
-import { buildCandlestickChartData, computeSafeCandleDomain } from './chartData';
+import {
+  buildCandlestickChartData,
+  computeSafeCandleDomain,
+  formatChartPrice,
+} from './chartData';
 
 const { colors, fonts, type } = pirateTheme;
 const GUTTER = 82;
@@ -49,6 +53,11 @@ export interface SealedCandlesProps {
    * and then slams into its real close price.
    */
   outcome?: { movePct: number } | null;
+  /**
+   * Set only once the run is lost and the chart's source is revealed: after Candle 31 slams, the
+   * scale shows real prices in place of relative moves and the strip shows when the chart ran.
+   */
+  realScale?: { priceFactor: number; rangeLabel: string } | null;
   /** Forces the battle to finish immediately (e.g. when player taps to skip). */
   skipReveal?: boolean;
   /** Optional subtle atmospheric aura color during Fever / Overdrive tiers. */
@@ -71,6 +80,7 @@ export function SealedCandles({
   revealedSymbol = null,
   pendingCall = null,
   outcome = null,
+  realScale = null,
   skipReveal = false,
   feverGlow,
   onBattleTick,
@@ -176,6 +186,7 @@ export function SealedCandles({
       { y: plotTop + plotHeight * 0.88, val: min + (max - min) * 0.12 },
     ].map((g) => ({
       y: g.y,
+      val: g.val,
       pctLabel:
         lastClose > 0 ? formatMovePct(((g.val - lastClose) / lastClose) * 100) : '',
     }));
@@ -387,6 +398,9 @@ export function SealedCandles({
     transform: [{ scale: tagScale.value }],
   }));
 
+  // Real prices and times appear only with the revealed candle, never while the round is on
+  const shownRealScale = revealStage === 'slammed' ? realScale : null;
+
   // Adapt fog size to available chart height so it never obscures PUMP ▲ / DUMP ▼ labels
   const fogWidth = size.height > 0 ? Math.min(72, Math.max(48, Math.round(size.height * 0.28))) : 66;
   const fogHeight = spriteHeight('fog', fogWidth);
@@ -403,7 +417,9 @@ export function SealedCandles({
             <View style={styles.tfBadge}>
               <Text style={styles.tfBadgeText}>{timeframeLabel ?? '15M'}</Text>
             </View>
-            <Text style={styles.telemetryMeta}>30 CANDLES</Text>
+            <Text style={styles.telemetryMeta} numberOfLines={1}>
+              {shownRealScale ? shownRealScale.rangeLabel : '30 CANDLES'}
+            </Text>
             <Text
               style={[
                 styles.telemetryDelta,
@@ -551,7 +567,9 @@ export function SealedCandles({
                   pointerEvents="none"
                   style={[styles.scaleLabel, { top: Math.max(4, grid.y - 13) }]}
                 >
-                  {grid.pctLabel}
+                  {shownRealScale
+                    ? formatChartPrice(grid.val * shownRealScale.priceFactor)
+                    : grid.pctLabel}
                 </Text>
               ) : null,
             )}
@@ -687,6 +705,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
+    flexShrink: 1,
   },
   tfBadge: {
     paddingHorizontal: 6,
@@ -709,6 +728,7 @@ const styles = StyleSheet.create({
     lineHeight: 13,
     color: colors.slate,
     letterSpacing: 0.7,
+    flexShrink: 1,
   },
   telemetryDelta: {
     fontFamily: fonts.hudBold,

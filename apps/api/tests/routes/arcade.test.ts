@@ -14,6 +14,7 @@ describe('Arcade Routes', () => {
     token_address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
     token_symbol: 'SECRET_BONK',
     token_name: 'Secret Bonk Name',
+    pool_address: 'HVNwzt7Pxfu76KHCMQPTLuTCLTm6WnQ1esLv4eizseSv',
     synthetic: false,
     candles: Array.from({ length: 31 }, (_, i) => [
       1_700_000_000 + i * 60,
@@ -35,7 +36,9 @@ describe('Arcade Routes', () => {
     expect(rawText).not.toContain('SECRET_BONK');
     expect(rawText).not.toContain('Secret Bonk Name');
     expect(rawText).not.toContain(mockOhlcv.token_address);
+    expect(rawText).not.toContain(mockOhlcv.pool_address);
     expect(rawText).not.toContain('1700000000');
+    expect(rawText).not.toContain('17000018');
 
     const body = JSON.parse(rawText) as {
       round_id: string;
@@ -107,6 +110,94 @@ describe('Arcade Routes', () => {
       env
     );
     expect(replayRes.status).toBe(409);
+  });
+
+  describe('chart proof', () => {
+    const guess = async (env: ReturnType<typeof createTestEnv>['env'], direction: string) => {
+      const roundRes = await app.request('/api/arcade/round', {}, env);
+      const { round_id } = (await roundRes.json()) as { round_id: string };
+      const res = await app.request(
+        '/api/arcade/guess',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ round_id, direction }),
+        },
+        env
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as any;
+    };
+
+    it('reveals the pool, the timeframe and when the chart starts and ends once the run is lost', async () => {
+      const { env } = createTestEnv();
+      vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
+
+      const body = await guess(env, 'DUMP');
+      expect(body.is_correct).toBe(false);
+      expect(body.chart_proof).toEqual({
+        pool_address: 'HVNwzt7Pxfu76KHCMQPTLuTCLTm6WnQ1esLv4eizseSv',
+        timeframe: '1m',
+        window_start: 1_700_000_000,
+        candle_time: 1_700_000_000 + 30 * 60,
+      });
+    });
+
+    it('keeps the proof back while the run is still going', async () => {
+      const { env } = createTestEnv();
+      vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
+
+      const body = await guess(env, 'PUMP');
+      expect(body.is_correct).toBe(true);
+      expect(body.chart_proof).toBeNull();
+      expect(JSON.stringify(body)).not.toContain(mockOhlcv.pool_address);
+    });
+
+    it('keeps the timeframe of a 15m round', async () => {
+      const { env } = createTestEnv();
+      vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue({
+        ...mockOhlcv,
+        timeframe: '15m',
+      });
+
+      expect((await guess(env, 'DUMP')).chart_proof.timeframe).toBe('15m');
+    });
+
+    it('offers no proof for a simulated chart', async () => {
+      const { env } = createTestEnv();
+      vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue({
+        ...mockOhlcv,
+        pool_address: null,
+        synthetic: true,
+      });
+
+      const body = await guess(env, 'DUMP');
+      expect(body.is_correct).toBe(false);
+      expect(body.chart_proof).toBeNull();
+    });
+
+    it('offers no proof for a round dealt before pools were recorded', async () => {
+      const { env } = createTestEnv();
+      vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
+      const roundRes = await app.request('/api/arcade/round', {}, env);
+      const { round_id } = (await roundRes.json()) as { round_id: string };
+      await env.DB.prepare(
+        'UPDATE arcade_rounds SET pool_address = NULL, timeframe = NULL, next_candle_at = NULL, window_start_at = NULL WHERE id = ?'
+      )
+        .bind(round_id)
+        .run();
+
+      const res = await app.request(
+        '/api/arcade/guess',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ round_id, direction: 'DUMP' }),
+        },
+        env
+      );
+      expect(((await res.json()) as any).chart_proof).toBeNull();
+    });
   });
 
   it('credits 2x points and updates streak immediately for authenticated SGT user', async () => {

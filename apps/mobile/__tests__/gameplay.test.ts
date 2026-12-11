@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { openChartProof } from '../src/components/ChartProof';
 import {
   COINGECKO_ATTRIBUTION_TEXT,
   COINGECKO_URL,
@@ -251,6 +252,18 @@ describe('CoinGeckoAttribution', () => {
 
     await openCoinGeckoAttributionLink();
     expect(linkingMock.openURL).toHaveBeenCalledWith('https://www.coingecko.com');
+  });
+});
+
+describe('ChartProof', () => {
+  it('hands the pool page to the browser and survives having none', async () => {
+    const url = 'https://www.geckoterminal.com/solana/pools/HVNwzt7Pxfu76KHCMQPTLuTCLTm6WnQ1esLv4eizseSv';
+    await openChartProof(url);
+    expect(linkingMock.openURL).toHaveBeenCalledWith(url);
+
+    await expect(
+      openChartProof(url, () => Promise.reject(new Error('no browser'))),
+    ).resolves.toBeUndefined();
   });
 });
 

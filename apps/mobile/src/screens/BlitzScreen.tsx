@@ -25,6 +25,7 @@ import { Sprite } from '../components/art/Sprite';
 import { BlitzWantedPoster, WantedDeckFx } from '../components/art/WantedPoster';
 import { TicketSheet } from '../components/blitz/TicketSheet';
 import { PriceVoyage } from '../components/charts/PriceVoyage';
+import { ChartProof } from '../components/ChartProof';
 import { CoinGeckoAttribution } from '../components/CoinGeckoAttribution';
 import { FuseTimer } from '../components/FuseTimer';
 import {
@@ -74,6 +75,7 @@ import {
   isSfxMuted,
   loadSfxMuted,
   playArcadeSfx,
+  playCoinsReturned,
   playSmallButtonTap,
   setSfxMuted,
   warmupArcadeSfx,
@@ -86,6 +88,7 @@ import {
   saveStoredRound,
 } from '../services/blitzSession';
 import { maxAffordableTickets } from '../services/blitzTickets';
+import { blitzProofLink } from '../services/chartProof';
 import { describeError } from '../services/errors';
 import { playResultStinger, type ResultStinger } from '../services/music';
 import {
@@ -493,6 +496,10 @@ function BlitzScreenContent({
     tokenAddress: string;
     symbol: string;
     direction: Direction;
+    /** For the Verify link: the pool behind the token card and when the call ran (server ms). */
+    poolAddress: string;
+    startAt: number;
+    endAt: number;
   } | null>(null);
   const [shareLabel, setShareLabel] = useState<string | null>(null);
   const settlementShotRef = useRef<ComponentRef<typeof View> | null>(null);
@@ -858,6 +865,9 @@ function BlitzScreenContent({
           tokenAddress: round.token.token_address,
           symbol: round.token.symbol,
           direction: round.direction,
+          poolAddress: round.token.pool_address,
+          startAt: roundStartAt(round.expiresAt, round.durationSeconds),
+          endAt: round.expiresAt,
         });
         setSettlementResult(settled);
         setActiveRound(null);
@@ -887,6 +897,9 @@ function BlitzScreenContent({
             tokenAddress: round.token.token_address,
             symbol: round.token.symbol,
             direction: round.direction,
+            poolAddress: round.token.pool_address,
+            startAt: roundStartAt(round.expiresAt, round.durationSeconds),
+            endAt: round.expiresAt,
           });
           setSettlementResult(settled);
           // A tie hands the ticket back, so the server's count is the one to show
@@ -1085,6 +1098,8 @@ function BlitzScreenContent({
   useEffect(() => {
     if (!payoutBetId || payoutState !== 'SENT') return;
     let cancelled = false;
+    // Two answers can arrive close together; the coins are heard once
+    let confirmed = false;
     let tries = 0;
 
     const timer = setInterval(() => {
@@ -1105,7 +1120,10 @@ function BlitzScreenContent({
               ? latest
               : prev,
           );
-          if (latest.payout_state === 'CONFIRMED') {
+          if (latest.payout_state === 'CONFIRMED' && !confirmed) {
+            confirmed = true;
+            // The SOL has reached the wallet (a win, or a stake handed back on a tie)
+            playCoinsReturned();
             void refreshBalance();
           }
         })
@@ -1510,6 +1528,13 @@ function BlitzScreenContent({
       ? pirateTheme.colors.treasureGold
       : pirateTheme.colors.seaDevilEmerald;
   const seekerMultiplier: 1 | 2 = hasSeekerSgt ? 2 : 1;
+  const settlementProof = settledMeta
+    ? blitzProofLink({
+        poolAddress: settledMeta.poolAddress,
+        startAtMs: settledMeta.startAt,
+        endAtMs: settledMeta.endAt,
+      })
+    : null;
   const settlementMovePct = settlementResult
     ? pctChange(settlementResult.entry_price, settlementResult.exit_price)
     : 0;
@@ -2355,6 +2380,19 @@ function BlitzScreenContent({
                         valueStyle={{ color: EMERALD_INK }}
                       />
                     ) : null}
+                    {settlementProof && settledMeta ? (
+                      <>
+                        <LedgerRow label="Window" value={settlementProof.candleLabel} />
+                        <ChartProof
+                          variant="button"
+                          withData
+                          symbol={settledMeta.symbol}
+                          link={settlementProof}
+                          onPressIn={playSmallButtonTap}
+                          style={styles.resultProof}
+                        />
+                      </>
+                    ) : null}
                   </View>
 
                   {/* The headline already says what happened to the stake; this row is only for
@@ -3117,6 +3155,9 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     borderTopWidth: 2,
     borderTopColor: colors.ink,
+  },
+  resultProof: {
+    marginTop: 3,
   },
   payoutRow: {
     flexDirection: 'row',

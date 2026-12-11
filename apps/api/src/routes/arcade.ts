@@ -93,6 +93,30 @@ function anonymizeCandles(candles: CandleTuple[]): CandleTuple[] {
   ]);
 }
 
+/**
+ * Where the round's candles can be checked: the CoinGecko pool, the timeframe, and the open
+ * times (unix seconds) of the first shown candle and of the hidden candle. Null when the chart
+ * was simulated.
+ */
+function chartProofOf(round: ArcadeRoundRow): {
+  pool_address: string;
+  timeframe: string;
+  window_start: number | null;
+  candle_time: number;
+} | null {
+  const candleTime = Number(round.next_candle_at);
+  if (!round.pool_address || !round.timeframe || !Number.isFinite(candleTime) || candleTime <= 0) {
+    return null;
+  }
+  const windowStart = Number(round.window_start_at);
+  return {
+    pool_address: round.pool_address,
+    timeframe: round.timeframe,
+    window_start: Number.isFinite(windowStart) && windowStart > 0 ? windowStart : null,
+    candle_time: candleTime,
+  };
+}
+
 arcadeRoutes.get('/round', optionalAuth, async (c) => {
   const walletAddress = c.get('walletAddress') ?? null;
 
@@ -133,6 +157,9 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
   const nextClosePrice = Number(window[ARCADE_WINDOW - 1][4]);
   const anonymizedCandles = anonymizeCandles(window.slice(0, ARCADE_WINDOW - 1));
 
+  // A simulated chart has no pool to check it against
+  const proofPool = source.synthetic ? null : source.pool_address;
+
   const roundId = crypto.randomUUID();
   const startedAt = prefetch ? null : now;
   const deadlineAt = prefetch ? null : now + guessSeconds * 1000 + ARCADE_GUESS_GRACE_MS;
@@ -141,8 +168,9 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
     `INSERT INTO arcade_rounds (
        id, wallet_address, token_address, token_symbol, token_name,
        entry_close_price, next_close_price, credited, created_at, session_id,
-       deadline_at, guess_seconds, started_at, streak_multiplier, speed_bonus, points_awarded
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 0)`
+       deadline_at, guess_seconds, started_at, streak_multiplier, speed_bonus, points_awarded,
+       pool_address, timeframe, next_candle_at, window_start_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)`
   )
     .bind(
       roundId,
@@ -157,7 +185,11 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
       deadlineAt,
       guessSeconds,
       startedAt,
-      overdrive.multiplier
+      overdrive.multiplier,
+      proofPool,
+      proofPool ? source.timeframe : null,
+      proofPool ? Number(window[ARCADE_WINDOW - 1][0]) : null,
+      proofPool ? Number(window[0][0]) : null
     )
     .run();
 
@@ -464,6 +496,8 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
       name: round.token_name,
       address: round.token_address,
     },
+    // Only a losing answer ends the run; while it is still going nothing places the chart
+    chart_proof: isCorrect ? null : chartProofOf(round),
     points_awarded: score.pointsAwarded,
     current_streak: currentStreak,
     credited: isAuthenticated,

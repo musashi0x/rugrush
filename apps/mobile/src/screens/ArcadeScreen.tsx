@@ -23,6 +23,7 @@ import { ScrollCard } from '../components/art/ScrollCard';
 import { Sprite } from '../components/art/Sprite';
 import { SealedCandles } from '../components/charts/SealedCandles';
 import { formatChartPrice } from '../components/charts/chartData';
+import { ChartProof } from '../components/ChartProof';
 import { CoinGeckoAttribution } from '../components/CoinGeckoAttribution';
 import { FuseTimer } from '../components/FuseTimer';
 import { SwipeCard, type SwipeCardHandle } from '../components/SwipeCard';
@@ -58,6 +59,7 @@ import {
   triggerWinHaptic,
   warmupArcadeSfx,
 } from '../services/arcadeSfx';
+import { chartProofLink, realChartScale } from '../services/chartProof';
 import { describeError } from '../services/errors';
 import { playResultStinger } from '../services/music';
 import { serverNow } from '../services/serverClock';
@@ -970,6 +972,12 @@ function ArcadeScreenContent({
       )
     : null;
 
+  const proofLink = chartProofLink(guessResult?.chart_proof);
+  const realScale =
+    round && guessResult
+      ? realChartScale(round.candles, guessResult.entry_close_price, guessResult.chart_proof)
+      : null;
+
   const headerPoints = isConnected && user ? user.total_points : sessionPoints;
   const headerStreak = activeStreakDisplay;
   const inPlay = phase === 'PLAYING' || phase === 'SUBMITTING';
@@ -1162,6 +1170,7 @@ function ArcadeScreenContent({
                       ? { movePct: revealSummary.pctChange }
                       : null
                   }
+                  realScale={phase === 'LOSS_SUMMARY' ? realScale : null}
                   skipReveal={skipReveal}
                   feverGlow={overdrive.glowColor}
                   onBattleTick={handleBattleTick}
@@ -1306,7 +1315,18 @@ function ArcadeScreenContent({
         )}
       </Animated.View>
 
-      <CoinGeckoAttribution />
+      {/* After a rug the chart shows its real prices and times, and the footer links to the same
+          chart and its raw candles on GeckoTerminal. While the result scroll is open its own
+          Verify button does that job. */}
+      {phase === 'LOSS_SUMMARY' && !modalOpen && guessResult && proofLink ? (
+        <ChartProof
+          symbol={guessResult.revealed_token.symbol}
+          link={proofLink}
+          onPressIn={playSmallButtonTap}
+        />
+      ) : (
+        <CoinGeckoAttribution />
+      )}
 
       {/* Centered Popup Modal for RUGGED! / KEG BLEW! / Chart Squall — never clips on small screens */}
       <Modal
@@ -1375,6 +1395,18 @@ function ArcadeScreenContent({
                         color: revealSummary.isPositiveMove ? EMERALD_INK : colors.strawHatRed,
                       }}
                     />
+                    {proofLink ? (
+                      <>
+                        <LedgerRow label="Candle" value={proofLink.candleLabel} />
+                        <ChartProof
+                          variant="button"
+                          symbol={guessResult.revealed_token.symbol}
+                          link={proofLink}
+                          onPressIn={playSmallButtonTap}
+                          style={styles.modalProofBtn}
+                        />
+                      </>
+                    ) : null}
                   </View>
 
                   <View style={styles.runSummaryRow}>
@@ -1963,6 +1995,9 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     borderTopWidth: 2,
     borderTopColor: colors.ink,
+  },
+  modalProofBtn: {
+    marginTop: 3,
   },
   runSummaryRow: {
     width: '100%',

@@ -9,6 +9,7 @@ import {
   getSettlementPrice,
   getTokenSecurityInfo,
   getTrendingPools,
+  extractMainPools,
   isAuthorityRevoked,
   normalizeAndDedupeTrendingPools,
   pickArcadeWindow,
@@ -162,6 +163,10 @@ describe('CoinGecko Service', () => {
         return new Response(JSON.stringify(makePage(15, 15)), { status: 200 });
       }
 
+      if (url.includes('/tokens/multi/')) {
+        return new Response('not found', { status: 404 });
+      }
+
       if (url.includes('/tokens/')) {
         tokenInfoCalls.push(url);
         return new Response(
@@ -215,6 +220,122 @@ describe('CoinGecko Service', () => {
     expect(fetchMock.mock.calls.length).toBe(callsAfterFirst);
     expect(await kv.get('cg:trending_pools:solana')).not.toBeNull();
     expect(await kv.get('cg:trending_pools:solana:stale')).not.toBeNull();
+  });
+
+  describe('main pool check', () => {
+    // CoinGecko prices a token from its top pool. A trending pool that is not that pool shows a
+    // chart the settlement price does not come from.
+    const trendingPage = (pools: Array<{ pool: string; token: string }>) => ({
+      data: pools.map(({ pool, token }) => ({
+        id: `solana_${pool}`,
+        attributes: {
+          address: pool,
+          name: `${token} / SOL`,
+          base_token_price_usd: '0.5',
+          reserve_in_usd: '90000',
+          transactions: { m5: { buys: 5, sells: 5 } },
+        },
+        relationships: { base_token: { data: { id: `solana_${token}` } } },
+      })),
+      included: pools.map(({ token }) => ({
+        id: `solana_${token}`,
+        attributes: { address: token, symbol: token.toUpperCase(), name: token },
+      })),
+    });
+    const mainPools = (pairs: Record<string, string[]>) => ({
+      data: Object.entries(pairs).map(([token, pools]) => ({
+        id: `solana_${token}`,
+        attributes: { address: token },
+        relationships: { top_pools: { data: pools.map((pool) => ({ id: `solana_${pool}` })) } },
+      })),
+    });
+    const mockUpstream = (
+      pools: Array<{ pool: string; token: string }>,
+      multi: () => Response
+    ) => {
+      const multiCalls: string[] = [];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('trending_pools')) {
+          return new Response(JSON.stringify(url.includes('page=1') ? trendingPage(pools) : { data: [] }), {
+            status: 200,
+          });
+        }
+        if (url.includes('/tokens/multi/')) {
+          multiCalls.push(url);
+          return multi();
+        }
+        return new Response(
+          JSON.stringify({ data: { attributes: { mint_authority: 'no', freeze_authority: 'no' } } }),
+          { status: 200 }
+        );
+      }) as typeof fetch;
+      return multiCalls;
+    };
+    const pools = [
+      { pool: 'PoolA', token: 'TokA' },
+      { pool: 'PoolB', token: 'TokB' },
+      { pool: 'PoolC', token: 'TokC' },
+    ];
+
+    it('reads each token\'s first top pool', () => {
+      const map = extractMainPools(mainPools({ TokA: ['PoolA', 'PoolA2'], TokB: ['PoolX'] }));
+      expect([...map.entries()]).toEqual([
+        ['TokA', 'PoolA'],
+        ['TokB', 'PoolX'],
+      ]);
+      expect(extractMainPools({ data: { attributes: {} } }).size).toBe(0);
+      expect(extractMainPools(null).size).toBe(0);
+      expect(extractMainPools(mainPools({ TokA: [] })).size).toBe(0);
+    });
+
+    it('drops a token whose trending pool is not the pool its price comes from', async () => {
+      const { env } = createTestEnv();
+      const multiCalls = mockUpstream(pools, () =>
+        new Response(JSON.stringify(mainPools({ TokA: ['PoolA'], TokB: ['PoolElsewhere', 'PoolB'], TokC: ['PoolC'] })), {
+          status: 200,
+        })
+      );
+
+      const result = await getTrendingPools(env);
+      expect(result.tokens.map((t) => t.token_address)).toEqual(['TokA', 'TokC']);
+      // One lookup for the whole list
+      expect(multiCalls).toHaveLength(1);
+      expect(multiCalls[0]).toContain('/onchain/networks/solana/tokens/multi/TokA,TokB,TokC?include=top_pools');
+    });
+
+    it('keeps a token CoinGecko says nothing about', async () => {
+      const { env } = createTestEnv();
+      mockUpstream(pools, () =>
+        new Response(JSON.stringify(mainPools({ TokA: ['PoolA'] })), { status: 200 })
+      );
+
+      const result = await getTrendingPools(env);
+      expect(result.tokens.map((t) => t.token_address)).toEqual(['TokA', 'TokB', 'TokC']);
+    });
+
+    it('keeps the whole list when the lookup fails', async () => {
+      const { env } = createTestEnv();
+      mockUpstream(pools, () => new Response('rate limit', { status: 429 }));
+
+      const result = await getTrendingPools(env);
+      expect(result.tokens.map((t) => t.token_address)).toEqual(['TokA', 'TokB', 'TokC']);
+    });
+
+    it('fills the list back up from lower-ranked trending tokens', async () => {
+      const { env } = createTestEnv();
+      const many = Array.from({ length: 28 }, (_, i) => ({ pool: `Pool${i}`, token: `Tok${i}` }));
+      mockUpstream(many, () =>
+        new Response(JSON.stringify(mainPools({ Tok0: ['Other'], Tok3: ['Other'] })), { status: 200 })
+      );
+
+      const result = await getTrendingPools(env);
+      const addresses = result.tokens.map((t) => t.token_address);
+      expect(addresses).toHaveLength(TRENDING_MAX_TOKENS);
+      expect(addresses).not.toContain('Tok0');
+      expect(addresses).not.toContain('Tok3');
+      expect(addresses).toContain('Tok26');
+    });
   });
 
   it('degrades gracefully to page 1 trending pools when page 2 fails', async () => {
@@ -489,6 +610,7 @@ describe('CoinGecko Service', () => {
     const rounds = await Promise.all(Array.from({ length: 12 }, () => getArcadeOhlcv(env, '1m')));
     for (const round of rounds) {
       expect(round.synthetic).toBe(true);
+      expect(round.pool_address).toBeNull();
       expect(round.candles).toHaveLength(ARCADE_WINDOW);
       expect(round.token_symbol).toBeTruthy();
       // The hidden candle always has a definite answer
@@ -536,6 +658,7 @@ describe('CoinGecko Service', () => {
       const result = await getArcadeOhlcv(env, '15m');
       expect(result.synthetic).toBe(false);
       expect(result.token_symbol).toBe('CUSTOM_ALT');
+      expect(result.pool_address).toBe(altPool.pool_address);
       expect(result.candles).toHaveLength(ARCADE_WINDOW);
       expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(2);
     }

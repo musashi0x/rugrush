@@ -186,4 +186,9 @@ export interface ArcadeRoundRow {
   streak_multiplier?: number | null;
   speed_bonus?: number | null;
   points_awarded?: number | null;
+  /** Chart proof: all four are null for a simulated chart or a round older than migration 0007. */
+  pool_address?: string | null;
+  timeframe?: string | null;
+  next_candle_at?: number | null;
+  window_start_at?: number | null;
 }

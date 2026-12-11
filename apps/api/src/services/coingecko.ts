@@ -14,6 +14,9 @@ const COINGECKO_BASE_URL = 'https://pro-api.coingecko.com/api/v3';
 export const TRENDING_TTL_MS = 30_000;
 export const TRENDING_STALE_TTL_MS = 120_000;
 export const TRENDING_MAX_TOKENS = 25;
+/** How many trending tokens are checked against their main pool: the most one lookup takes. */
+export const MAIN_POOL_LOOKUP_MAX = 30;
+const MAIN_POOL_LOOKUP_TIMEOUT_MS = 3_000;
 export const TRENDING_PAGES = [1, 2] as const;
 export const TRENDING_DURATION = '1h';
 export const TOKEN_INFO_TTL_SECONDS = 300;
@@ -350,6 +353,61 @@ export function normalizeAndDedupeTrendingPools(
     .map((entry) => entry.candidate);
 }
 
+/**
+ * Reads token address → main pool address out of a `/tokens/multi` response: the first of each
+ * token's top pools. A token with no top pool listed is left out.
+ */
+export function extractMainPools(json: unknown): Map<string, string> {
+  const mainPools = new Map<string, string>();
+  const data = (json as Record<string, any> | null)?.data;
+  if (!Array.isArray(data)) return mainPools;
+
+  for (const token of data) {
+    const tokenAddress = String(
+      token?.attributes?.address ?? stripNetworkPrefix(token?.id) ?? ''
+    ).trim();
+    const topPools = token?.relationships?.top_pools?.data;
+    const mainPool = Array.isArray(topPools) ? stripNetworkPrefix(topPools[0]?.id).trim() : '';
+    if (tokenAddress && mainPool) mainPools.set(tokenAddress, mainPool);
+  }
+  return mainPools;
+}
+
+/**
+ * A token's live and settlement price (`/simple/.../token_price`) is the last trade in its main
+ * pool, the first of its top pools. A trending pool is not always that pool. When it is not, the
+ * card, its chart and the Verify link show one pool while a call settles on another, whose price
+ * may not have moved in minutes. Such tokens are left out of the list.
+ *
+ * One lookup covers the whole list. A token the lookup says nothing about, or a lookup that
+ * fails, keeps the token: the list is worth more than the check.
+ */
+async function dropPoolsPricedElsewhere(
+  env: Bindings,
+  candidates: TrendingPoolCandidate[]
+): Promise<TrendingPoolCandidate[]> {
+  if (candidates.length === 0) return candidates;
+
+  let mainPools: Map<string, string>;
+  try {
+    const addresses = candidates.map((c) => encodeURIComponent(c.token_address)).join(',');
+    mainPools = extractMainPools(
+      await fetchCoinGeckoJson<Record<string, any>>(
+        env,
+        `/onchain/networks/solana/tokens/multi/${addresses}?include=top_pools`,
+        MAIN_POOL_LOOKUP_TIMEOUT_MS
+      )
+    );
+  } catch {
+    return candidates;
+  }
+
+  return candidates.filter((candidate) => {
+    const mainPool = mainPools.get(candidate.token_address);
+    return mainPool === undefined || mainPool === candidate.pool_address;
+  });
+}
+
 export async function getTrendingPools(env: Bindings): Promise<TrendingPoolsPayload> {
   const freshKey = 'cg:trending_pools:solana';
   const staleKey = 'cg:trending_pools:solana:stale';
@@ -391,7 +449,12 @@ export async function getTrendingPools(env: Bindings): Promise<TrendingPoolsPayl
       throw firstRejection ?? new CoinGeckoError('Failed to fetch trending pools', 502);
     }
 
-    const candidates = normalizeAndDedupeTrendingPools(fulfilledPages, TRENDING_MAX_TOKENS);
+    const candidates = (
+      await dropPoolsPricedElsewhere(
+        env,
+        normalizeAndDedupeTrendingPools(fulfilledPages, MAIN_POOL_LOOKUP_MAX)
+      )
+    ).slice(0, TRENDING_MAX_TOKENS);
 
     const tokens: BlitzToken[] = await Promise.all(
       candidates.map(async (candidate) => {
@@ -590,6 +653,8 @@ const ARCADE_NETWORK_BUDGET_MS = 5_000;
 export interface ArcadeRoundSource extends OhlcvPayload {
   /** Exactly ARCADE_WINDOW candles: 30 shown to the player + the hidden candle 31. */
   candles: CandleTuple[];
+  /** The CoinGecko pool the candles were read from; null for a simulated chart. */
+  pool_address: string | null;
   /** True when CoinGecko data was unavailable and the chart is a generated random walk. */
   synthetic: boolean;
 }
@@ -833,6 +898,7 @@ export async function getArcadeOhlcv(
       token_address: series.token_address,
       token_symbol: series.token_symbol,
       token_name: series.token_name,
+      pool_address: pool.pool_address,
       candles: window,
       synthetic: false,
     };
@@ -844,6 +910,7 @@ export async function getArcadeOhlcv(
     token_address: seed.token_address,
     token_symbol: seed.symbol,
     token_name: `${seed.name} (simulated chart)`,
+    pool_address: null,
     candles: buildSyntheticWindow(seed.base_price, timeframe),
     synthetic: true,
   };
