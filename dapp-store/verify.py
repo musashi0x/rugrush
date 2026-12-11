@@ -1,7 +1,7 @@
 """Checks the listing kit against the dApp Store listing rules.
 
     python3 dapp-store/verify.py                      # assets and copy
-    python3 dapp-store/verify.py https://<worker>     # ... and the website, privacy and terms links
+    python3 dapp-store/verify.py https://<worker>     # ... and the API's pages plus the listing's website link
 
 Needs Pillow. Exits 1 if anything fails.
 """
@@ -51,13 +51,20 @@ check('short description is at most 50 characters', bool(short) and len(short.gr
 if len(sys.argv) > 1:
     base = sys.argv[1].rstrip('/')
     check('links are https', base.startswith('https://'), base)
-    for path in ('/', '/privacy', '/terms'):
+    website = re.search(r'\| Website[^|]*\| `([^`]*)`', listing)
+    pages = [base + path for path in ('/', '/privacy', '/terms')]
+    if website and website.group(1).rstrip('/') != base:
+        pages.append(website.group(1))
+    for url in pages:
+        label = f'{url} answers 200 with the RugRush page'
         try:
-            with urllib.request.urlopen(base + path, timeout=10) as res:
+            # Cloudflare answers 403 to urllib's default User-Agent, so the check names itself
+            req = urllib.request.Request(url, headers={'User-Agent': 'rugrush-listing-check/1.0'})
+            with urllib.request.urlopen(req, timeout=10) as res:
                 body = res.read().decode('utf-8', 'replace')
-                check(f'{path} answers 200 with the RugRush page', res.status == 200 and 'RugRush' in body, f'{res.status}')
+                check(label, res.status == 200 and 'RugRush' in body, f'{res.status}')
         except Exception as err:  # noqa: BLE001 - any failure is a failed check
-            check(f'{path} answers 200 with the RugRush page', False, str(err))
+            check(label, False, str(err))
     check('listing.md no longer says <WORKER_URL>', '<WORKER_URL>' not in listing)
 else:
     print('skip  links (pass the deployed URL to check them)')

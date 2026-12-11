@@ -2,15 +2,21 @@
 
 > **Swipe Memecoins. Dodge Rugs. Claim the Grand Line Bounty.**
 
+**▶ Watch the 90-second demo:** <https://youtu.be/YJw0ZfZjx5w> · **Website:** <https://rugrush-landing.mtblaser2002.workers.dev>
+
+[![Watch the RugRush demo on YouTube](https://img.youtube.com/vi/YJw0ZfZjx5w/maxresdefault.jpg)](https://youtu.be/YJw0ZfZjx5w)
+
 RugRush is a native Android crypto prediction arcade built for **Solana Mobile / Seeker** (`apps/mobile`) backed by an edge **Cloudflare Workers + Hono + D1 + KV** API (`apps/api`) and **CoinGecko Pro On-Chain** market telemetry.
 
 **Buy a stack of Blitz tickets with one wallet approval (0.0025 Devnet SOL each), call PUMP or DUMP on a trending Solana token with a swipe, and get paid on-chain 5, 15 or 30 seconds later.**
 
-**Download the APK:** <https://github.com/musashi0x/rugrush/releases/latest> (published with the first release) · built for the *Long Tail: Seeker Mobile Apps with CoinGecko Data* hackathon
+**Download the APK:** the *Download for Android* button on the [website](https://rugrush-landing.mtblaser2002.workers.dev), or [GitHub Releases](https://github.com/musashi0x/rugrush/releases/latest) · built for the *Long Tail: Seeker Mobile Apps with CoinGecko Data* hackathon
 
-| Blind Chart Arcade | Blitz: the wanted poster | Blitz: a live round | Settlement |
-|---|---|---|---|
-| ![Arcade: thirty candles and a fogged candle 31](docs/screenshots/arcade.png) | ![Blitz poster with CoinGecko on-chain data](docs/screenshots/blitz-poster.png) | ![A live Blitz round](docs/screenshots/blitz-round.png) | ![Settlement scroll with the payout confirmed on Devnet](docs/screenshots/settlement.png) |
+| Blind Chart Arcade | Blitz: the wanted poster | Tickets |
+|---|---|---|
+| ![Arcade: thirty candles, the next one under fog, and a burning fuse](docs/screenshots/arcade.png) | ![Blitz wanted poster with CoinGecko on-chain data; a call costs one ticket](docs/screenshots/blitz-poster.png) | ![Ticket sheet: the stack, the price per ticket and cash out](docs/screenshots/tickets.png) |
+| **Blitz: a live round** | **Settlement** | **Bounty board** |
+| ![A Blitz round on the live price line (practice round)](docs/screenshots/blitz-round.png) | ![Settlement scroll of the practice round](docs/screenshots/settlement.png) | ![Bounty board with the top captains](docs/screenshots/bounties.png) |
 
 ### Try it in two minutes (judges)
 
@@ -96,9 +102,10 @@ RugRush is an anime pirate crypto prediction arcade built for **Solana Mobile / 
 
 > Editable diagram source: [`docs/diagrams/architecture.excalidraw`](docs/diagrams/architecture.excalidraw)
 
-This monorepo is split into two packages:
+This monorepo is split into three packages:
 - **`apps/mobile`** — Native Android / Solana Seeker app (Expo React Native + TypeScript) handling swipe physics, haptics, shake-to-skip, and MWA wallet signing.
 - **`apps/api`** — Cloudflare Workers + Hono backend acting as the fair referee: serves cached CoinGecko market data, enforces round timers, sells and refunds Blitz tickets, settles rounds automatically via Durable Objects, triggers Solana Vault payouts, and sends Expo push alerts.
+- **`apps/landing`** — the public website (Vite, static): a scrolling introduction built from the game's own sprite sheets. `VITE_DOWNLOAD_URL` sets where its *Download for Android* button points and `VITE_LEGAL_URL` where its privacy and terms links go (`apps/landing/.env.example`). Run it with `npm --prefix apps/landing run dev`.
 
 ---
 
@@ -320,6 +327,8 @@ npm run apk:release
 
 `scripts/build-release-apk.sh` refuses a non-https API URL or an empty vault key, runs `expo prebuild` and `./gradlew assembleRelease`, checks that the built bundle really contains that API URL, re-signs the APK with the release key (the generated Gradle project signs release builds with the Android **debug** key, which stores reject) and fails if the result still carries a debug certificate. The APK lands in `apps/mobile/build/rugrush-v<version>.apk`. Keep the keystore and its password safe: every update must be signed with the same key.
 
+The full procedure, from the version bump to publishing the GitHub release and checking the uploaded file, is in [`docs/release-apk.md`](docs/release-apk.md).
+
 For a quick local look at a release build without signing: `cd apps/mobile/android && NODE_ENV=production ./gradlew assembleRelease` (output in `app/build/outputs/apk/release/`). A release build cannot talk to a plain-http server such as `wrangler dev`.
 
 ### 5. Android API 34 Emulator & Solana Mobile Fake Wallet Verification
@@ -344,7 +353,7 @@ Fake Wallet notes:
 
 ## Known Limitations
 
-- **Not deployed.** `wrangler.toml` still carries placeholder D1 / KV ids; everything above is verified against local `wrangler dev` and Solana Devnet only.
+- **Deployed on Devnet only.** The API runs on Cloudflare Workers at `https://rugrush-api.mtblaser2002.workers.dev` (`GET /api/blitz/vault` reports whether the vault can pay) and the website at <https://rugrush-landing.mtblaser2002.workers.dev>. There is no mainnet deployment.
 - **Arcade is not bot-proof.** Guessing is rate-limited (60 rounds per 10 minutes) and deadline-bound, but a script can still play it. That is why a scored run costs a ticket when it is lost but pays points only, never SOL: the charts are past data. Guest rounds are practice and never score.
 - **Streak is shared** between Blitz and Arcade by design.
 - **Push notifications** need Firebase credentials (`google-services.json`); without them registration is skipped and the rest of the app is unaffected.

@@ -3,8 +3,8 @@
 Copy for the Solana dApp Store publisher portal (`publish.solanamobile.com`). Limits are from the
 listing page guidelines: name up to 25 characters, short description up to 50, 4 to 8 screenshots.
 
-`<WORKER_URL>` stands for the deployed API, for example `https://rugrush-api.<account>.workers.dev`.
-Replace it everywhere below once the API is deployed, then run `python3 dapp-store/verify.py <WORKER_URL>`.
+The API is deployed at `https://rugrush-api.mtblaser2002.workers.dev` and serves the privacy policy and terms; the website is the
+landing page. After changing anything here, run `python3 dapp-store/verify.py https://rugrush-api.mtblaser2002.workers.dev`.
 
 | Field | Value |
 | --- | --- |
@@ -13,12 +13,13 @@ Replace it everywhere below once the API is deployed, then run `python3 dapp-sto
 | Package name | `com.rugrush.app` |
 | Category | Games |
 | Version | 1.0.0 (version code 1) |
-| Website | `<WORKER_URL>/` |
-| Privacy policy | `<WORKER_URL>/privacy` |
-| Terms / license | `<WORKER_URL>/terms` |
-| Support contact | the address set as `SUPPORT_CONTACT` on the API (shown on all three pages) |
+| Website | `https://rugrush-landing.mtblaser2002.workers.dev` |
+| Privacy policy | `https://rugrush-api.mtblaser2002.workers.dev/privacy` |
+| Terms / license | `https://rugrush-api.mtblaser2002.workers.dev/terms` |
+| Support contact | the address set as `SUPPORT_CONTACT` on the API (shown on the privacy and terms pages); it is unset today, so they show `https://github.com/musashi0x/rugrush/issues` |
 | Languages | English |
 | Network | Solana Devnet |
+| Demo video | `https://youtu.be/YJw0ZfZjx5w` |
 
 ## Long description
 
@@ -47,12 +48,16 @@ First release.
 | --- | --- | --- |
 | `icon-512.png` | 512 × 512, no transparency | the app icon flattened onto navy |
 | `banner-1200x600.png` | 1200 × 600 | logo, wordmark, short description |
-| `screenshots/01-arcade.png` | 1080 × 1920 (9:16) | Blind Chart Arcade, candle 31 under fog |
-| `screenshots/02-blitz-poster.png` | same | Blitz wanted poster with CoinGecko data |
-| `screenshots/03-blitz-round.png` | same | a live 60-second round |
-| `screenshots/04-settlement.png` | same | settlement scroll, payout confirmed on Devnet |
-| `screenshots/05-bounties.png` | same | bounty board with .skr names |
+| `screenshots/01-arcade.png` | 1080 × 1920 (9:16) | Blind Chart Arcade: the next candle under fog, the fuse, the ticket counter |
+| `screenshots/02-blitz-poster.png` | same | Blitz wanted poster with CoinGecko data; a call costs one ticket |
+| `screenshots/03-tickets.png` | same | the ticket sheet: stack, price per ticket, cash out |
+| `screenshots/04-blitz-round.png` | same | a live 30-second round on the price line (practice round, DEMO badge) |
+| `screenshots/05-settlement.png` | same | settlement scroll of that practice round |
+| `screenshots/06-bounties.png` | same | bounty board |
 
 The icon and banner are generated: `python3 apps/mobile/art-src/gen_store_banner.py`.
-The screenshots were taken on an emulator at 1080 × 1920 against a local server. The board in
-`05-bounties.png` shows sample players (addresses starting `DemoS…`), not real accounts.
+The screenshots are generated too: `python3 apps/mobile/art-src/gen_store_screenshots.py` sets each
+1080 × 2400 emulator capture in `docs/screenshots/` (the same files the README shows) whole on a
+9:16 card under a headline; nothing on a screen is edited. The round and its settlement are a
+Practice Blitz round, which signs nothing and pays 0 SOL. Retake those two from a ticket round if the
+listing should show a payout.
