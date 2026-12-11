@@ -15,7 +15,7 @@ RugRush is a native Android crypto prediction arcade built for **Solana Mobile /
 ### Try it in two minutes (judges)
 
 1. Install the APK on an Android phone or emulator. On a Seeker, sign-in goes through Seeker Connect; anywhere else install any Mobile Wallet Adapter wallet set to **Devnet** (on an emulator, the Solana Mobile *Fake Wallet*).
-2. **Arcade needs nothing:** open the app and call candle 31. No wallet, no SOL.
+2. **The Arcade demo needs nothing:** a first launch opens on a four-page introduction (Crew → *How to play* shows it again), then the Arcade plays a how-to-play loop on its own chart. Press *PLAY DEMO* and call candle 31. No wallet, no SOL, no points. Signed in, press *PLAY*: the run scores points and rides on one ticket (the same tickets as Blitz), which is lost only when the run is.
 3. **Blitz runs on tickets (0.0025 Devnet SOL each):** tap *Crew*, connect, and copy your address into <https://faucet.solana.com>. Open *Blitz*, tap the ticket counter (🎟) in the header and buy a stack: that purchase is the only wallet approval. Then pick a 5s, 15s or 30s round and swipe posters; every call spends one ticket and never opens the wallet. A win pays 0.00475 SOL to your wallet when the round ends, a flat price returns the ticket, and unspent tickets cash out at full price from the same sheet.
 
 ### Built during Long Tail
@@ -82,7 +82,8 @@ RugRush is an anime pirate crypto prediction arcade built for **Solana Mobile / 
 - Study **30 anonymized OHLCV candles** (`1m` or `15m`) with the token name, real prices, and timestamps stripped server-side so charts cannot be looked up.
 - Beat the **10-second** compass timer to predict whether hidden **Candle 31** closes **PUMP** (above Candle 30) or **DUMP** (below Candle 30). Candle 31 never leaves the server until your guess is locked in.
 - Watch the wanted-poster identity & `%` delta reveal (`+50 × multiplier` points per correct call).
-- Play **signed-in** (live credit) or **as a guest**: guest rounds share a server-issued session, and one MWA wallet signature later credits the entire session in order so winning rounds cannot be cherry-picked.
+- **Signed in, a run rides on one ticket** (the tickets Blitz uses). Before a run the chart plays a how-to-play loop (a swipe each way, a right call, a wrong one and a burnt fuse) and nothing is dealt until you press *PLAY*; with no ticket, *PLAY* opens the ticket sheet; the ticket stays yours while your calls are right and is taken when the run is lost: a wrong call, a burnt fuse, or a chart left unanswered (leaving the tab or closing the app counts). The Arcade pays points, never SOL.
+- **As a guest the charts are practice:** free, never scored, and never credited later.
 
 ### Grand Line Bounty Board (`LeaderboardScreen`)
 - Tracks the **Top 50** captains ranked by total bounty points, win/loss records, best streaks, a pinned personal rank card, and **Seeker SGT `2X`** perk badges.
@@ -330,7 +331,7 @@ adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 
 Verify end-to-end on device:
 1. **Connect tab (`Crew`)**: Connect Wallet via MWA SIWS, toggle **Devnet SGT Debug Override**, check the Devnet balance, and fund the wallet through **Open Solana Faucet** if it is empty.
-2. **Arcade tab (`Arcade`)**: Predict Candle 31 within the 10-second timer, verify the wanted-poster identity & `%` delta reveal, and test MWA-signed leaderboard reconciliation for guest rounds.
+2. **Arcade tab (`Arcade`)**: Predict Candle 31 within the 10-second timer, verify the wanted-poster identity & `%` delta reveal. Signed in, press **PLAY** and check the 🎟 counter: a right call keeps it, a wrong call, a burnt fuse or leaving the tab mid-chart takes one, and at 0 **PLAY** opens the ticket sheet.
 3. **Blitz tab (`Blitz`)**: Tap the 🎟 counter, pick a quantity and buy tickets: the single `N × 0.0025 SOL` + SPL Memo Devnet transaction (in Fake Wallet: **Authorize**, then **Send transaction to cluster**). Open the **Spyglass X-Ray** drawer, test shake-to-skip, then swipe **PUMP** / **DUMP**: the round starts with no wallet prompt and the counter drops by one. Observe 3s sparkline updates + final-5s heartbeat haptics, and verify settlement (`0.00475 SOL` win ending in *Payout confirmed on Devnet*, ticket returned on a tie, ticket spent on a miss). Finish with **Cash out** in the ticket sheet and check the refund arrives in the wallet.
 4. **Bounties tab (`Bounties`)**: Confirm Top-50 ranking, Seeker `SGT 2X` badge, and pinned caller rank card.
 
@@ -343,7 +344,7 @@ Fake Wallet notes:
 ## Known Limitations
 
 - **Not deployed.** `wrangler.toml` still carries placeholder D1 / KV ids; everything above is verified against local `wrangler dev` and Solana Devnet only.
-- **Arcade is not bot-proof.** Guessing is rate-limited (60 rounds per 10 minutes) and deadline-bound, but a script can still play it. A guest may also abandon a bad session and start a new one; only whole sessions can be credited, and submissions have a 10-minute cooldown per wallet.
+- **Arcade is not bot-proof.** Guessing is rate-limited (60 rounds per 10 minutes) and deadline-bound, but a script can still play it. That is why a scored run costs a ticket when it is lost but pays points only, never SOL: the charts are past data. Guest rounds are practice and never score.
 - **Streak is shared** between Blitz and Arcade by design.
 - **Push notifications** need Firebase credentials (`google-services.json`); without them registration is skipped and the rest of the app is unaffected.
 - **Seeker Connect has not run on a physical Seeker.** The path is covered by unit tests and the native module builds, but the only devices used so far were emulators, where the app correctly falls back to Mobile Wallet Adapter.

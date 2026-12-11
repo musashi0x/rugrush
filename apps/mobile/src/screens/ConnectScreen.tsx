@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import anchorArt from '../../assets/art/icon-anchor.png';
+import arcadeArt from '../../assets/art/icon-arcade.png';
 import blitzArt from '../../assets/art/icon-blitz.png';
 import coinArt from '../../assets/art/icon-coin.png';
 import hatArt from '../../assets/art/icon-crew.png';
@@ -44,9 +45,17 @@ import { ENV } from '../config/env';
 
 export interface ConnectScreenProps {
   auth?: UseMwaAuthReturn;
+  /** Opens the onboarding again. Without it the row is not offered. */
+  onShowHowToPlay?: () => void;
 }
 
-function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
+function ConnectScreenContent({
+  auth,
+  onShowHowToPlay,
+}: {
+  auth: UseMwaAuthReturn;
+  onShowHowToPlay?: () => void;
+}) {
   const {
     user,
     walletAddress,
@@ -440,6 +449,14 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
               }
             />
           ) : null}
+          {onShowHowToPlay ? (
+            <SettingRow
+              icon={arcadeArt}
+              title="How to play"
+              onPress={onShowHowToPlay}
+              accessibilityRole="button"
+            />
+          ) : null}
           <SettingRow
             icon={coinArt}
             title="Get Devnet SOL"
@@ -673,7 +690,7 @@ export function ConnectScreen(props: ConnectScreenProps) {
   const resolvedAuth = props.auth ?? contextAuth;
 
   if (resolvedAuth) {
-    return <ConnectScreenContent auth={resolvedAuth} />;
+    return <ConnectScreenContent auth={resolvedAuth} onShowHowToPlay={props.onShowHowToPlay} />;
   }
 
   return <ConnectScreenStandalone />;

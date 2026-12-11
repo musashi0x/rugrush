@@ -19,14 +19,17 @@ import { IntroScene } from './components/IntroScene';
 import { TabBar, type TabSpec } from './components/TabBar';
 import { Tiled } from './components/art/Tiled';
 import { TideTransition } from './components/art/TideTransition';
+import { WaveWipe } from './components/art/WaveWipe';
 import { MwaAuthProvider, useMwaAuthContext } from './hooks/useMwaAuth';
 import { useAppMusic } from './hooks/useMusic';
+import { useOnboarding } from './hooks/useOnboarding';
 import { ArcadeScreen } from './screens/ArcadeScreen';
 import { BlitzScreen } from './screens/BlitzScreen';
 import { stageFor, type AppTab } from './navigation/stage';
 import { ConnectScreen } from './screens/ConnectScreen';
 import { LeaderboardScreen } from './screens/LeaderboardScreen';
 import { LoginScreen } from './screens/LoginScreen';
+import { OnboardingScreen } from './screens/OnboardingScreen';
 import { pirateTheme } from './theme/pirateTheme';
 
 export type { AppTab };
@@ -48,7 +51,7 @@ const FONTS = {
   'BarlowCondensed-SemiBold': barlowCondensedSemiBold,
 };
 
-function AppShell() {
+function AppShell({ onShowHowToPlay }: { onShowHowToPlay: () => void }) {
   // `selectedTab` is what the dock highlights the instant it is tapped; `activeTab` is the
   // screen actually mounted, which changes while the wave covers the stage.
   const [selectedTab, setSelectedTab] = useState<AppTab>('arcade');
@@ -101,7 +104,7 @@ function AppShell() {
           ) : stage === 'leaderboard' ? (
             <LeaderboardScreen auth={auth} onNavigateToConnect={goToConnect} />
           ) : (
-            <ConnectScreen auth={auth} />
+            <ConnectScreen auth={auth} onShowHowToPlay={onShowHowToPlay} />
           )}
         </TideTransition>
       </View>
@@ -134,6 +137,9 @@ function AppShell() {
  * The app behind its opening sequence. The saved session is restored while the intro plays;
  * the screens are mounted only when the intro hands off, so a blind-chart round does not start
  * counting down behind it.
+ *
+ * A device that has not been through the onboarding gets that in place of the app, and the app
+ * once it is done; a wave covers the change in both directions (Crew can ask for it again).
  */
 function Stage() {
   const { isRestoring } = useMwaAuthContext();
@@ -142,11 +148,35 @@ function Stage() {
   const mountApp = useCallback(() => setAppMounted(true), []);
   const endIntro = useCallback(() => setIntroDone(true), []);
 
+  const { status: onboardingStatus, finish, replay } = useOnboarding();
+  const [swap, setSwap] = useState<{ seq: number; to: 'app' | 'onboarding' }>({
+    seq: 0,
+    to: 'app',
+  });
+  const enterApp = useCallback(() => setSwap((s) => ({ seq: s.seq + 1, to: 'app' })), []);
+  const showHowToPlay = useCallback(
+    () => setSwap((s) => ({ seq: s.seq + 1, to: 'onboarding' })),
+    [],
+  );
+  const applySwap = useCallback(
+    () => (swap.to === 'app' ? finish() : replay()),
+    [finish, replay, swap.to],
+  );
+
   return (
     <View style={styles.gestureRoot}>
-      {appMounted ? <AppShell /> : null}
+      {!appMounted ? null : onboardingStatus === 'show' ? (
+        <OnboardingScreen onDone={enterApp} />
+      ) : (
+        <AppShell onShowHowToPlay={showHowToPlay} />
+      )}
+      <WaveWipe trigger={swap.seq} onCovered={applySwap} />
       {introDone ? null : (
-        <IntroScene ready={!isRestoring} onHandOff={mountApp} onDone={endIntro} />
+        <IntroScene
+          ready={!isRestoring && onboardingStatus !== 'loading'}
+          onHandOff={mountApp}
+          onDone={endIntro}
+        />
       )}
     </View>
   );
