@@ -22,7 +22,7 @@ import { ART_WANTED } from '../components/art/assets';
 import { Sprite } from '../components/art/Sprite';
 import { ChunkyButton, GhostButton } from '../components/ui/Buttons';
 import { ScreenHeader } from '../components/ui/Hud';
-import { CheckIcon, EditIcon, ShareIcon } from '../components/ui/PirateIcons';
+import { CheckIcon, CopyIcon, EditIcon, ShareIcon } from '../components/ui/PirateIcons';
 import {
   IS_DEV_BUILD,
   useMwaAuth,
@@ -31,6 +31,7 @@ import {
 } from '../hooks/useMwaAuth';
 import { loadPendingWager } from '../services/blitzSession';
 import { maxAffordableTickets } from '../services/blitzTickets';
+import { copyText } from '../services/clipboard';
 import { FAUCET_URL } from '../services/errors';
 import { formatCaptainShareText, shareWantedPoster } from '../services/posterShare';
 import { playSmallButtonTap } from '../services/arcadeSfx';
@@ -91,6 +92,22 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [shareStatus, setShareStatus] = useState<string | null>(null);
+  const [addressCopied, setAddressCopied] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    },
+    [],
+  );
+
+  const copyAddress = useCallback(() => {
+    if (!walletAddress || !copyText(walletAddress)) return;
+    setAddressCopied(true);
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = setTimeout(() => setAddressCopied(false), 1600);
+  }, [walletAddress]);
 
   // Balance can change outside the app (faucet, payouts): re-read it whenever this tab opens
   useEffect(() => {
@@ -190,16 +207,20 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                 <Text style={styles.posterWallet} numberOfLines={1} adjustsFontSizeToFit>
                   {identity.displayName}
                 </Text>
-                {/* Selectable so it can be long-pressed and copied into the faucet */}
-                <Text
-                  style={styles.posterAddress}
-                  selectable
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
+                {/* One tap copies it, ready to paste into the faucet */}
+                <Pressable
+                  onPressIn={playSmallButtonTap}
+                  onPress={copyAddress}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={addressCopied ? 'Wallet address copied' : 'Copy wallet address'}
+                  style={styles.posterAddressRow}
                 >
-                  {walletAddress}
-                </Text>
-                <Text style={styles.posterCopyHint}>HOLD TO COPY</Text>
+                  <Text style={styles.posterAddress} numberOfLines={1} adjustsFontSizeToFit>
+                    {walletAddress}
+                  </Text>
+                  {addressCopied ? <CheckIcon size={24} /> : <CopyIcon size={24} />}
+                </Pressable>
 
                 <View style={styles.posterRule} />
 
@@ -736,21 +757,18 @@ const styles = StyleSheet.create({
     color: colors.sepiaInk,
     marginRight: 64,
   },
+  posterAddressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
   posterAddress: {
     ...type.mono,
+    flexShrink: 1,
     fontSize: 13,
     lineHeight: 17,
     color: colors.sepiaMuted,
-    marginTop: 4,
-  },
-  posterCopyHint: {
-    fontFamily: fonts.hud,
-    fontSize: 9.5,
-    lineHeight: 12,
-    letterSpacing: 0.9,
-    color: colors.sepiaMuted,
-    opacity: 0.72,
-    marginTop: 2,
   },
   lowSolPill: {
     marginTop: 8,

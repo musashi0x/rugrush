@@ -256,6 +256,49 @@ export function EditIcon({ size = 28 }: IconProps) {
 }
 
 /**
+ * Two overlapping parchment sheets (Copy the wallet address).
+ */
+export function CopyIcon({ size = 26 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 36 36" fill="none">
+      {/* The sheet behind */}
+      <Rect
+        x={12}
+        y={4}
+        width={19}
+        height={23}
+        rx={3.5}
+        fill={colors.parchmentDeep}
+        stroke={INK}
+        strokeWidth={2.5}
+      />
+      {/* The copy in front */}
+      <Rect
+        x={5}
+        y={10}
+        width={19}
+        height={23}
+        rx={3.5}
+        fill={colors.ivory}
+        stroke={INK}
+        strokeWidth={2.5}
+      />
+      <Line x1="10" y1="17.5" x2="19" y2="17.5" stroke={INK} strokeWidth={2.2} strokeLinecap="round" />
+      <Line x1="10" y1="22.5" x2="19" y2="22.5" stroke={INK} strokeWidth={2.2} strokeLinecap="round" />
+      <Line
+        x1="10"
+        y1="27.5"
+        x2="15"
+        y2="27.5"
+        stroke={colors.strawHatRed}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+/**
  * Cel-shaded emerald pirate wax seal with bold checkmark (Shared / Copied confirmation).
  */
 export function CheckIcon({ size = 32 }: IconProps) {
