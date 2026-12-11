@@ -2,65 +2,35 @@
 
 ## Purpose
 
-Delivers Mode A (Live 60s Blitz), a real-time 60-second Solana Devnet binary prediction loop with trending DEX pool cards, MWA-signed 0.05 SOL wagers with SPL Memo, live sparkline tracking, and automated Devnet Vault settlement.
+Delivers Mode A (Live Blitz), a real-time 5s / 15s / 30s Solana Devnet binary prediction loop powered by CoinGecko on-chain data, shared 0.0025 SOL Devnet tickets (one wallet approval per stack), automated Durable Object Vault settlement, GeckoTerminal chart verification, and Solscan explorer links.
 
 ## ADDED Requirements
 
 ### Requirement: Trending pool swipe deck with safety indicators
-The Blitz screen SHALL render an interactive deck of trending Solana DEX pool cards displaying USD liquidity, 5-minute buy/sell transaction counts, top-10 holder concentration percentage, and Mint Authority Revoked / Freeze Authority Revoked safety indicators.
+The Blitz screen SHALL render an interactive deck of trending Solana DEX pool cards displaying USD liquidity, 5-minute buy/sell transaction counts, top-10 holder concentration percentage, and Mint Authority Revoked / Freeze Authority Revoked safety indicators, plus an on-demand Spyglass X-Ray security drawer for connected wallets.
 
 #### Scenario: User views a Blitz pool card
 - **WHEN** the Blitz screen loads `/api/blitz/feed`
 - **THEN** each card displays the token symbol, name, price, 5m price change, USD liquidity, 5m buy/sell ratio, top-10 holder concentration, and mint/freeze authority revoked badges
 
-#### Scenario: User expands X-Ray security analysis with SGT perk
-- **WHEN** an SGT-verified user triggers the complimentary session X-Ray analysis on a pool card
-- **THEN** the client displays the expanded token security breakdown without consuming additional wager balance and marks the session's complimentary X-Ray as used
+### Requirement: Shared ticket stack purchase, restoration, and cash-out
+Players SHALL purchase 1–1000 shared tickets (`0.0025 SOL` / `2_500_000` lamports each) in one Solana Devnet transaction carrying SPL Memo `blitz-tickets:<N>` to `VAULT_PUBLIC_KEY` and register it idempotently via `POST /api/blitz/tickets/purchase`.
+- Unspent tickets SHALL cash out at full price in one Vault transfer via `POST /api/blitz/tickets/refund` (memo `blitz-refund:<refund_id>`), blocked with `409 arcade_in_progress` while a scored Arcade chart is on the clock.
+- Pending purchases, in-flight refunds, and confirmed refunds with a transaction signature SHALL expose tappable Solscan transaction links (`?cluster=devnet` on Devnet).
 
-### Requirement: On-chain 0.05 SOL Devnet wager submission via MWA
-Swiping right (PUMP) or left (DUMP) across the activation threshold SHALL construct a Solana Devnet transaction containing a `50_000_000` lamport (0.05 SOL) transfer from the user's wallet to `VAULT_PUBLIC_KEY` and an SPL Memo instruction (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) with UTF-8 data `blitz:<token_address>:<direction>`, sign and send it via MWA, and submit the resulting `bet_tx_sig` to `POST /api/blitz/bet`.
+### Requirement: Ticket-backed Blitz call with Arcade clock lock
+Swiping right (`PUMP`) or left (`DUMP`) on a selected duration (`5s`, `15s`, or `30s`) SHALL submit a ticket bet (`use_ticket: true`, idempotent `client_bet_id`) to `POST /api/blitz/bet` with no wallet prompt.
+- Before checking or debiting `users.blitz_tickets`, the backend SHALL settle any expired Arcade runs (`settleAbandonedRuns`) and atomically reject the bet with HTTP `409` (`code: 'arcade_in_progress'`) if the wallet has a scored Arcade chart currently on the clock, or `402` (`code: 'no_tickets'`) if balance is 0.
+- Legacy signed `0.05 SOL` wagers (`bet_tx_sig` with memo `blitz:<token_address>:<direction>`) SHALL remain supported for backward compatibility.
 
-#### Scenario: User swipes PUMP and signs wager in MWA
-- **WHEN** an authenticated user swipes right on a token card and approves the transaction in the wallet
-- **THEN** the client submits `token_address`, `token_symbol`, `direction: "PUMP"`, and `bet_tx_sig` to `POST /api/blitz/bet`
+#### Scenario: Blitz ticket bet blocked while scored Arcade chart is live
+- **WHEN** a signed-in wallet with a live scored Arcade chart submits a ticket bet to `POST /api/blitz/bet`
+- **THEN** the backend returns HTTP `409` with `code: 'arcade_in_progress'` without debiting a ticket or creating a Blitz bet
 
-#### Scenario: User cancels MWA transaction signing
-- **WHEN** a user swipes a card and rejects or cancels the MWA prompt
-- **THEN** the card snaps back to the deck, no request is sent to `/api/blitz/bet`, and the user can continue browsing
-
-### Requirement: Server-side on-chain wager verification and price lock
-`POST /api/blitz/bet` (JWT-protected) SHALL verify `bet_tx_sig` on Solana Devnet RPC to confirm sender ownership, `VAULT_PUBLIC_KEY` recipient, `50_000_000` lamports transferred, `blitz:<token_address>:<direction>` SPL Memo, and transaction uniqueness. Once verified, it SHALL lock `entry_price` from CoinGecko, store an `ACTIVE` 60-second bet, and return HTTP `201` with `bet_id`, `entry_price`, `expires_at`, and `seeker_multiplier`.
-
-#### Scenario: Valid Devnet wager transaction locks entry price
-- **WHEN** `POST /api/blitz/bet` receives a confirmed Devnet transaction matching sender, Vault recipient, 0.05 SOL amount, and memo
-- **THEN** the backend inserts the bet in D1 with status `ACTIVE`, `expires_at = created_at + 60000`, and returns HTTP `201` with `bet_id`, `entry_price`, `expires_at`, and `seeker_multiplier`
-
-#### Scenario: Duplicate or forged transaction signature rejected
-- **WHEN** `POST /api/blitz/bet` receives a `bet_tx_sig` that was already used, failed on-chain, transferred less than `50_000_000` lamports, targeted a different recipient, or carried a mismatched memo
-- **THEN** the backend rejects the request with HTTP `400` or `409` and does not create an active bet
-
-### Requirement: Live 60-second countdown and sparkline polling
-While a Blitz bet is `ACTIVE`, the client SHALL display a 60-second countdown overlay, poll `GET /api/blitz/price/:address` every 3 seconds to update a live sparkline chart relative to `entry_price`, and trigger rhythmic heartbeat haptics during the final 5 seconds (`t = 55s` through `t = 60s`).
-
-#### Scenario: Active bet updates sparkline and triggers final-5s heartbeat
-- **WHEN** a bet is accepted by `/api/blitz/bet`
-- **THEN** the client polls `/api/blitz/price/:address` every 3 seconds, plots each sample on the sparkline, and activates heartbeat haptics once 5 seconds or fewer remain
-
-### Requirement: Automated Devnet Vault settlement at t = 60s
-At or after `expires_at`, `POST /api/blitz/settle/:betId` (JWT-protected, owner-verified, idempotent) SHALL fetch a live `exit_price` from CoinGecko and settle the bet: a win transfers `0.095 SOL` from the Vault, increments streak/wins, and awards `100 * seeker_multiplier` points; a loss resets streak and increments losses; a tie (`exit_price === entry_price`) refunds `0.05 SOL` and preserves streak.
-
-#### Scenario: Winning bet triggers 0.095 SOL Vault payout
-- **WHEN** `POST /api/blitz/settle/:betId` is called at or after `expires_at` for a `PUMP` bet and `exit_price > entry_price`
-- **THEN** the Vault signs and broadcasts a `0.095 SOL` Devnet transfer to the player, persists `status = 'WON'` and `payout_tx_sig`, updates streak and points, and returns HTTP `200` with the settlement summary
-
-#### Scenario: Losing bet resets streak without payout
-- **WHEN** `POST /api/blitz/settle/:betId` is called at or after `expires_at` for a `PUMP` bet and `exit_price < entry_price`
-- **THEN** the backend persists `status = 'LOST'`, resets `current_streak` to `0`, executes no Vault transfer, and returns HTTP `200` with `payout_tx_sig: null`
-
-#### Scenario: Tied price refunds 0.05 SOL and preserves streak
-- **WHEN** `POST /api/blitz/settle/:betId` is called at or after `expires_at` and `exit_price === entry_price`
-- **THEN** the Vault refunds `0.05 SOL` to the player, persists `status = 'TIE'` and `payout_tx_sig`, leaves `current_streak` unchanged, and returns HTTP `200`
-
-#### Scenario: Early or duplicate settlement call
-- **WHEN** `POST /api/blitz/settle/:betId` is called before `expires_at`
-- **THEN** the backend returns HTTP `409` indicating the round has not expired; and if called again after settlement has already completed, it returns the previously settled record without issuing a second Vault transfer
+### Requirement: Live countdown, sparkline polling, and automated Devnet Vault settlement
+While a Blitz bet is `ACTIVE`, the client SHALL display a server-synced countdown, poll `GET /api/blitz/price/:address` every 3 seconds, and trigger final-5s heartbeat haptics.
+- At `expires_at`, the `BetSettler` Durable Object alarm (with cron fallback) and `POST /api/blitz/settle/:betId` SHALL settle idempotently against live CoinGecko spot price:
+  - **WIN (ticket bet):** Vault signs and persists a `0.00475 SOL` (`4_750_000` lamports, memo `blitz-win:<bet_id>`) payout before broadcast, increments streak/wins, and awards points (with `1.5×` Rug Hunter bonus on flagged `DUMP` calls and `2×` Seeker SGT multiplier).
+  - **TIE (ticket bet):** returns 1 ticket to `users.blitz_tickets` with no on-chain transfer and preserves streak.
+  - **LOSS:** spends the ticket, resets `current_streak` to `0`, and increments losses.
+- The settlement scroll SHALL show GeckoTerminal verification links and a tappable Solscan link whenever `payout_tx_sig` is present.
