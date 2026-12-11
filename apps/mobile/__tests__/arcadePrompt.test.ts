@@ -17,4 +17,10 @@ describe('arcadePrompt', () => {
       expect(arcadePrompt(hits, false)).not.toMatch(/Candle \d/);
     }
   });
+
+  it('aligns the round number with a resumed active streak', () => {
+    expect(arcadePrompt(0, false, false, 4)).toBe('Round 5 · Next candle: higher or lower?');
+    expect(arcadePrompt(1, true, false, 5)).toBe('Round 5 · Next candle: higher or lower?');
+    expect(arcadePrompt(0, false, true, 3)).toBe('Demo 4 · Next candle: higher or lower?');
+  });
 });

@@ -376,6 +376,12 @@ describe('Arcade reveal delta, Blitz & Leaderboard helpers', () => {
     expect(dumpSummary.pctChange).toBe(-7.5);
     expect(dumpSummary.formattedPct).toBe('-7.50%');
     expect(dumpSummary.isPositiveMove).toBe(false);
+
+    // Sub-0.00005% negative moves must remain strictly negative so Candle 31 renders crimson
+    const tinyDump = computeArcadeRevealSummary(1.0, 0.9999997, 0);
+    expect(tinyDump.pctChange).toBeLessThan(0);
+    expect(tinyDump.isPositiveMove).toBe(false);
+    expect(tinyDump.formattedPct).toBe('-<0.0001%');
   });
 
   it('formats Blitz metrics and truncates Leaderboard wallet addresses', () => {

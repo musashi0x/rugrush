@@ -1,4 +1,5 @@
 import type { Bindings, Direction, TicketRefundRow } from '../types';
+import { ARCADE_ON_THE_CLOCK_SQL, hasChartOnTheClock } from './arcadeRuns';
 import {
   TICKET_LAMPORTS,
   broadcastVaultTransfer,
@@ -86,13 +87,14 @@ export interface TicketBetInput {
 
 /**
  * Creates the bet and takes its ticket in one transaction. The bet row is only inserted when
- * the wallet holds a ticket and has no live ticket round; the debit only happens when that
- * row exists. So a ticket is never taken without a bet, and never spent twice.
+ * the wallet holds a ticket, has no live ticket round, and has no scored Arcade chart on the
+ * clock; the debit only happens when that row exists. So a ticket is never taken without a bet,
+ * and never spent twice.
  */
 export async function placeTicketBet(
   env: Bindings,
   bet: TicketBetInput
-): Promise<'placed' | 'no_tickets' | 'round_in_progress' | 'duplicate'> {
+): Promise<'placed' | 'no_tickets' | 'round_in_progress' | 'arcade_in_progress' | 'duplicate'> {
   let inserted = 0;
   try {
     const [insertRes] = await env.DB.batch([
@@ -104,7 +106,11 @@ export async function placeTicketBet(
          )
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?, ?, ?
          WHERE (SELECT blitz_tickets FROM users WHERE wallet_address = ?) >= 1
-           AND NOT EXISTS (${LIVE_TICKET_ROUND})`
+           AND NOT EXISTS (${LIVE_TICKET_ROUND})
+           AND NOT EXISTS (
+             SELECT 1 FROM arcade_rounds
+             WHERE wallet_address = ? AND ${ARCADE_ON_THE_CLOCK_SQL}
+           )`
       ).bind(
         bet.betId,
         bet.walletAddress,
@@ -120,7 +126,8 @@ export async function placeTicketBet(
         bet.rugHunterBonus ? 1 : 0,
         bet.walletAddress,
         bet.walletAddress,
-        bet.createdAt
+        bet.createdAt,
+        bet.walletAddress
       ),
       env.DB.prepare(
         `UPDATE users SET blitz_tickets = blitz_tickets - 1, updated_at = ?
@@ -135,9 +142,9 @@ export async function placeTicketBet(
     throw err;
   }
   if (inserted === 1) return 'placed';
-  return (await hasLiveTicketRound(env, bet.walletAddress, bet.createdAt))
-    ? 'round_in_progress'
-    : 'no_tickets';
+  if (await hasLiveTicketRound(env, bet.walletAddress, bet.createdAt)) return 'round_in_progress';
+  if (await hasChartOnTheClock(env.DB, bet.walletAddress)) return 'arcade_in_progress';
+  return 'no_tickets';
 }
 
 export async function hasLiveTicketRound(

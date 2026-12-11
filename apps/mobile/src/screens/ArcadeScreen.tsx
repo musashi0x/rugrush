@@ -80,6 +80,8 @@ import { DEMO_TIMING, demoCaption, demoVerdict } from '../utils/arcadeDemo';
 import {
   arcadeGate,
   isNoTicketsError,
+  isPrefetchExpiredError,
+  isPrefetchFresh,
   nextRunAction,
   ticketBadge,
 } from '../utils/arcadeTickets';
@@ -124,8 +126,10 @@ export function computeArcadeRevealSummary(
       : entryClosePrice > 0
         ? ((nextClosePrice - entryClosePrice) / entryClosePrice) * 100
         : 0;
+  const roundedPct = Number(pct.toFixed(4));
   return {
-    pctChange: Number(pct.toFixed(4)),
+    // Keep clean 4-decimal rounding for normal moves, but never round a real move down to 0
+    pctChange: roundedPct !== 0 || nextClosePrice === entryClosePrice ? roundedPct : pct,
     // Never "0.00%" for a candle that moved: tiny moves get more decimals
     formattedPct: formatMovePct(pct),
     isPositiveMove: nextClosePrice >= entryClosePrice,
@@ -137,11 +141,14 @@ export function computeArcadeRevealSummary(
 export interface ArcadeScreenProps {
   auth?: UseMwaAuthReturn;
   onNavigateToConnect?: () => void;
+  /** True while a scored (ticketed) chart is loading or on the clock. */
+  onLiveScoredChange?: (live: boolean) => void;
 }
 
 interface FloatingPointsPop {
   seq: number;
   points: number;
+  practice: boolean;
   snapCall: boolean;
   multiplier: number;
   accentColor: string;
@@ -163,9 +170,11 @@ interface RunStats {
 function ArcadeScreenContent({
   auth,
   onNavigateToConnect,
+  onLiveScoredChange,
 }: {
   auth: UseMwaAuthReturn;
   onNavigateToConnect?: () => void;
+  onLiveScoredChange?: (live: boolean) => void;
 }) {
   const {
     user,
@@ -209,7 +218,6 @@ function ArcadeScreenContent({
 
   // Session progress and run summary
   const [sessionStreak, setSessionStreak] = useState(0);
-  const [sessionPoints, setSessionPoints] = useState(0);
   const [runStats, setRunStats] = useState<RunStats>({ wins: 0, points: 0, peakStreak: 0 });
   const [lastCompletedRun, setLastCompletedRun] = useState<RunStats>({
     wins: 0,
@@ -239,8 +247,11 @@ function ArcadeScreenContent({
   const roundRef = useRef<ArcadeRoundResponse | null>(null);
   const prefetchedRoundRef = useRef<ArcadeRoundResponse | null>(null);
   const prefetchPromiseRef = useRef<Promise<ArcadeRoundResponse | null> | null>(null);
-  /** Resolves to whether the server started the clock of the chart on stage. */
-  const startRoundPromiseRef = useRef<Promise<boolean> | null>(null);
+  /** Resolves to the outcome of starting the clock of a prefetched chart on stage. */
+  const startRoundPromiseRef = useRef<
+    Promise<'ok' | 'prefetch_expired' | 'no_tickets' | 'failed'> | null
+  >(null);
+  const fetchFreshRoundRef = useRef<() => Promise<void>>(async () => {});
   const mountedRef = useRef(true);
   /** The profile as last rendered, for callbacks that must not re-run when it changes. */
   const userRef = useRef(user);
@@ -454,15 +465,23 @@ function ArcadeScreenContent({
       // Nothing may cover a chart whose fuse is burning
       setTicketSheetOpen(false);
       if (typeof nextRound.tickets === 'number') setTickets(nextRound.tickets);
-      // A run lost while the player was away (a chart left unanswered) reset the streak
-      const profile = userRef.current;
-      if (
-        nextRound.practice === false &&
-        profile &&
-        typeof nextRound.active_streak === 'number' &&
-        nextRound.active_streak !== profile.current_streak
-      ) {
-        void refreshProfile({ ...profile, current_streak: nextRound.active_streak });
+      // Sync resumed streak from the server for both signed-in and guest runs
+      const serverStreak =
+        typeof nextRound.active_streak === 'number' && nextRound.active_streak >= 0
+          ? nextRound.active_streak
+          : null;
+      if (nextRound.practice === false) {
+        const profile = userRef.current;
+        if (profile && serverStreak !== null && serverStreak !== profile.current_streak) {
+          void refreshProfile({ ...profile, current_streak: serverStreak });
+        }
+      } else if (serverStreak !== null) {
+        setSessionStreak(serverStreak);
+      }
+      if (serverStreak !== null && serverStreak > 0) {
+        setRunStats((prev) =>
+          serverStreak > prev.peakStreak ? { ...prev, peakStreak: serverStreak } : prev,
+        );
       }
 
       const guessSeconds = nextRound.guess_seconds ?? ARCADE_ROUND_SECONDS;
@@ -495,16 +514,39 @@ function ArcadeScreenContent({
       setPhase('PLAYING');
 
       if (opts.isPrefetched) {
+        const roundId = nextRound.round_id;
         startRoundPromiseRef.current = apiClient
-          .startArcadeRound(nextRound.round_id)
-          .then(() => true)
-          .catch(() => false);
+          .startArcadeRound(roundId)
+          .then(() => 'ok' as const)
+          .catch((err) => {
+            if (isNoTicketsError(err)) {
+              if (mountedRef.current && roundRef.current?.round_id === roundId) {
+                setTickets(0);
+                enterGate();
+              }
+              return 'no_tickets' as const;
+            }
+            if (isPrefetchExpiredError(err)) {
+              if (
+                mountedRef.current &&
+                roundRef.current?.round_id === roundId &&
+                phaseRef.current === 'PLAYING'
+              ) {
+                phaseRef.current = 'LOADING';
+                setPhase('LOADING');
+                void fetchFreshRoundRef.current();
+              }
+              return 'prefetch_expired' as const;
+            }
+            return 'failed' as const;
+          });
       } else {
         startRoundPromiseRef.current = null;
       }
     },
     [
       clearPendingTimers,
+      enterGate,
       refreshProfile,
       rememberGuestSession,
       setTickets,
@@ -539,6 +581,14 @@ function ArcadeScreenContent({
         // A scored chart arrives with its clock stopped. Start it before showing the chart: the
         // server refuses when the ticket is gone or the last chart is still burning.
         const started = await apiClient.startArcadeRound(dealt.round_id);
+        if (!mountedRef.current) {
+          // The player left while /start was in flight: close the clock now so the balance is
+          // already accurate on the next screen instead of dropping later.
+          void apiClient.timeoutArcadeRound(dealt.round_id).catch(() => {});
+          const profile = userRef.current;
+          if (profile) void refreshProfile({ ...profile, current_streak: 0 });
+          return;
+        }
         activateRound(
           { ...dealt, deadline_at: started.deadline_at, server_time: started.server_time },
           { isPrefetched: false },
@@ -547,6 +597,7 @@ function ArcadeScreenContent({
       }
       activateRound(dealt, { isPrefetched: dealt.prefetched === true });
     } catch (err) {
+      if (!mountedRef.current) return;
       // The last ticket went somewhere else (a Blitz call, a cash-out, a chart left unanswered)
       if (isNoTicketsError(err)) {
         setTickets(0);
@@ -558,7 +609,11 @@ function ArcadeScreenContent({
       setPhase('ERROR');
       setModalOpen(true);
     }
-  }, [activateRound, enterGate, isConnected, setTickets]);
+  }, [activateRound, enterGate, isConnected, refreshProfile, setTickets]);
+
+  useEffect(() => {
+    fetchFreshRoundRef.current = fetchFreshRound;
+  }, [fetchFreshRound]);
 
   const startNewRun = useCallback(() => {
     // One deal per press: a second chart on its way would be a second clock
@@ -591,7 +646,7 @@ function ArcadeScreenContent({
       prefetchPromiseRef.current = null;
       if (!mountedRef.current) return;
 
-      if (ready) {
+      if (ready && isPrefetchFresh(ready, serverNow())) {
         activateRound(ready, { isPrefetched: true });
       } else {
         setPhase('LOADING');
@@ -624,6 +679,13 @@ function ArcadeScreenContent({
     };
   }, [isConnected]);
   useEffect(() => clearPendingTimers, [clearPendingTimers]);
+
+  const isLiveScored =
+    isConnected && (phase === 'LOADING' || (phase === 'PLAYING' && round?.practice === false));
+  useEffect(() => {
+    onLiveScoredChange?.(isLiveScored);
+  }, [isLiveScored, onLiveScoredChange]);
+  useEffect(() => () => onLiveScoredChange?.(false), [onLiveScoredChange]);
 
   // Leaving the Arcade with a scored chart still up is losing it. Tell the server now, so the
   // ticket count is already right on the next screen instead of dropping at the next deal.
@@ -818,6 +880,7 @@ function ArcadeScreenContent({
       }
       triggerFloatingPop({
         points: res.points_awarded,
+        practice: !res.credited,
         snapCall: Boolean(res.snap_call),
         multiplier: res.streak_multiplier ?? prevTier.multiplier,
         accentColor: nextTier.isFever ? nextTier.accentColor : colors.seaDevilEmerald,
@@ -887,10 +950,21 @@ function ArcadeScreenContent({
 
       try {
         if (startRoundPromiseRef.current) {
-          const started = await startRoundPromiseRef.current;
+          const startOutcome = await startRoundPromiseRef.current;
           startRoundPromiseRef.current = null;
+          if (startOutcome === 'no_tickets') {
+            setTickets(0);
+            enterGate();
+            return;
+          }
+          if (startOutcome === 'prefetch_expired') {
+            phaseRef.current = 'LOADING';
+            setPhase('LOADING');
+            await fetchFreshRound();
+            return;
+          }
           // The first try was lost. The server takes no call on a scored chart it never started.
-          if (!started) await apiClient.startArcadeRound(round.round_id);
+          if (startOutcome === 'failed') await apiClient.startArcadeRound(round.round_id);
         }
 
         const res = await apiClient.submitArcadeGuess({
@@ -905,7 +979,6 @@ function ArcadeScreenContent({
 
         if (res.is_correct) {
           setSessionStreak(res.current_streak);
-          setSessionPoints((prev) => prev + res.points_awarded);
           prefetchNextRound();
         } else {
           setSessionStreak(0);
@@ -931,6 +1004,12 @@ function ArcadeScreenContent({
         if (isNoTicketsError(err)) {
           setTickets(0);
           enterGate();
+          return;
+        }
+        if (isPrefetchExpiredError(err)) {
+          phaseRef.current = 'LOADING';
+          setPhase('LOADING');
+          await fetchFreshRound();
           return;
         }
         if (err instanceof ApiError && err.status === 410) {
@@ -968,6 +1047,7 @@ function ArcadeScreenContent({
     [
       debugSgtEnabled,
       enterGate,
+      fetchFreshRound,
       prefetchNextRound,
       refreshProfile,
       refreshTickets,
@@ -1053,7 +1133,7 @@ function ArcadeScreenContent({
       ? realChartScale(round.candles, guessResult.entry_close_price, guessResult.chart_proof)
       : null;
 
-  const headerPoints = isConnected && user ? user.total_points : sessionPoints;
+  const headerPoints = user?.total_points ?? 0;
   const headerStreak = activeStreakDisplay;
   const inPlay = phase === 'PLAYING' || phase === 'SUBMITTING';
   const expectedPointsNow = computeExpectedPoints({
@@ -1103,9 +1183,11 @@ function ArcadeScreenContent({
     opacity: feverPulse.value,
   }));
 
-  const duelNote = `+${formatPoints(expectedPointsNow)} pts${
-    phase === 'PLAYING' && snapActive ? ' ⚡' : ''
-  }`;
+  const duelNote = isConnected
+    ? `+${formatPoints(expectedPointsNow)} pts${phase === 'PLAYING' && snapActive ? ' ⚡' : ''}`
+    : phase === 'PLAYING' && snapActive
+      ? 'Demo · ⚡ SNAP'
+      : 'Demo · Free';
 
   return (
     <View style={styles.root}>
@@ -1150,12 +1232,14 @@ function ArcadeScreenContent({
           color={overdrive.isFever ? overdrive.accentColor : colors.ivory}
           accessibilityLabel={`Streak ${headerStreak}`}
         />
-        <HudStat
-          sprite="coinSpin"
-          value={formatPoints(headerPoints)}
-          unit="pts"
-          accessibilityLabel={`${headerPoints} bounty points`}
-        />
+        {isConnected ? (
+          <HudStat
+            sprite="coinSpin"
+            value={formatPoints(headerPoints)}
+            unit="pts"
+            accessibilityLabel={`${headerPoints} bounty points`}
+          />
+        ) : null}
       </ScreenHeader>
 
       <Animated.View style={[styles.stage, stageShakeStyle]}>
@@ -1170,7 +1254,12 @@ function ArcadeScreenContent({
                     call: demoStep.call,
                     ranked: isConnected,
                   })
-                : arcadePrompt(runStats.wins, phase === 'WIN_BANNER', !isConnected)}
+                : arcadePrompt(
+                    runStats.wins,
+                    phase === 'WIN_BANNER',
+                    !isConnected,
+                    headerStreak,
+                  )}
             </Text>
           </View>
           <View style={styles.badgeRow}>
@@ -1318,11 +1407,11 @@ function ArcadeScreenContent({
 
           <Burst shot={burst} size={230} />
 
-          {/* Floating +PTS Pop */}
+          {/* Floating +PTS Pop (or DIRECT HIT! in guest demo) */}
           {floatingPop ? (
             <Animated.View pointerEvents="none" style={[styles.floatingPopWrap, popAnimStyle]}>
               <Text style={[styles.floatingPopPts, { color: floatingPop.accentColor }]}>
-                +{formatPoints(floatingPop.points)} PTS
+                {floatingPop.practice ? 'DIRECT HIT!' : `+${formatPoints(floatingPop.points)} PTS`}
               </Text>
               <View style={styles.floatingPopSubRow}>
                 {floatingPop.multiplier > 1 ? (
@@ -1396,11 +1485,13 @@ function ArcadeScreenContent({
                 <View style={styles.winBannerLeft}>
                   <View style={styles.winTitleRow}>
                     <Text style={styles.winHeadline}>DIRECT HIT!</Text>
-                    <View style={styles.winPtsPill}>
-                      <Text style={styles.winPtsText}>
-                        +{formatPoints(guessResult.points_awarded)} PTS
-                      </Text>
-                    </View>
+                    {guessResult.credited ? (
+                      <View style={styles.winPtsPill}>
+                        <Text style={styles.winPtsText}>
+                          +{formatPoints(guessResult.points_awarded)} PTS
+                        </Text>
+                      </View>
+                    ) : null}
                     {guessResult.snap_call ? (
                       <View style={styles.winSnapChip}>
                         <Text style={styles.winSnapText}>⚡ SNAP</Text>
@@ -1575,9 +1666,18 @@ function ArcadeScreenContent({
                       <Text style={styles.runStatValue}>{lastCompletedRun.peakStreak}</Text>
                     </View>
                     <View style={styles.runStatBox}>
-                      <Text style={styles.runStatLabel}>RUN POINTS</Text>
-                      <Text style={[styles.runStatValue, styles.rewardValueWin]}>
-                        +{formatPoints(lastCompletedRun.points)}
+                      <Text style={styles.runStatLabel}>
+                        {round?.practice === false ? 'RUN POINTS' : 'MODE'}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.runStatValue,
+                          round?.practice === false && styles.rewardValueWin,
+                        ]}
+                      >
+                        {round?.practice === false
+                          ? `+${formatPoints(lastCompletedRun.points)}`
+                          : 'DEMO'}
                       </Text>
                     </View>
                     <View style={styles.runStatBox}>
@@ -1601,9 +1701,18 @@ function ArcadeScreenContent({
                       <Text style={styles.runStatValue}>{lastCompletedRun.peakStreak}</Text>
                     </View>
                     <View style={styles.runStatBox}>
-                      <Text style={styles.runStatLabel}>RUN POINTS</Text>
-                      <Text style={[styles.runStatValue, styles.rewardValueWin]}>
-                        +{formatPoints(lastCompletedRun.points)}
+                      <Text style={styles.runStatLabel}>
+                        {round?.practice === false ? 'RUN POINTS' : 'MODE'}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.runStatValue,
+                          round?.practice === false && styles.rewardValueWin,
+                        ]}
+                      >
+                        {round?.practice === false
+                          ? `+${formatPoints(lastCompletedRun.points)}`
+                          : 'DEMO'}
                       </Text>
                     </View>
                     <View style={styles.runStatBox}>
@@ -1683,14 +1792,17 @@ function ArcadeScreenContent({
 
 function ArcadeScreenStandalone({
   onNavigateToConnect,
+  onLiveScoredChange,
 }: {
   onNavigateToConnect?: () => void;
+  onLiveScoredChange?: (live: boolean) => void;
 }) {
   const standaloneAuth = useMwaAuth();
   return (
     <ArcadeScreenContent
       auth={standaloneAuth}
       onNavigateToConnect={onNavigateToConnect}
+      onLiveScoredChange={onLiveScoredChange}
     />
   );
 }
@@ -1704,6 +1816,7 @@ export function ArcadeScreen(props: ArcadeScreenProps) {
       <ArcadeScreenContent
         auth={resolvedAuth}
         onNavigateToConnect={props.onNavigateToConnect}
+        onLiveScoredChange={props.onLiveScoredChange}
       />
     );
   }
@@ -1711,6 +1824,7 @@ export function ArcadeScreen(props: ArcadeScreenProps) {
   return (
     <ArcadeScreenStandalone
       onNavigateToConnect={props.onNavigateToConnect}
+      onLiveScoredChange={props.onLiveScoredChange}
     />
   );
 }

@@ -1,5 +1,5 @@
-import React, { useCallback, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import { Alert, Platform, StyleSheet, View } from 'react-native';
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -63,13 +63,37 @@ function AppShell({ onShowHowToPlay }: { onShowHowToPlay: () => void }) {
   const auth = useMwaAuthContext();
   useAppMusic();
 
+  const arcadeLiveScoredRef = useRef(false);
+  const handleArcadeLiveScoredChange = useCallback((live: boolean) => {
+    arcadeLiveScoredRef.current = live;
+  }, []);
+
+  const commitTab = useCallback((tab: AppTab) => {
+    setSelectedTab(tab);
+    setWipeSeq((n) => n + 1);
+  }, []);
+
   const goToTab = useCallback(
     (tab: AppTab) => {
       if (tab === selectedTab) return;
-      setSelectedTab(tab);
-      setWipeSeq((n) => n + 1);
+      if (activeTab === 'arcade' && arcadeLiveScoredRef.current && Platform.OS !== 'web') {
+        Alert.alert(
+          'Leave live chart?',
+          'Leaving now forfeits this chart, resets your streak, and costs 1 ticket.',
+          [
+            { text: 'Stay', style: 'cancel' },
+            {
+              text: 'Forfeit & Leave',
+              style: 'destructive',
+              onPress: () => commitTab(tab),
+            },
+          ],
+        );
+        return;
+      }
+      commitTab(tab);
     },
-    [selectedTab],
+    [activeTab, commitTab, selectedTab],
   );
   const goToConnect = useCallback(() => goToTab('connect'), [goToTab]);
   const showSelectedTab = useCallback(
@@ -98,7 +122,11 @@ function AppShell({ onShowHowToPlay }: { onShowHowToPlay: () => void }) {
           {stage === 'login' ? (
             <LoginScreen auth={auth} onClose={leaveLogin} />
           ) : stage === 'arcade' ? (
-            <ArcadeScreen auth={auth} onNavigateToConnect={goToConnect} />
+            <ArcadeScreen
+              auth={auth}
+              onNavigateToConnect={goToConnect}
+              onLiveScoredChange={handleArcadeLiveScoredChange}
+            />
           ) : stage === 'blitz' ? (
             <BlitzScreen auth={auth} onNavigateToConnect={goToConnect} />
           ) : stage === 'leaderboard' ? (

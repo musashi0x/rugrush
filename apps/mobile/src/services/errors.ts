@@ -85,6 +85,9 @@ export function describeError(err: unknown, fallback: string): string {
     }
     if (err.status === 429) return 'Easy, captain — too many requests. Try again in a moment.';
 
+    if (err.code === 'arcade_in_progress') {
+      return 'Finish your Arcade chart before spending a ticket here.';
+    }
     if (lower.includes('not found or not confirmed')) {
       return "Your wager hasn't been confirmed on Devnet yet. We'll keep checking.";
     }
