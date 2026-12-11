@@ -35,3 +35,11 @@ export function useRoundMusic(inRound: boolean): void {
     return () => updateMusic({ inRound: false });
   }, [inRound]);
 }
+
+/** Tells the music that the sign-in screen is up; it has its own tune. */
+export function useLoginMusic(): void {
+  useEffect(() => {
+    updateMusic({ onLogin: true });
+    return () => updateMusic({ onLogin: false });
+  }, []);
+}

@@ -68,3 +68,13 @@ export function nextIntroPhase(
       return phase;
   }
 }
+
+/** The sound that belongs to a scene of the intro. */
+export type IntroCue = 'roll' | 'crown' | 'plunge' | 'wave';
+
+/** Which sound starts with a phase; none for the phases where nothing moves. */
+export function introCueFor(phase: IntroPhase): IntroCue | null {
+  return phase === 'roll' || phase === 'crown' || phase === 'plunge' || phase === 'wave'
+    ? phase
+    : null;
+}

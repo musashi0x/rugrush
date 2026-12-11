@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { nextIntroPhase, type IntroEvent, type IntroPhase } from '../src/components/introSequence';
+import {
+  introCueFor,
+  nextIntroPhase,
+  type IntroEvent,
+  type IntroPhase,
+} from '../src/components/introSequence';
 
 function run(events: IntroEvent[], reducedMotion = false, ready = true): IntroPhase[] {
   let phase: IntroPhase = 'roll';
@@ -61,5 +66,17 @@ describe('nextIntroPhase', () => {
     expect(nextIntroPhase('reveal', 'skip', opts)).toBe('reveal');
     expect(nextIntroPhase('done', 'spriteEnd', opts)).toBe('done');
     expect(nextIntroPhase('wave', 'waveDone', opts)).toBe('wave');
+  });
+});
+
+describe('introCueFor', () => {
+  it('gives each moving scene its sound, and the waiting ones none', () => {
+    expect(introCueFor('roll')).toBe('roll');
+    expect(introCueFor('crown')).toBe('crown');
+    expect(introCueFor('plunge')).toBe('plunge');
+    expect(introCueFor('wave')).toBe('wave');
+    expect(introCueFor('hold')).toBeNull();
+    expect(introCueFor('reveal')).toBeNull();
+    expect(introCueFor('done')).toBeNull();
   });
 });

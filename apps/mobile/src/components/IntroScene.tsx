@@ -6,7 +6,14 @@ import { pirateTheme } from '../theme/pirateTheme';
 import { Sprite, spriteHeight } from './art/Sprite';
 import { SPRITES } from './art/sprites';
 import { WaveWipe } from './art/WaveWipe';
-import { nextIntroPhase, type IntroEvent, type IntroPhase } from './introSequence';
+import { getSfxMutedSnapshot, loadSfxMuted } from '../services/arcadeSfx';
+import { playIntroCue, releaseIntroSfx, warmupIntroSfx } from '../services/introSfx';
+import {
+  introCueFor,
+  nextIntroPhase,
+  type IntroEvent,
+  type IntroPhase,
+} from './introSequence';
 
 /** Which of the three sheets is on screen. */
 type Scene = 'roll' | 'crown' | 'plunge';
@@ -24,6 +31,8 @@ const STILL_HOLD_MS = 500;
 const DECODE_GRACE_MS = 1200;
 /** If the saved session never finishes loading, show the app anyway rather than hold the logo forever. */
 const READY_GRACE_MS = 4000;
+/** The splash and the wave ring on after the intro unmounts; their players are freed after this. */
+const SOUND_TAIL_MS = 2500;
 
 export interface IntroSceneProps {
   /** The app underneath can be shown (the saved session has been restored). */
@@ -83,6 +92,23 @@ export function IntroScene({ ready: appReady, onHandOff, onDone }: IntroScenePro
     const timer = setTimeout(() => setGraceOver(true), DECODE_GRACE_MS);
     return () => clearTimeout(timer);
   }, []);
+
+  // Sound: the players are loaded while the sheets decode, and the saved mute choice is read
+  // now, because the screens that normally read it are not mounted yet
+  useEffect(() => {
+    warmupIntroSfx();
+    if (getSfxMutedSnapshot() === 'unknown') void loadSfxMuted();
+    return () => {
+      setTimeout(releaseIntroSfx, SOUND_TAIL_MS);
+    };
+  }, []);
+
+  // Each scene starts its own sound; the files are timed to the frames of the sheets
+  useEffect(() => {
+    if (!started) return;
+    const cue = introCueFor(phase);
+    if (cue) playIntroCue(cue);
+  }, [phase, started]);
 
   useEffect(() => {
     const timer = setTimeout(() => setWaitedOut(true), READY_GRACE_MS);

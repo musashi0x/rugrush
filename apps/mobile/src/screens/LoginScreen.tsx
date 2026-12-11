@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Sprite, spriteHeight } from '../components/art/Sprite';
 import { SPRITES } from '../components/art/sprites';
 import { ChunkyButton } from '../components/ui/Buttons';
+import { useLoginMusic } from '../hooks/useMusic';
 import type { UseMwaAuthReturn } from '../hooks/useMwaAuth';
 import { playSmallButtonTap } from '../services/arcadeSfx';
 import { pirateTheme } from '../theme/pirateTheme';
@@ -51,6 +52,7 @@ export interface LoginScreenProps {
 export function LoginScreen({ auth, onClose }: LoginScreenProps) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  useLoginMusic();
   const {
     connectAndSignIn,
     cancelConnect,

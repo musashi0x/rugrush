@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import lobbyWav from '../assets/audio/lobby-theme.wav';
 import roundWav from '../assets/audio/blitz-round.wav';
+import loginWav from '../assets/audio/login-theme.wav';
 import defeatWav from '../assets/audio/result-defeat.wav';
 import drawWav from '../assets/audio/result-draw.wav';
 import victoryWav from '../assets/audio/result-victory.wav';
@@ -70,7 +71,14 @@ vi.mock('expo-haptics', () => ({
   NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
 }));
 
-const IN_LOBBY: MusicWanted = { onStage: true, inRound: false, appActive: true, sound: 'on' };
+const IN_LOBBY: MusicWanted = {
+  onStage: true,
+  onLogin: false,
+  inRound: false,
+  appActive: true,
+  sound: 'on',
+};
+const AT_LOGIN: MusicWanted = { ...IN_LOBBY, onLogin: true };
 const IN_ROUND: MusicWanted = { ...IN_LOBBY, inRound: true };
 const flush = async () => {
   await Promise.resolve();
@@ -78,6 +86,7 @@ const flush = async () => {
 };
 const lobby = () => players.find((p) => p.source === lobbyWav)!;
 const round = () => players.find((p) => p.source === roundWav)!;
+const login = () => players.find((p) => p.source === loginWav)!;
 const victory = () => players.find((p) => p.source === victoryWav)!;
 const defeat = () => players.find((p) => p.source === defeatWav)!;
 const draw = () => players.find((p) => p.source === drawWav)!;
@@ -94,6 +103,41 @@ describe('musicScene', () => {
     expect(musicScene({ ...IN_LOBBY, sound: 'muted' })).toBeNull();
     // Not read from storage yet: a player who muted the game must not hear a burst of music
     expect(musicScene({ ...IN_LOBBY, sound: 'unknown' })).toBeNull();
+  });
+});
+
+describe('the sign-in screen', () => {
+  beforeEach(() => {
+    platformState.OS = 'android';
+    releaseMusic();
+    players.length = 0;
+    createAudioPlayerMock.mockClear();
+  });
+
+  it('has a tune of its own', () => {
+    expect(musicScene(AT_LOGIN)).toBe('login');
+    expect(musicScene({ ...AT_LOGIN, sound: 'muted' })).toBeNull();
+    expect(musicScene({ ...AT_LOGIN, appActive: false })).toBeNull();
+  });
+
+  it('takes over from the lobby tune while it is up and hands back when it closes', () => {
+    updateMusic({ onStage: true, appActive: true, sound: 'on' });
+    expect(lobby().play).toHaveBeenCalledTimes(1);
+
+    updateMusic({ onLogin: true });
+    expect(lobby().pause).toHaveBeenCalledTimes(1);
+    expect(login().loop).toBe(true);
+    expect(login().play).toHaveBeenCalledTimes(1);
+
+    // Behind the wallet while signing in, then back
+    updateMusic({ appActive: false });
+    expect(login().pause).toHaveBeenCalledTimes(1);
+    updateMusic({ appActive: true });
+    expect(login().play).toHaveBeenCalledTimes(2);
+
+    updateMusic({ onLogin: false });
+    expect(login().pause).toHaveBeenCalledTimes(2);
+    expect(lobby().play).toHaveBeenCalledTimes(2);
   });
 });
 

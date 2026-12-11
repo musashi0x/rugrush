@@ -2,18 +2,21 @@ import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { Platform } from 'react-native';
 
 import lobbyWav from '../../assets/audio/lobby-theme.wav';
+import loginWav from '../../assets/audio/login-theme.wav';
 import roundWav from '../../assets/audio/blitz-round.wav';
 import defeatWav from '../../assets/audio/result-defeat.wav';
 import drawWav from '../../assets/audio/result-draw.wav';
 import victoryWav from '../../assets/audio/result-victory.wav';
 import { ensureNativeAudioMode, type SfxMutedSnapshot } from './arcadeSfx';
 
-/** 'lobby' everywhere in the app; 'round' while a Blitz call is live. */
-export type MusicScene = 'lobby' | 'round';
+/** 'lobby' across the app; 'login' on the sign-in screen; 'round' while a Blitz call is live. */
+export type MusicScene = 'lobby' | 'login' | 'round';
 
 export interface MusicWanted {
   /** The app's main screens are up. */
   onStage: boolean;
+  /** The sign-in screen is up. */
+  onLogin: boolean;
   /** A Blitz call is live (from the swipe until the result). */
   inRound: boolean;
   /** The app is in the foreground (not behind the wallet or the home screen). */
@@ -21,10 +24,10 @@ export interface MusicWanted {
   sound: SfxMutedSnapshot;
 }
 
-const SOURCES: Record<MusicScene, number> = { lobby: lobbyWav, round: roundWav };
+const SOURCES: Record<MusicScene, number> = { lobby: lobbyWav, login: loginWav, round: roundWav };
 // The lobby sits well back, under the Arcade's effects too; the round tune stays under the
 // heartbeat, the ticks and the fuse
-const VOLUMES: Record<MusicScene, number> = { lobby: 0.3, round: 0.46 };
+const VOLUMES: Record<MusicScene, number> = { lobby: 0.3, login: 0.34, round: 0.46 };
 
 // The round tune is four eight-bar sections of 6/8 at 116 dotted quarters a minute
 // (scripts/make_pirate_audio.py). Each round enters at the top of the next one, so a run of
@@ -39,7 +42,8 @@ export function roundThemeEntrySeconds(roundIndex: number): number {
 /** Which tune should be heard right now; null for silence. */
 export function musicScene(wanted: MusicWanted): MusicScene | null {
   if (!canSound(wanted)) return null;
-  return wanted.inRound ? 'round' : 'lobby';
+  if (wanted.inRound) return 'round';
+  return wanted.onLogin ? 'login' : 'lobby';
 }
 
 function canSound(wanted: MusicWanted): boolean {
@@ -123,8 +127,8 @@ function startRound(): void {
 }
 
 /**
- * Makes the music match `wanted`: the lobby tune across the app, the round tune while a Blitz
- * call is live, silence otherwise. Safe to call on every change; a failure in the audio layer is
+ * Makes the music match `wanted`: the lobby tune across the app, the sign-in tune on the sign-in
+ * screen, the round tune while a Blitz call is live, silence otherwise. Safe to call on every change; a failure in the audio layer is
  * swallowed and the next change starts clean.
  */
 export function syncMusic(wanted: MusicWanted): void {
@@ -137,8 +141,8 @@ export function syncMusic(wanted: MusicWanted): void {
   try {
     if (heard) players[heard]?.pause();
     heard = scene;
-    if (scene === 'lobby') {
-      playerFor('lobby').play();
+    if (scene === 'lobby' || scene === 'login') {
+      playerFor(scene).play();
     } else if (scene === 'round') {
       startRound();
     }
@@ -150,6 +154,7 @@ export function syncMusic(wanted: MusicWanted): void {
 
 const NOTHING_WANTED: MusicWanted = {
   onStage: false,
+  onLogin: false,
   inRound: false,
   appActive: false,
   sound: 'unknown',

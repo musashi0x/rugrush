@@ -14,6 +14,11 @@ Outputs
   result-victory.wav  "Colours Up": a fanfare when a Blitz call wins.
   result-defeat.wav   "Down with the Ship": the tune walks down and the last note sinks.
   result-draw.wav     "Dead Calm": two strokes of the ship's bell over an open chord.
+  login-theme.wav     "Harbour Lights": an original tavern waltz in A minor with a lift into
+                      C major, 24 bars. Plays on the sign-in screen.
+  intro-roll.wav, intro-crown.wav, intro-plunge.wav, intro-wave.wav
+                      the opening sequence: the coin rolls in and rings, the hat drops and the
+                      logo arrives, the logo dives and splashes, the wave runs up and drains.
 
 Both tunes are rendered circularly (note tails and reverb wrap round), so they loop with no seam.
 """
@@ -604,6 +609,214 @@ def render_draw() -> np.ndarray:
     return finish_stinger(dry, wet, STINGER_SECONDS['draw'], 0.3, 0.85)
 
 
+# ---------------------------------------------------------------------------------------------
+# The sign-in tune: "Harbour Lights", a tavern waltz. A minor, lifting into C major.
+# ---------------------------------------------------------------------------------------------
+LOGIN_BPM = 132  # quarters a minute, three to the bar
+LOGIN_EIGHTH = 60.0 / LOGIN_BPM / 2.0
+LOGIN_MELODY = [bar(b) for b in [
+    # the call
+    'A4:2 C5:2 E5:2', 'D5:3 C5:1 B4:2', 'C5:2 A4:2 C5:2', 'B4:4 E4:2',
+    'A4:2 C5:2 E5:2', 'F5:3 E5:1 D5:2', 'E5:2 D5:2 B4:2', 'A4:6',
+    # the answer, turning to C
+    'A4:2 C5:2 E5:2', 'D5:3 C5:1 B4:2', 'C5:2 E5:2 G5:2', 'G5:4 E5:2',
+    'F5:2 A5:2 G5:2', 'E5:3 D5:1 C5:2', 'D5:2 B4:2 G4:2', 'C5:4 -:2',
+    # the lift, and home again
+    'E5:2 G5:2 C6:2', 'B5:3 A5:1 G5:2', 'A5:2 F5:2 A5:2', 'G5:4 E5:2',
+    'F5:2 E5:2 D5:2', 'E5:2 C5:2 A4:2', 'B4:2 G#4:2 E4:2', 'A4:4 E4:2',
+]]
+LOGIN_CHORDS = ['Am', 'G', 'F', 'E', 'Am', 'Dm', 'E', 'Am',
+                'Am', 'G', 'C', 'C', 'F', 'C', 'G', 'C',
+                'C', 'G', 'F', 'C', 'Dm', 'Am', 'E', 'Am']
+# (bass root, strummed voicing)
+LOGIN_CHORD = {
+    'Am': ('A2', ['A3', 'C4', 'E4']),
+    'G': ('G2', ['G3', 'B3', 'D4']),
+    'F': ('F2', ['F3', 'A3', 'C4']),
+    'E': ('E2', ['E3', 'G#3', 'B3']),
+    'Dm': ('D2', ['D3', 'F3', 'A3']),
+    'C': ('C3', ['G3', 'C4', 'E4']),
+}
+LOGIN_BARS = len(LOGIN_MELODY)
+
+
+def render_login() -> np.ndarray:
+    bar_len = 6 * LOGIN_EIGHTH
+    total = int(round(LOGIN_BARS * bar_len * SR))
+    lead, game, pipe, horn, strum, low, perc = (np.zeros(total) for _ in range(7))
+    accent = [1.0, 0.7, 0.86, 0.7, 0.84, 0.7]
+
+    def at(b: int, eighth: float) -> float:
+        return b * bar_len + eighth * LOGIN_EIGHTH
+
+    for b in range(LOGIN_BARS):
+        lift = b >= 16
+        pos = 0
+        for pitch, length in LOGIN_MELODY[b]:
+            if pitch is not None:
+                dur = length * LOGIN_EIGHTH * (0.94 if length > 1 else 0.82)
+                vel = accent[pos % 6]
+                put(lead, at(b, pos), squeezebox(pitch, dur, vel * (0.8 if lift else 1.0)))
+                put(game, at(b, pos), chip(pitch + 12, min(dur, 0.24), vel))
+                if lift:
+                    put(pipe, at(b, pos), whistle(pitch, dur, 0.7 * vel))
+            pos += length
+
+        root, voicing = LOGIN_CHORD[LOGIN_CHORDS[b]]
+        # Oom, pah, pah
+        put(low, at(b, 0), bass(midi(root), 1.0))
+        if b % 4 == 3:
+            put(low, at(b, 5), bass(midi(root) + 2, 0.5))
+        for eighth, vel in ((2, 0.85), (4, 0.7)):
+            for i, name in enumerate(voicing):
+                put(strum, at(b, eighth) + i * 0.013, pluck(midi(name), vel * (0.85 + 0.1 * i)))
+
+        if lift:  # horns hold the chord under the tune
+            put(horn, at(b, 0), brass(midi(root) + 12, bar_len * 0.94, 0.8))
+            put(horn, at(b, 0), brass(midi(voicing[1]), bar_len * 0.94, 0.5))
+
+        put(perc, at(b, 0), drum(0.9))
+        put(perc, at(b, 2), tambourine(0.6))
+        put(perc, at(b, 4), tambourine(0.5))
+        for eighth in range(6):
+            put(perc, at(b, eighth), shaker(0.16 * accent[eighth]))
+        if b % 8 == 7:
+            put(perc, at(b, 4), drum(0.45))
+            put(perc, at(b, 5), drum(0.6))
+
+    dry = (0.30 * lead + 0.05 * game + 0.17 * pipe + 0.10 * horn + 0.14 * strum
+           + 0.30 * low + 0.26 * perc)
+    wet = room_reverb(0.30 * lead + 0.05 * game + 0.30 * pipe + 0.14 * horn + 0.16 * strum
+                      + 0.10 * perc, 0.2)
+    return master(dry + 0.45 * wet, 1.25, 0.8)
+
+
+# ---------------------------------------------------------------------------------------------
+# The opening sequence: one sound per scene, timed to the frames of its sprite sheet
+# ---------------------------------------------------------------------------------------------
+INTRO_FPS = 24.0  # every intro sheet plays at 24 frames a second (components/art/sprites.ts)
+
+
+def band_noise(n: int, lo: float, hi: float) -> np.ndarray:
+    """White noise kept between `lo` and `hi` Hz, with soft edges."""
+    spectrum = np.fft.rfft(rng.standard_normal(n))
+    f = np.fft.rfftfreq(n, 1 / SR)
+    edge = np.clip((f - lo * 0.8) / (lo * 0.2 + 1), 0, 1) * np.clip((hi * 1.2 - f) / (hi * 0.2), 0, 1)
+    out = np.fft.irfft(spectrum * edge, n=n)
+    return out / (np.max(np.abs(out)) + 1e-9)
+
+
+def finish_cue(mix: np.ndarray, seconds: float, peak: float, wet: float = 0.0,
+               decay: float = 0.2) -> np.ndarray:
+    if wet:
+        mix = mix + wet * room_reverb(mix, decay)
+    out = master(mix, 1.2, peak)[: int(seconds * SR)]
+    fade = int(0.08 * SR)
+    out[-fade:] *= np.cos(np.linspace(0, np.pi / 2, fade)) ** 2
+    out[: int(0.002 * SR)] *= np.linspace(0, 1, int(0.002 * SR))
+    return out
+
+
+def render_intro_roll() -> np.ndarray:
+    """The coin rolls in across the deck (frames 0 to 12), rocks to a stop and rings."""
+    seconds = 1.0
+    n = int((seconds + 0.5) * SR)
+    t = np.arange(n) / SR
+    stop = 12 / INTRO_FPS
+    # Rolling: every turn of the coin is a beat in the rumble and in the ring of its rim
+    turn_rate = np.interp(t, [0, stop], [17.0, 8.0])
+    turn = 0.5 + 0.5 * np.sin(2 * np.pi * np.cumsum(turn_rate) / SR)
+    near = np.interp(t, [0, stop * 0.8, stop, stop + 0.03], [0.15, 1.0, 0.9, 0.0])
+    rim = sum(w * np.sin(2 * np.pi * f * t + rng.uniform(0, 6.28))
+              for f, w in ((2350, 1.0), (3980, 0.7), (5870, 0.45), (7650, 0.3)))
+    rolling = (0.9 * band_noise(n, 260, 1300) * (0.35 + 0.65 * turn)
+               + 0.16 * rim * (0.2 + 0.8 * turn ** 2)) * near
+    # Rocking to a stop: the wobble gets faster as it gets smaller
+    after = np.clip(t - stop, 0, None)
+    wobble_rate = 13.0 + 150.0 * after
+    wobble = 0.5 + 0.5 * np.sin(2 * np.pi * np.cumsum(wobble_rate) / SR)
+    settle = np.where(t >= stop, np.exp(-after / 0.09), 0.0) * wobble
+    rocking = settle * (0.22 * rim + 0.5 * band_noise(n, 500, 2600))
+    # ... and the clear ring of gold once it is still
+    ring = np.where(t >= stop, np.exp(-after / 0.22), 0.0) * (
+        np.sin(2 * np.pi * 4186 * t) + 0.5 * np.sin(2 * np.pi * 6272 * t)
+        + 0.3 * np.sin(2 * np.pi * 2093 * t))
+    return finish_cue(rolling + rocking + 0.2 * ring, seconds, 0.8, wet=0.25, decay=0.12)
+
+
+def render_intro_crown() -> np.ndarray:
+    """The hat drops (a falling whoosh), lands on frame 7, and the logo arrives on frame 8."""
+    seconds = 1.9
+    n = int((seconds + 0.8) * SR)
+    t = np.arange(n) / SR
+    land = 7 / INTRO_FPS
+    logo = 8 / INTRO_FPS
+    fall = np.clip(t / land, 0, 1)
+    falling = np.where(t < land, fall ** 1.6, np.exp(-(t - land) / 0.012))
+    whoosh = falling * (band_noise(n, 3000, 7500) * (1 - fall) + band_noise(n, 1000, 3200)
+                        * np.sin(np.pi * fall) + band_noise(n, 300, 1100) * fall)
+    track = 1.5 * whoosh
+    put(track, land, 0.9 * drum(1.0))
+    paf = band_noise(int(0.09 * SR), 500, 2600)
+    put(track, land, 0.5 * paf * np.exp(-np.arange(len(paf)) / SR / 0.02))
+
+    sting = np.zeros(n)
+    for name, vel in (('D4', 0.9), ('F#4', 0.75), ('A4', 0.8), ('D5', 0.7)):
+        put(sting, logo, 0.55 * brass(midi(name), 0.75, vel))
+    for i, name in enumerate(('D3', 'A3', 'D4', 'F#4', 'A4', 'D5')):
+        put(sting, logo + i * 0.01, 0.5 * pluck(midi(name), 0.9, 0.3))
+    put(sting, logo, 0.9 * bass(midi('D2'), 1.0))
+    put(sting, logo, 0.8 * bell(1.0, hz(midi('D6'))))
+    for i, name in enumerate(('D6', 'F#6', 'A6', 'D7')):  # the twinkle running up off the gold
+        put(sting, logo + 0.05 + i * 0.05, 0.3 * chip(midi(name), 0.1, 0.9))
+    put(sting, logo + 0.27, 0.45 * bell(0.7, hz(midi('A6'))))
+    put(sting, logo, 0.7 * tambourine(1.0))
+    shimmer = band_noise(int(0.7 * SR), 5000, 12000)
+    put(sting, logo, 0.16 * shimmer * np.exp(-np.arange(len(shimmer)) / SR / 0.2))
+    return finish_cue(track + sting + 0.35 * room_reverb(sting, 0.28), seconds, 0.88)
+
+
+def render_intro_plunge() -> np.ndarray:
+    """The logo hops (frames 4 to 7), dives, and hits the water on frame 10."""
+    seconds = 1.3
+    n = int((seconds + 0.5) * SR)
+    t = np.arange(n) / SR
+    hop, dive, splash = 4 / INTRO_FPS, 7.5 / INTRO_FPS, 10 / INTRO_FPS
+    # A slide whistle: up with the hop, then all the way down
+    freq = np.interp(t, [hop, dive, splash], [520.0, 1250.0, 260.0])
+    voiced = np.interp(t, [hop, hop + 0.02, splash - 0.015, splash], [0.0, 1.0, 1.0, 0.0])
+    slide = harmonics(freq, n, [1.0, 0.25, 0.08]) * voiced
+
+    after = np.clip(t - splash, 0, None)
+    wet_gate = (t >= splash).astype(float)
+    body = band_noise(n, 500, 5200) * wet_gate * np.exp(-after / 0.14) * np.minimum(1, after / 0.004)
+    spray = band_noise(n, 3200, 10000) * wet_gate * np.exp(-after / 0.3) * np.minimum(1, after / 0.03)
+    ploomp_freq = 70 + 150 * np.exp(-after / 0.05)
+    ploomp = np.sin(2 * np.pi * np.cumsum(ploomp_freq) / SR) * wet_gate * np.exp(-after / 0.11)
+    track = 0.3 * slide + 0.75 * body + 0.4 * spray + 0.8 * ploomp
+    for at, start, vel in ((0.07, 620, 0.5), (0.15, 880, 0.45), (0.21, 700, 0.35), (0.3, 1100, 0.3),
+                           (0.37, 820, 0.22)):  # bubbles coming back up
+        m = int(0.045 * SR)
+        tb = np.arange(m) / SR
+        blip = np.sin(2 * np.pi * np.cumsum(start * (1 + 6.0 * tb)) / SR) * np.sin(np.pi * tb / 0.045)
+        put(track, splash + at, vel * 0.5 * blip)
+    return finish_cue(track, seconds, 0.85, wet=0.2, decay=0.16)
+
+
+def render_intro_wave() -> np.ndarray:
+    """The wave runs up the screen (230 ms), breaks and drains away in foam."""
+    seconds = 1.4
+    n = int((seconds + 0.5) * SR)
+    t = np.arange(n) / SR
+    crest = 0.23
+    swell = np.where(t < crest, (t / crest) ** 2, np.exp(-(t - crest) / 0.3))
+    foam = np.where(t < crest, (t / crest) ** 3, np.exp(-(t - crest) / 0.5))
+    surge = np.where(t < crest, (t / crest) ** 1.5, np.exp(-(t - crest) / 0.16))
+    track = (0.8 * band_noise(n, 350, 4200) * swell + 0.45 * band_noise(n, 4200, 11000) * foam
+             + 0.6 * band_noise(n, 70, 320) * surge)
+    return finish_cue(track, seconds, 0.8, wet=0.15, decay=0.14)
+
+
 def write_wav(path: str, samples: np.ndarray, sr: int) -> None:
     pcm = np.clip(np.round(samples * 32767), -32768, 32767).astype('<i2')
     with wave.open(path, 'wb') as f:
@@ -633,6 +846,17 @@ def main() -> None:
         write_wav(os.path.join(out_dir, f'result-{name}.wav'), sting, SR)
         report.append(f'result-{name}.wav  {len(sting) / SR:.2f}s  '
                       f'peak {np.max(np.abs(sting)):.2f}  rms {np.sqrt(np.mean(sting ** 2)):.3f}')
+    # Later additions, also after everything above for the same reason
+    login = render_login()
+    write_wav(os.path.join(out_dir, 'login-theme.wav'), login, SR)
+    report.append(f'login-theme.wav  {len(login) / SR:.2f}s  peak {np.max(np.abs(login)):.2f}  '
+                  f'rms {np.sqrt(np.mean(login ** 2)):.3f}  seam step {abs(login[0] - login[-1]):.4f}')
+    for name, render in (('roll', render_intro_roll), ('crown', render_intro_crown),
+                         ('plunge', render_intro_plunge), ('wave', render_intro_wave)):
+        cue = render()
+        write_wav(os.path.join(out_dir, f'intro-{name}.wav'), cue, SR)
+        report.append(f'intro-{name}.wav  {len(cue) / SR:.2f}s  peak {np.max(np.abs(cue)):.2f}  '
+                      f'rms {np.sqrt(np.mean(cue ** 2)):.3f}')
     print('\n'.join(report))
     print(f'tap.wav          {len(tap) / tap_sr * 1000:.0f}ms  peak {np.max(np.abs(tap)):.2f}')
 
