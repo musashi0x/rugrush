@@ -12,7 +12,7 @@ Replace it everywhere below once the API is deployed, then run `python3 dapp-sto
 | Short description (48 / 50) | `Call PUMP or DUMP on live Solana tokens in 5-30s` |
 | Package name | `com.rugrush.app` |
 | Category | Games |
-| Version | 1.0.0 (version code 1) |
+| Version | 1.0.1 (version code 2) |
 | Website | `<WORKER_URL>/` |
 | Privacy policy | `<WORKER_URL>/privacy` |
 | Terms / license | `<WORKER_URL>/terms` |
