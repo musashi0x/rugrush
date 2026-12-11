@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { FlatList, Image, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { ART_WANTED } from '../components/art/assets';
 import { Sprite } from '../components/art/Sprite';
 import { ChunkyButton, GhostButton } from '../components/ui/Buttons';
@@ -11,11 +11,13 @@ import {
   type UseMwaAuthReturn,
 } from '../hooks/useMwaAuth';
 import { apiClient } from '../services/apiClient';
+import { playSmallButtonTap } from '../services/arcadeSfx';
 import { describeError } from '../services/errors';
+import { splitPodium, streakBoard } from '../services/streakBoard';
 import { pirateTheme } from '../theme/pirateTheme';
 import { formatPoints } from '../utils/format';
 import { getPirateRank, resolveCaptainIdentity } from '../utils/pirateIdentity';
-import type { LeaderboardEntry } from '../types/api';
+import type { LeaderboardEntry, LeaderboardResponse } from '../types/api';
 
 export interface LeaderboardScreenProps {
   auth?: UseMwaAuthReturn;
@@ -33,16 +35,25 @@ export function formatWinRate(wins: number, losses: number): string | null {
   return `${Math.round((wins / total) * 100)}% WR`;
 }
 
+/** Which ranking is on show: by bounty points, or by best streak. */
+type Board = 'bounty' | 'streak';
+const BOARDS: { key: Board; label: string }[] = [
+  { key: 'bounty', label: 'BOUNTY' },
+  { key: 'streak', label: 'STREAK' },
+];
+
 const PODIUM_ORDER = [1, 0, 2] as const;
 const PODIUM_TILT = ['-4deg', '0deg', '3.5deg'] as const;
 
-/** The three biggest bounties, pinned up as wanted posters: the top bounty in the middle. */
+/** The top three of a board, pinned up as wanted posters: first place in the middle. */
 function Podium({
   topThree,
   walletAddress,
+  board,
 }: {
   topThree: LeaderboardEntry[];
   walletAddress: string | null;
+  board: Board;
 }) {
   return (
     <View style={styles.podium}>
@@ -63,7 +74,11 @@ function Podium({
               { transform: [{ rotate: PODIUM_TILT[slot] }] },
             ]}
             accessible
-            accessibilityLabel={`Rank ${entry.rank}, ${identity.displayName}, ${rankInfo.title}, ${entry.total_points} points${isMe ? ', you' : ''}`}
+            accessibilityLabel={`Rank ${entry.rank}, ${identity.displayName}, ${rankInfo.title}, ${
+              board === 'streak'
+                ? `best streak ${entry.best_streak}`
+                : `${entry.total_points} points`
+            }${isMe ? ', you' : ''}`}
           >
             <Image
               source={ART_WANTED.posterSheet}
@@ -103,20 +118,39 @@ function Podium({
                 {truncateLeaderboardWallet(entry.wallet_address)}
               </Text>
               <View style={styles.podiumRule} />
-              <View style={styles.podiumBountyRow}>
-                <Image
-                  source={ART_WANTED.bountyEmblem}
-                  fadeDuration={0}
-                  resizeMode="contain"
-                  style={styles.podiumEmblem}
-                />
-                <Text style={styles.podiumPoints} numberOfLines={1} adjustsFontSizeToFit>
-                  {formatPoints(entry.total_points)}
-                </Text>
-              </View>
-              <Text style={styles.podiumMeta} numberOfLines={1}>
-                {entry.wins}W · {entry.losses}L
-              </Text>
+              {board === 'streak' ? (
+                <>
+                  <View style={styles.podiumBountyRow}>
+                    {/* The flame burns only while the captain is still on a streak */}
+                    <Sprite name="flame" width={20} playing={entry.current_streak > 0} />
+                    <Text style={styles.podiumPoints} numberOfLines={1} adjustsFontSizeToFit>
+                      {entry.best_streak}
+                    </Text>
+                  </View>
+                  <Text style={styles.podiumMeta} numberOfLines={1}>
+                    {entry.current_streak > 0
+                      ? `ON ${entry.current_streak} NOW`
+                      : `${formatPoints(entry.total_points)} PTS`}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <View style={styles.podiumBountyRow}>
+                    <Image
+                      source={ART_WANTED.bountyEmblem}
+                      fadeDuration={0}
+                      resizeMode="contain"
+                      style={styles.podiumEmblem}
+                    />
+                    <Text style={styles.podiumPoints} numberOfLines={1} adjustsFontSizeToFit>
+                      {formatPoints(entry.total_points)}
+                    </Text>
+                  </View>
+                  <Text style={styles.podiumMeta} numberOfLines={1}>
+                    {entry.wins}W · {entry.losses}L
+                  </Text>
+                </>
+              )}
             </View>
             <Image source={ART_WANTED.pin} fadeDuration={0} style={styles.podiumPin} />
           </View>
@@ -127,7 +161,15 @@ function Podium({
 }
 
 /** Everyone below the podium is a line in the ledger, not a card. */
-function LedgerEntry({ entry, isCaller }: { entry: LeaderboardEntry; isCaller: boolean }) {
+function LedgerEntry({
+  entry,
+  isCaller,
+  board,
+}: {
+  entry: LeaderboardEntry;
+  isCaller: boolean;
+  board: Board;
+}) {
   const winRate = formatWinRate(entry.wins, entry.losses);
   const identity = resolveCaptainIdentity(entry.wallet_address, entry.captain_name, entry.skr_name);
   const rankInfo = getPirateRank(entry.total_points);
@@ -135,7 +177,9 @@ function LedgerEntry({ entry, isCaller }: { entry: LeaderboardEntry; isCaller: b
     <View
       style={[styles.entry, isCaller && styles.entryCaller]}
       accessible
-      accessibilityLabel={`Rank ${entry.rank}, ${identity.displayName}, ${rankInfo.title}, ${entry.total_points} points${isCaller ? ', you' : ''}`}
+      accessibilityLabel={`Rank ${entry.rank}, ${identity.displayName}, ${rankInfo.title}, ${
+        board === 'streak' ? `best streak ${entry.best_streak}` : `${entry.total_points} points`
+      }${isCaller ? ', you' : ''}`}
     >
       <Text style={[styles.entryRank, isCaller && styles.entryRankCaller]}>#{entry.rank}</Text>
       <View style={styles.entryWho}>
@@ -160,13 +204,25 @@ function LedgerEntry({ entry, isCaller }: { entry: LeaderboardEntry; isCaller: b
           </Text>
           {/* A name is a label, not proof of who this is: the address stays visible */}
           {` · ${truncateLeaderboardWallet(entry.wallet_address)} · `}
-          {entry.wins}W/{entry.losses}L{winRate ? ` (${winRate})` : ''} · best {entry.best_streak}
+          {board === 'streak'
+            ? `${entry.current_streak > 0 ? `on ${entry.current_streak} now · ` : ''}${formatPoints(entry.total_points)} pts`
+            : `${entry.wins}W/${entry.losses}L${winRate ? ` (${winRate})` : ''} · best ${entry.best_streak}`}
         </Text>
       </View>
-      <View style={styles.entryPointsCol}>
-        <Text style={styles.entryPoints}>{formatPoints(entry.total_points)}</Text>
-        <Text style={styles.entryPointsUnit}>PTS</Text>
-      </View>
+      {board === 'streak' ? (
+        <View style={styles.entryPointsCol}>
+          <View style={styles.entryStreakRow}>
+            <Sprite name="flame" width={20} playing={entry.current_streak > 0} />
+            <Text style={styles.entryPoints}>{entry.best_streak}</Text>
+          </View>
+          <Text style={styles.entryPointsUnit}>BEST</Text>
+        </View>
+      ) : (
+        <View style={styles.entryPointsCol}>
+          <Text style={styles.entryPoints}>{formatPoints(entry.total_points)}</Text>
+          <Text style={styles.entryPointsUnit}>PTS</Text>
+        </View>
+      )}
     </View>
   );
 }
@@ -181,6 +237,8 @@ function LeaderboardScreenContent({
   const { walletAddress, isConnected } = auth;
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [callerRank, setCallerRank] = useState<LeaderboardEntry | null>(null);
+  const [board, setBoard] = useState<Board>('bounty');
+  const [loaded, setLoaded] = useState<LeaderboardResponse | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -192,6 +250,7 @@ function LeaderboardScreenContent({
       if (!isActive()) return;
       setEntries(res.entries ?? []);
       setCallerRank(res.caller_rank ?? null);
+      setLoaded(res);
       setUpdatedAt(res.updated_at ?? null);
       setError(null);
     } catch (err) {
@@ -230,9 +289,33 @@ function LeaderboardScreenContent({
     };
   }, [loadBoard, walletAddress]);
 
+  const streaks = loaded ? streakBoard(loaded, walletAddress) : NO_STREAKS;
+  const shown = board === 'streak' ? streaks.entries : entries;
+  const { podium, rest } = splitPodium(shown);
+
   return (
     <View style={styles.root}>
       <ScreenHeader title="Bounties">
+        <View style={styles.boardSwitch} accessibilityRole="radiogroup">
+          {BOARDS.map(({ key, label }) => {
+            const selected = board === key;
+            return (
+              <Pressable
+                key={key}
+                onPressIn={playSmallButtonTap}
+                onPress={() => setBoard(key)}
+                style={[styles.boardChip, selected && styles.boardChipActive]}
+                accessibilityRole="radio"
+                accessibilityState={{ selected }}
+                accessibilityLabel={key === 'streak' ? 'Rank by best streak' : 'Rank by bounty'}
+              >
+                <Text style={[styles.boardChipText, selected && styles.boardChipTextActive]}>
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
         <GhostButton
           onPress={() => void fetchBoard(true)}
           accessibilityLabel="Refresh the bounty board"
@@ -262,18 +345,21 @@ function LeaderboardScreenContent({
         </View>
       ) : (
         <FlatList
-          data={entries.length >= 3 ? entries.slice(3) : entries}
-          keyExtractor={(item) => `${item.rank}-${item.wallet_address}`}
+          data={rest}
+          extraData={board}
+          keyExtractor={(item) => `${board}-${item.rank}-${item.wallet_address}`}
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
           ListHeaderComponent={
-            entries.length >= 3 ? (
+            podium.length > 0 ? (
               <>
-                <Podium topThree={entries.slice(0, 3)} walletAddress={walletAddress} />
-                {entries.length > 3 ? (
+                <Podium topThree={podium} walletAddress={walletAddress} board={board} />
+                {rest.length > 0 ? (
                   <View style={styles.ledgerHeading}>
-                    <Text style={styles.ledgerHeadingText}>CREW STANDINGS</Text>
-                    <Text style={styles.ledgerHeadingCount}>{entries.length} pirates</Text>
+                    <Text style={styles.ledgerHeadingText}>
+                      {board === 'streak' ? 'LONGEST STREAKS' : 'CREW STANDINGS'}
+                    </Text>
+                    <Text style={styles.ledgerHeadingCount}>{shown.length} pirates</Text>
                   </View>
                 ) : null}
               </>
@@ -293,14 +379,21 @@ function LeaderboardScreenContent({
             <LedgerEntry
               entry={item}
               isCaller={Boolean(walletAddress && item.wallet_address === walletAddress)}
+              board={board}
             />
           )}
           ListEmptyComponent={
-            entries.length === 0 ? (
+            shown.length === 0 ? (
               <View style={styles.center}>
                 <Sprite name="flagWave" width={120} />
-                <Text style={styles.centerTitle}>No bounties yet</Text>
-                <Text style={styles.centerText}>Play a round and take the top spot.</Text>
+                <Text style={styles.centerTitle}>
+                  {board === 'streak' ? 'No streaks yet' : 'No bounties yet'}
+                </Text>
+                <Text style={styles.centerText}>
+                  {board === 'streak'
+                    ? 'Win a round and start the first one.'
+                    : 'Play a round and take the top spot.'}
+                </Text>
               </View>
             ) : undefined
           }
@@ -316,13 +409,29 @@ function LeaderboardScreenContent({
 
       {/* Your own standing stays within reach of the thumb, whatever the list shows */}
       {callerRank ? (
-        <View style={styles.youBar} accessible accessibilityLabel={`Your rank ${callerRank.rank}`}>
+        <View
+          style={styles.youBar}
+          accessible
+          accessibilityLabel={
+            board === 'streak'
+              ? streaks.callerRank
+                ? `Your streak rank ${streaks.callerRank}`
+                : 'You have no streak yet'
+              : `Your rank ${callerRank.rank}`
+          }
+        >
           <View style={styles.youBarInner}>
             <View style={styles.youRankCol}>
               <Text style={styles.youRankKicker}>
                 {getPirateRank(callerRank.total_points).title.toUpperCase()}
               </Text>
-              <Text style={styles.youRank}>#{callerRank.rank}</Text>
+              <Text style={styles.youRank}>
+                {board === 'streak'
+                  ? streaks.callerRank
+                    ? `#${streaks.callerRank}`
+                    : '—'
+                  : `#${callerRank.rank}`}
+              </Text>
             </View>
             <View style={styles.youStats}>
               <View style={styles.youStat}>
@@ -334,7 +443,9 @@ function LeaderboardScreenContent({
                 <Text style={styles.youValue}>{callerRank.current_streak}</Text>
               </View>
               <Text style={styles.youMeta} numberOfLines={1}>
-                {callerRank.wins}W · {callerRank.losses}L
+                {board === 'streak'
+                  ? `BEST ${callerRank.best_streak}`
+                  : `${callerRank.wins}W · ${callerRank.losses}L`}
               </Text>
             </View>
             {callerRank.has_seeker_sgt === 1 ? (
@@ -355,6 +466,8 @@ function LeaderboardScreenContent({
     </View>
   );
 }
+
+const NO_STREAKS = { entries: [] as LeaderboardEntry[], callerRank: null };
 
 function Separator() {
   return <View style={styles.separator} />;
@@ -404,6 +517,40 @@ const styles = StyleSheet.create({
   },
   list: {
     paddingBottom: 16,
+  },
+  // The same pill of chips as the Blitz round lengths
+  boardSwitch: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 2,
+    borderRadius: 999,
+    backgroundColor: colors.pirateHull,
+    borderWidth: 2,
+    borderColor: colors.ink,
+    gap: 2,
+    ...pirateTheme.celShadow(0, 2, colors.ink),
+  },
+  boardChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+  },
+  boardChipActive: {
+    backgroundColor: colors.treasureGold,
+    borderColor: colors.ink,
+  },
+  boardChipText: {
+    ...type.label,
+    fontFamily: fonts.hudBold,
+    fontSize: 12,
+    lineHeight: 14,
+    letterSpacing: 0.6,
+    color: colors.slate,
+  },
+  boardChipTextActive: {
+    color: colors.ink,
   },
 
   podium: {
@@ -654,6 +801,11 @@ const styles = StyleSheet.create({
   },
   entryPointsCol: {
     alignItems: 'flex-end',
+  },
+  entryStreakRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
   entryPoints: {
     ...type.value,

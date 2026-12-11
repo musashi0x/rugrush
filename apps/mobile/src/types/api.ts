@@ -272,6 +272,17 @@ export interface ArcadeGuessRequest {
   debug_sgt?: boolean;
 }
 
+/** Where an Arcade chart came from, sent with a losing answer so it can be checked. */
+export interface ArcadeChartProof {
+  /** The CoinGecko (GeckoTerminal) pool the candles were read from. */
+  pool_address: string;
+  timeframe: string;
+  /** Open time of the first shown candle, unix seconds. */
+  window_start?: number | null;
+  /** Open time of the hidden candle, unix seconds. */
+  candle_time: number;
+}
+
 export interface ArcadeGuessResponse {
   is_correct: boolean;
   entry_close_price: number;
@@ -282,6 +293,8 @@ export interface ArcadeGuessResponse {
     name: string;
     address: string;
   };
+  /** Null on a win and for a simulated chart; absent on servers that do not send it yet. */
+  chart_proof?: ArcadeChartProof | null;
   points_awarded: number;
   current_streak: number;
   credited: boolean;
@@ -301,6 +314,10 @@ export interface LeaderboardResponse {
   updated_at: number;
   entries: LeaderboardEntry[];
   caller_rank: LeaderboardEntry | null;
+  /** The top 50 by best streak, `rank` being the place on that board. Absent on older servers. */
+  streak_entries?: LeaderboardEntry[];
+  /** The caller's place by best streak; null without a streak. Absent on older servers. */
+  caller_streak_rank?: number | null;
 }
 
 export interface LeaderboardSubmitRequest {

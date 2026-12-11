@@ -79,6 +79,91 @@ describe('Leaderboard Routes', () => {
     expect(body.caller_rank).toMatchObject({ wallet_address: outsider, skr_name: 'deckhand.skr' });
   });
 
+  describe('streak board', () => {
+    const insertUser = (
+      env: ReturnType<typeof createTestEnv>['env'],
+      addr: string,
+      row: { best: number; current: number; points: number; createdAt: number }
+    ) =>
+      env.DB.prepare(
+        `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
+         VALUES (?, 0, ?, ?, ?, 0, 0, ?, ?)`
+      )
+        .bind(addr, row.current, row.best, row.points, row.createdAt, row.createdAt)
+        .run();
+
+    it('ranks captains by best streak, then the streak they are on, then bounty, and leaves out those with none', async () => {
+      const { env } = createTestEnv();
+      const now = Date.now();
+      const [rich, longest, onARun, tiedPoorer, never] = Array.from(
+        { length: 5 },
+        () => createTestWallet().publicKeyBase58
+      );
+      await insertUser(env, rich, { best: 2, current: 0, points: 9000, createdAt: now });
+      await insertUser(env, longest, { best: 9, current: 0, points: 100, createdAt: now + 1 });
+      await insertUser(env, onARun, { best: 5, current: 5, points: 300, createdAt: now + 2 });
+      await insertUser(env, tiedPoorer, { best: 5, current: 0, points: 800, createdAt: now + 3 });
+      await insertUser(env, never, { best: 0, current: 0, points: 50, createdAt: now + 4 });
+
+      const res = await app.request('/api/leaderboard', {}, env);
+      const body = (await res.json()) as any;
+
+      expect(body.entries[0].wallet_address).toBe(rich);
+      expect(
+        body.streak_entries.map((e: any) => [e.rank, e.wallet_address, e.best_streak])
+      ).toEqual([
+        [1, longest, 9],
+        [2, onARun, 5],
+        [3, tiedPoorer, 5],
+        [4, rich, 2],
+      ]);
+      expect(body.caller_streak_rank).toBeNull();
+    });
+
+    it("gives the caller's place on the streak board, inside or outside its top 50", async () => {
+      const { env } = createTestEnv();
+      const now = Date.now();
+      const wallets: string[] = [];
+      for (let i = 0; i < 55; i++) {
+        const addr = createTestWallet().publicKeyBase58;
+        wallets.push(addr);
+        // The longer the streak, the smaller the bounty: the two boards run in opposite orders
+        await insertUser(env, addr, { best: 60 - i, current: 0, points: i * 10, createdAt: now + i });
+      }
+      const fresh = createTestWallet().publicKeyBase58;
+      await insertUser(env, fresh, { best: 0, current: 0, points: 5, createdAt: now + 99 });
+
+      const rankFor = async (wallet: string) => {
+        const token = await signAuthJwt(env.JWT_SECRET, wallet, false);
+        const res = await app.request(
+          '/api/leaderboard',
+          { headers: { Authorization: `Bearer ${token}` } },
+          env
+        );
+        return ((await res.json()) as any).caller_streak_rank;
+      };
+
+      const publicBody = (await (await app.request('/api/leaderboard', {}, env)).json()) as any;
+      expect(publicBody.streak_entries).toHaveLength(50);
+      expect(await rankFor(wallets[2])).toBe(3);
+      expect(await rankFor(wallets[52])).toBe(53);
+      // No streak yet, no place on this board
+      expect(await rankFor(fresh)).toBeNull();
+    });
+
+    it('rebuilds a cached board that was saved before streaks were added', async () => {
+      const { env, kv } = createTestEnv();
+      const now = Date.now();
+      const captain = createTestWallet().publicKeyBase58;
+      await insertUser(env, captain, { best: 4, current: 1, points: 10, createdAt: now });
+      await kv.put('leaderboard:top50', JSON.stringify({ updated_at: now, entries: [] }));
+
+      const body = (await (await app.request('/api/leaderboard', {}, env)).json()) as any;
+      expect(body.streak_entries).toHaveLength(1);
+      expect(body.entries).toHaveLength(1);
+    });
+  });
+
   describe('POST /api/leaderboard/submit (guest session credit)', () => {
     const SESSION = '11111111-2222-4333-8444-555555555555';
     const OTHER_SESSION = '99999999-2222-4333-8444-555555555555';

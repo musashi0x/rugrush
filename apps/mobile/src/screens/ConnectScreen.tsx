@@ -29,8 +29,10 @@ import {
   useOptionalMwaAuthContext,
   type UseMwaAuthReturn,
 } from '../hooks/useMwaAuth';
+import { apiClient } from '../services/apiClient';
 import { loadPendingWager } from '../services/blitzSession';
 import { maxAffordableTickets } from '../services/blitzTickets';
+import { captainRecord, type CaptainRecord } from '../services/captainRecord';
 import { copyText } from '../services/clipboard';
 import { FAUCET_URL } from '../services/errors';
 import { formatCaptainShareText, shareWantedPoster } from '../services/posterShare';
@@ -113,6 +115,31 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
   useEffect(() => {
     if (isConnected) void refreshBalance();
   }, [isConnected, refreshBalance]);
+
+  // Wins and losses come with the captain's row on the board; they are read when this tab opens
+  const [tally, setTally] = useState<{ wallet: string; wins: number; losses: number } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!isConnected || !walletAddress) return;
+    let active = true;
+    apiClient
+      .getLeaderboard()
+      .then((board) => {
+        const mine = board.caller_rank;
+        if (active && mine && mine.wallet_address === walletAddress) {
+          setTally({ wallet: walletAddress, wins: mine.wins, losses: mine.losses });
+        }
+      })
+      .catch(() => {
+        // The ledger keeps its dash; the next visit tries again
+      });
+    return () => {
+      active = false;
+    };
+  }, [isConnected, walletAddress]);
+  const record =
+    tally && tally.wallet === walletAddress ? captainRecord(tally.wins, tally.losses) : null;
 
   // "Low" now means the wallet cannot pay for a single Blitz ticket
   const lowOnSol = maxAffordableTickets(solBalanceLamports) < 1;
@@ -270,6 +297,8 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
                     ? `${formatPoints(Math.max(0, rankInfo.nextPoints - user.total_points))} pts to ${rankInfo.nextTitle}`
                     : '★ GRAND LINE EMPEROR · MAX RANK'}
                 </Text>
+
+                <Ledger record={record} />
 
                 <View style={styles.posterFooter}>
                   <Text style={styles.posterFinePrint}>SOLANA DEVNET</Text>
@@ -480,6 +509,61 @@ function Stat({
   );
 }
 
+/**
+ * Wins against losses, printed on the poster like a trader's profit and loss: the win rate
+ * struck on with a rubber stamp (green ink above half, red below), and the two counts either
+ * side of a bar split between them, with a tick at the half-way mark.
+ */
+function Ledger({ record }: { record: CaptainRecord | null }) {
+  const played = record ? record.played > 0 : false;
+  const ink =
+    record?.trend === 'up' ? PRINT_EMERALD : record?.trend === 'down' ? PRINT_CRIMSON : PRINT_INK;
+  return (
+    <View
+      style={styles.ledger}
+      accessible
+      accessibilityLabel={
+        record && record.rateLabel
+          ? `Win rate ${record.rateLabel}, ${record.wins} won, ${record.losses} lost`
+          : 'Win rate: no rounds yet'
+      }
+    >
+      <View style={[styles.ledgerStamp, { borderColor: ink }, !played && styles.ledgerStampBlank]}>
+        <View style={[styles.ledgerStampInner, { borderColor: ink }]}>
+          <Text style={[styles.ledgerStampText, { color: ink }]} numberOfLines={1}>
+            {record?.rateLabel ?? '—'}
+          </Text>
+        </View>
+      </View>
+      <View style={styles.ledgerTally}>
+        <View style={styles.ledgerLabelRow}>
+          <Text style={[styles.ledgerCount, { color: PRINT_EMERALD }]} numberOfLines={1}>
+            {record && played ? `▲ ${record.wins} WON` : ''}
+          </Text>
+          <Text style={styles.ledgerTitle} numberOfLines={1}>
+            {record && !played ? 'NO ROUNDS YET' : 'WIN RATE'}
+          </Text>
+          <Text
+            style={[styles.ledgerCount, styles.ledgerCountRight, { color: PRINT_CRIMSON }]}
+            numberOfLines={1}
+          >
+            {record && played ? `${record.losses} LOST ▼` : ''}
+          </Text>
+        </View>
+        <View style={styles.ledgerBar}>
+          {record && played ? (
+            <>
+              <View style={[styles.ledgerBarWon, { flex: record.wins }]} />
+              <View style={[styles.ledgerBarLost, { flex: record.losses }]} />
+            </>
+          ) : null}
+          <View pointerEvents="none" style={styles.ledgerBarHalf} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
 /** One plank of the Ship's Quarters: a raised key with an art badge, a title and a control. */
 function SettingRow({
   icon,
@@ -598,6 +682,12 @@ export function ConnectScreen(props: ConnectScreenProps) {
 export default ConnectScreen;
 
 const { colors, type, fonts } = pirateTheme;
+
+// The inks of the Blitz poster's printed panel (components/art/WantedPoster.tsx)
+const PRINT_INK = '#331F12';
+const PRINT_MUTED = '#52371E';
+const PRINT_EMERALD = '#116B4A';
+const PRINT_CRIMSON = '#A81F1A';
 
 const styles = StyleSheet.create({
   root: {
@@ -847,6 +937,97 @@ const styles = StyleSheet.create({
     fontSize: 24,
     lineHeight: 28,
     color: colors.sepiaInk,
+  },
+  // The same printed panel as the Blitz poster's trading intel
+  ledger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 10,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: 'rgba(51, 31, 18, 0.34)',
+    backgroundColor: 'rgba(51, 31, 18, 0.065)',
+    paddingLeft: 10,
+    paddingRight: 9,
+    paddingVertical: 7,
+  },
+  // A rubber stamp, struck a little crooked: two rules of the same ink round a wood-type figure
+  ledgerStamp: {
+    borderWidth: 2,
+    borderRadius: 5,
+    padding: 1.5,
+    transform: [{ rotate: '-4deg' }],
+  },
+  ledgerStampBlank: {
+    opacity: 0.45,
+  },
+  ledgerStampInner: {
+    minWidth: 70,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+  },
+  ledgerStampText: {
+    fontFamily: fonts.display,
+    fontSize: 19,
+    lineHeight: 25,
+    includeFontPadding: false,
+  },
+  ledgerTally: {
+    flex: 1,
+    gap: 4,
+  },
+  ledgerLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  ledgerCount: {
+    flex: 1,
+    fontFamily: fonts.hudBold,
+    fontSize: 11.5,
+    lineHeight: 14,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  ledgerCountRight: {
+    textAlign: 'right',
+  },
+  ledgerTitle: {
+    fontFamily: fonts.hudBold,
+    fontSize: 10,
+    lineHeight: 12,
+    letterSpacing: 0.8,
+    color: PRINT_MUTED,
+    includeFontPadding: false,
+  },
+  ledgerBar: {
+    position: 'relative',
+    flexDirection: 'row',
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    borderColor: PRINT_INK,
+    backgroundColor: '#D6B882',
+    overflow: 'hidden',
+  },
+  ledgerBarWon: {
+    backgroundColor: '#158C60',
+  },
+  ledgerBarLost: {
+    backgroundColor: '#C92B38',
+  },
+  ledgerBarHalf: {
+    position: 'absolute',
+    left: '50%',
+    top: 0,
+    bottom: 0,
+    width: 1.5,
+    marginLeft: -0.75,
+    backgroundColor: 'rgba(244, 226, 184, 0.8)',
   },
   posterFooter: {
     flexDirection: 'row',
