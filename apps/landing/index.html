@@ -18,12 +18,13 @@
 
 <!--
   THE DOWNLOAD LINK
-  Put the APK address in data-download-url below. Every download button on the page picks it
-  up. While it is empty the buttons say "coming soon" and lead to the map at the bottom.
+  Set VITE_DOWNLOAD_URL in your deploy environment (or apps/landing/.env) to the APK / Google
+  Drive URL. data-download-url below acts as an optional fallback. While both are empty, the
+  buttons say "coming soon" and lead to the map at the bottom.
 
   PRIVACY AND TERMS
-  Put the address of the deployed RugRush API (no trailing slash) in data-legal-url: the footer
-  then links to its /privacy and /terms pages. While it is empty those two links are left out.
+  Set VITE_LEGAL_URL (or data-legal-url below) to the deployed RugRush API origin (no trailing
+  slash): the footer then links to its /privacy and /terms pages. While empty, both stay hidden.
 -->
 <body data-download-url="" data-legal-url="">
 

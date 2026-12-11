@@ -21,7 +21,7 @@ FONTS = os.path.join(MOBILE, 'assets', 'fonts')
 OUT = os.path.normpath(os.path.join(MOBILE, '..', '..', 'dapp-store'))
 
 SEA, HULL, GOLD, INK, IVORY = '#0B1A33', '#13274A', '#FFB800', '#14110F', '#FFF9EC'
-TAGLINE = 'Call PUMP or DUMP on live Solana tokens in 60s'
+TAGLINE = 'Call PUMP or DUMP on live Solana tokens in 5-30s'
 
 
 def cell(name, index=0):
