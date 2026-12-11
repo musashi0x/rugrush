@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { requireAuth } from '../middleware/auth';
 import { SolanaServiceError, verifyTicketPurchaseTransaction } from '../services/solana';
+import { hasChartOnTheClock, settleAbandonedRuns } from '../services/arcadeRuns';
 import {
   confirmRefundSoon,
   creditTicketPurchase,
@@ -16,6 +17,8 @@ export const ticketRoutes = new Hono<AppEnv>();
 
 ticketRoutes.get('/', requireAuth, async (c) => {
   const walletAddress = c.get('walletAddress')!;
+  // An Arcade chart left unanswered already cost its ticket: the balance says so
+  await settleAbandonedRuns(c.env.DB, walletAddress, Date.now());
   const [tickets, pendingRefund] = await Promise.all([
     getTicketBalance(c.env, walletAddress),
     getPendingRefund(c.env, walletAddress),
@@ -104,6 +107,15 @@ ticketRoutes.post('/purchase', requireAuth, async (c) => {
  */
 ticketRoutes.post('/refund', requireAuth, async (c) => {
   const walletAddress = c.get('walletAddress')!;
+  // The ticket an Arcade run rides on cannot be cashed out from under it: a chart that ran out
+  // is charged first, and one still on the clock has to end
+  await settleAbandonedRuns(c.env.DB, walletAddress, Date.now());
+  if (await hasChartOnTheClock(c.env.DB, walletAddress)) {
+    return c.json(
+      { error: 'Finish your Arcade chart before cashing out', code: 'arcade_in_progress' },
+      409
+    );
+  }
   const refund = await requestTicketRefund(c.env, walletAddress);
   if (!refund) {
     return c.json({ error: 'You have no tickets to cash out', code: 'no_tickets' }, 400);

@@ -9,7 +9,6 @@ import {
   createElement,
   type ReactNode,
 } from 'react';
-import bs58 from 'bs58';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
@@ -50,11 +49,6 @@ const WALLET_REVOKE_TIMEOUT_MS = 10_000;
  */
 export type ConnectPhase = 'idle' | 'nonce' | 'wallet' | 'verify';
 
-export interface SignedLeaderboardPayload {
-  message: string;
-  signature: string;
-}
-
 export interface UseMwaAuthReturn {
   user: UserProfile | null;
   token: string | null;
@@ -86,9 +80,6 @@ export interface UseMwaAuthReturn {
   refreshBalance: () => Promise<number | null>;
   /** Opens the official Solana faucet in the browser (the RPC airdrop method is closed). */
   openFaucet: () => Promise<void>;
-  signLeaderboardSubmission: (
-    sessionId: string,
-  ) => Promise<SignedLeaderboardPayload>;
   refreshProfile: (profile: UserProfile) => Promise<void>;
   /** Stores the session a wallet visit returned (the wallet may have issued a new token). */
   rememberWalletSession: (session: WalletSession) => Promise<void>;
@@ -429,30 +420,6 @@ export function useMwaAuth(): UseMwaAuthReturn {
     }
   }, []);
 
-  const signLeaderboardSubmission = useCallback(
-    async (sessionId: string): Promise<SignedLeaderboardPayload> => {
-      if (!walletSession) {
-        throw new Error('Connect your wallet before submitting to the leaderboard.');
-      }
-      if (!sessionId) {
-        throw new Error('No guest rounds to submit.');
-      }
-
-      const message = `RugRush Leaderboard Submit: ${walletSession.walletAddress}:${sessionId}`;
-      const messageBytes = new TextEncoder().encode(message);
-
-      const signed = await withTimeout(
-        getWalletTransport(walletSession.kind).signMessage(messageBytes, walletSession),
-        WALLET_APPROVAL_TIMEOUT_MS,
-        'The wallet did not answer in time. Nothing was submitted — try again.',
-      );
-
-      await rememberWalletSession(signed.session);
-      return { message, signature: bs58.encode(signed.signature) };
-    },
-    [rememberWalletSession, walletSession],
-  );
-
   const refreshProfile = useCallback(async (profile: UserProfile) => {
     setUser(profile);
     await safeSetStore(USER_PROFILE_KEY, JSON.stringify(profile));
@@ -539,7 +506,6 @@ export function useMwaAuth(): UseMwaAuthReturn {
       togglePracticeBlitz,
       refreshBalance,
       openFaucet,
-      signLeaderboardSubmission,
       refreshProfile,
       rememberWalletSession,
       updateCaptainName,
@@ -569,7 +535,6 @@ export function useMwaAuth(): UseMwaAuthReturn {
       refreshBalance,
       refreshProfile,
       rememberWalletSession,
-      signLeaderboardSubmission,
       signOut,
       solBalanceLamports,
       toggleDebugSgt,

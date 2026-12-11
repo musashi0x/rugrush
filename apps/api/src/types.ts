@@ -124,6 +124,8 @@ export interface UserRow {
   total_points: number;
   wins: number;
   losses: number;
+  /** Shared by Blitz calls and Arcade runs. */
+  blitz_tickets?: number;
   expo_push_token: string | null;
   skr_name?: string | null;
   created_at: number;
@@ -191,4 +193,6 @@ export interface ArcadeRoundRow {
   timeframe?: string | null;
   next_candle_at?: number | null;
   window_start_at?: number | null;
+  /** 1 for a chart dealt to a signed-in wallet: scored, and losing it costs a ticket. */
+  ticketed?: number | null;
 }

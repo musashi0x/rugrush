@@ -102,9 +102,7 @@ export function describeError(err: unknown, fallback: string): string {
     if (lower.includes('coingecko') || lower.includes('price')) {
       return 'Live prices are unavailable right now. Try again in a moment.';
     }
-    if (lower.includes('already credited')) return 'These rounds were already added to your bounty.';
     if (lower.includes('another wallet')) return 'These rounds belong to a different wallet.';
-    if (lower.includes('no played rounds')) return 'There are no finished guest rounds to claim yet.';
     if (lower.includes('nonce')) return 'The sign-in request expired. Tap connect to try again.';
     if (lower.includes('signature')) return 'The wallet signature could not be verified. Try again.';
 

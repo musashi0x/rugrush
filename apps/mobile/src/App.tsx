@@ -69,7 +69,6 @@ function AppShell() {
     [selectedTab],
   );
   const goToConnect = useCallback(() => goToTab('connect'), [goToTab]);
-  const goToLeaderboard = useCallback(() => goToTab('leaderboard'), [goToTab]);
   const showSelectedTab = useCallback(
     () => setActiveTab(selectedTab),
     [selectedTab],
@@ -96,11 +95,7 @@ function AppShell() {
           {stage === 'login' ? (
             <LoginScreen auth={auth} onClose={leaveLogin} />
           ) : stage === 'arcade' ? (
-            <ArcadeScreen
-              auth={auth}
-              onNavigateToConnect={goToConnect}
-              onNavigateToLeaderboard={goToLeaderboard}
-            />
+            <ArcadeScreen auth={auth} onNavigateToConnect={goToConnect} />
           ) : stage === 'blitz' ? (
             <BlitzScreen auth={auth} onNavigateToConnect={goToConnect} />
           ) : stage === 'leaderboard' ? (

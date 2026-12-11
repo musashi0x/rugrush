@@ -28,8 +28,8 @@ describe('Gate 2 Empirical Challenger Probes', () => {
     const now = Date.now();
     const hasSgt = options?.hasSgt ?? false;
     await env.DB.prepare(
-      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)`
+      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, blitz_tickets, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 0, 0, 5, ?, ?)`
     )
       .bind(
         wallet.publicKeyBase58,
@@ -186,10 +186,10 @@ describe('Gate 2 Empirical Challenger Probes', () => {
       const now = Date.now();
 
       await env.DB.prepare(
-        `INSERT INTO arcade_rounds (id, wallet_address, token_address, token_symbol, token_name, entry_close_price, next_close_price, credited, created_at)
-         VALUES ('round-race-1', ?, 'TokAddr', 'BONK', 'Bonk', 1.0, 1.25, 0, ?)`
+        `INSERT INTO arcade_rounds (id, wallet_address, token_address, token_symbol, token_name, entry_close_price, next_close_price, credited, created_at, started_at, ticketed)
+         VALUES ('round-race-1', ?, 'TokAddr', 'BONK', 'Bonk', 1.0, 1.25, 0, ?, ?, 1)`
       )
-        .bind(wallet.publicKeyBase58, now)
+        .bind(wallet.publicKeyBase58, now, now)
         .run();
 
       const [res1, res2] = await Promise.all([
@@ -273,80 +273,6 @@ describe('Gate 2 Empirical Challenger Probes', () => {
       ]);
 
       expect([res1.status, res2.status].sort()).toEqual([200, 401]);
-    });
-
-    it('credits a guest session at most ONCE when POST /api/leaderboard/submit fires concurrently twice', async () => {
-      const { env, kv } = createTestEnv();
-      const { wallet, token } = await seedUser(env, { hasSgt: false });
-      const now = Date.now();
-      const sessionId = 'aaaaaaaa-1111-4222-8333-444444444444';
-
-      // Realistic async KV latency, so both requests pass the cooldown check before either sets it
-      const origGet = kv.get.bind(kv);
-      vi.spyOn(kv, 'get').mockImplementation(async (key: string) => {
-        await new Promise((r) => setTimeout(r, 10));
-        return origGet(key);
-      });
-
-      await env.DB.prepare(
-        `INSERT INTO arcade_rounds (id, wallet_address, token_address, token_symbol, token_name, entry_close_price, next_close_price, user_guess, is_correct, credited, created_at, resolved_at, session_id)
-         VALUES
-           ('r-conc-1', NULL, 'Tok1', 'T1', 'Token 1', 1.0, 1.5, 'PUMP', 1, 0, ?, ?, ?),
-           ('r-conc-2', NULL, 'Tok1', 'T1', 'Token 1', 1.0, 1.5, 'PUMP', 1, 0, ?, ?, ?),
-           ('r-conc-3', NULL, 'Tok1', 'T1', 'Token 1', 1.0, 0.5, 'PUMP', 0, 0, ?, ?, ?)`
-      )
-        .bind(now, now + 100, sessionId, now + 1, now + 101, sessionId, now + 2, now + 102, sessionId)
-        .run();
-
-      const msg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${sessionId}`;
-      const body = JSON.stringify({
-        session_id: sessionId,
-        message: msg,
-        signature: wallet.signMessage(msg),
-      });
-
-      const [res1, res2] = await Promise.all([
-        app.request(
-          '/api/leaderboard/submit',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body,
-          },
-          env
-        ),
-        app.request(
-          '/api/leaderboard/submit',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body,
-          },
-          env
-        ),
-      ]);
-
-      const bodies = await Promise.all([res1.json(), res2.json()]) as { points_credited?: number }[];
-      const totalCredited = bodies.reduce((sum, b) => sum + Number(b.points_credited ?? 0), 0);
-      expect(totalCredited).toBe(100);
-      // The loser is turned away by the atomic claim (409) or by the cooldown (429), whichever it meets first
-      const submitStatuses = [res1.status, res2.status].sort();
-      expect(submitStatuses[0]).toBe(200);
-      expect([409, 429]).toContain(submitStatuses[1]);
-
-      const userRow = await env.DB.prepare(
-        'SELECT total_points, wins, losses, current_streak, best_streak FROM users WHERE wallet_address = ?'
-      )
-        .bind(wallet.publicKeyBase58)
-        .first<Record<string, number>>();
-      // The whole session lands in one request, so the streak is replayed in order: W, W, L
-      expect(userRow).toEqual({
-        total_points: 100,
-        wins: 2,
-        losses: 1,
-        current_streak: 0,
-        best_streak: 2,
-      });
     });
   });
 
@@ -652,99 +578,6 @@ describe('Gate 2 Empirical Challenger Probes', () => {
       expect(res.status).toBe(201);
       const body = (await res.json()) as { seeker_multiplier: number };
       expect(body.seeker_multiplier).toBe(1);
-    });
-  });
-
-  describe('3. Boundary & Adversarial Inputs on POST /api/leaderboard/submit', () => {
-    it('rejects cherry-picked rounds, malformed session ids, credited sessions, and sessions of another wallet', async () => {
-      const { env } = createTestEnv();
-      const { wallet, token } = await seedUser(env, { hasSgt: false });
-      const { wallet: otherWallet } = await seedUser(env, { hasSgt: false });
-      const now = Date.now();
-      const mixed = 'aaaaaaaa-1111-4222-8333-444444444444';
-      const credited = 'bbbbbbbb-1111-4222-8333-444444444444';
-      const foreign = 'cccccccc-1111-4222-8333-444444444444';
-
-      await env.DB.prepare(
-        `INSERT INTO arcade_rounds (id, wallet_address, token_address, token_symbol, token_name, entry_close_price, next_close_price, user_guess, is_correct, credited, created_at, resolved_at, session_id)
-         VALUES
-           ('r-win', NULL, 'Tok1', 'T1', 'Token 1', 1.0, 1.2, 'PUMP', 1, 0, ?, ?, ?),
-           ('r-loss', NULL, 'Tok1', 'T1', 'Token 1', 1.0, 0.8, 'PUMP', 0, 0, ?, ?, ?),
-           ('r-credited', ?, 'Tok2', 'T2', 'Token 2', 1.0, 1.2, 'PUMP', 1, 1, ?, ?, ?),
-           ('r-other', ?, 'Tok3', 'T3', 'Token 3', 1.0, 1.2, 'PUMP', 1, 0, ?, ?, ?)`
-      )
-        .bind(
-          now, now + 1, mixed,
-          now + 2, now + 3, mixed,
-          wallet.publicKeyBase58, now, now + 1, credited,
-          otherWallet.publicKeyBase58, now, now + 1, foreign
-        )
-        .run();
-
-      const post = async (payload: Record<string, unknown>, signedId: string) => {
-        const msg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${signedId}`;
-        return app.request(
-          '/api/leaderboard/submit',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ ...payload, message: msg, signature: wallet.signMessage(msg) }),
-          },
-          env
-        );
-      };
-
-      // The pre-fix exploit: name only the winning round. The field is no longer honoured.
-      expect((await post({ round_ids: ['r-win'] }, 'r-win')).status).toBe(400);
-      // Extra round_ids next to a session are ignored: the loss is credited with the win
-      expect((await post({ session_id: 'not-a-uuid' }, 'not-a-uuid')).status).toBe(400);
-      expect((await post({ session_id: `${mixed}' OR 1=1 --` }, mixed)).status).toBe(400);
-      expect((await post({ session_id: credited }, credited)).status).toBe(409);
-      expect((await post({ session_id: foreign }, foreign)).status).toBe(400);
-
-      const okRes = await post({ session_id: mixed, round_ids: ['r-win'] }, mixed);
-      expect(okRes.status).toBe(200);
-      expect(await okRes.json()).toMatchObject({
-        points_credited: 50,
-        rounds_credited: 2,
-        wins_credited: 1,
-        losses_credited: 1,
-        current_streak: 0,
-      });
-    });
-
-    it('does NOT grant 2x SGT multiplier for debug_sgt=true on POST /api/leaderboard/submit in production', async () => {
-      const { env } = createTestEnv({ ENVIRONMENT: 'production' });
-      const { wallet, token } = await seedUser(env, { hasSgt: false });
-      const prodSession = 'dddddddd-1111-4222-8333-444444444444';
-      const now = Date.now();
-
-      await env.DB.prepare(
-        `INSERT INTO arcade_rounds (id, wallet_address, token_address, token_symbol, token_name, entry_close_price, next_close_price, user_guess, is_correct, credited, created_at, resolved_at, session_id)
-         VALUES ('r-prod-1', NULL, 'Tok1', 'T1', 'Token 1', 1.0, 1.5, 'PUMP', 1, 0, ?, ?, ?)`
-      )
-        .bind(now, now + 10, prodSession)
-        .run();
-
-      const msg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${prodSession}`;
-      const res = await app.request(
-        '/api/leaderboard/submit',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({
-            session_id: prodSession,
-            message: msg,
-            signature: wallet.signMessage(msg),
-            debug_sgt: true,
-          }),
-        },
-        env
-      );
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as { points_credited: number; total_points: number };
-      expect(body.points_credited).toBe(50);
-      expect(body.total_points).toBe(50);
     });
   });
 

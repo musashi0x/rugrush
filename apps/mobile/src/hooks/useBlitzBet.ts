@@ -66,7 +66,7 @@ export class PendingWagerError extends Error {
 /** The player has no ticket to bet with; nothing was spent. */
 export class NoTicketsError extends Error {
   constructor() {
-    super('You are out of Blitz tickets. Buy more to keep playing.');
+    super('You are out of tickets. Buy more to keep playing.');
     this.name = 'NoTicketsError';
     Object.setPrototypeOf(this, NoTicketsError.prototype);
   }

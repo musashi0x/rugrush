@@ -6,6 +6,12 @@ import {
   getArcadeOverdriveConfig,
 } from '../services/arcadeOverdrive';
 import { ARCADE_WINDOW, getArcadeOhlcv } from '../services/coingecko';
+import {
+  chargeIfRoundOpen,
+  settleAbandonedRuns,
+  startScoredChart,
+} from '../services/arcadeRuns';
+import { getTicketBalance } from '../services/tickets';
 import type { AppEnv, ArcadeRoundRow, CandleTuple, Direction, UserRow } from '../types';
 
 /** Default base time the player sees on the clock at streak 0. */
@@ -117,8 +123,22 @@ function chartProofOf(round: ArcadeRoundRow): {
   };
 }
 
+const noTickets = (c: Context<AppEnv>) =>
+  c.json({ error: 'You need a ticket to play the Arcade', code: 'no_tickets', tickets: 0 }, 402);
+
 arcadeRoutes.get('/round', optionalAuth, async (c) => {
   const walletAddress = c.get('walletAddress') ?? null;
+
+  // A signed-in wallet plays for points, and its run rides on a ticket: the app asks for that
+  // with `ticket=1`. A guest plays practice. So does an app built before tickets, which deals a
+  // chart whenever its tab opens: charging for charts nobody chose to start would be a trap.
+  const rankedWallet = c.req.query('ticket') === '1' ? walletAddress : null;
+  let tickets: number | null = null;
+  if (rankedWallet) {
+    await settleAbandonedRuns(c.env.DB, rankedWallet, Date.now());
+    tickets = await getTicketBalance(c.env, rankedWallet);
+    if (tickets < 1) return noTickets(c);
+  }
 
   if (!(await allowRound(c, walletAddress))) {
     return c.json({ error: 'Too many Arcade rounds. Take a short break and try again.' }, 429);
@@ -131,7 +151,12 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
     sessionId = SESSION_ID_REGEX.test(requested) ? requested.toLowerCase() : crypto.randomUUID();
   }
 
-  const prefetch = c.req.query('prefetch') === '1' || c.req.query('prefetch') === 'true';
+  // A scored chart is always dealt with its clock stopped: the app starts it (POST /start) when
+  // the chart is on screen. A deal whose answer never reached the player costs them nothing.
+  const prefetch =
+    rankedWallet !== null ||
+    c.req.query('prefetch') === '1' ||
+    c.req.query('prefetch') === 'true';
 
   const source = await getArcadeOhlcv(c.env);
   if (source.candles.length < ARCADE_WINDOW) {
@@ -140,9 +165,9 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
 
   const now = Date.now();
   let activeStreak = 0;
-  if (walletAddress) {
+  if (rankedWallet) {
     const user = await c.env.DB.prepare('SELECT current_streak FROM users WHERE wallet_address = ?')
-      .bind(walletAddress)
+      .bind(rankedWallet)
       .first<{ current_streak: number }>();
     activeStreak = Number(user?.current_streak ?? 0);
   } else if (sessionId) {
@@ -169,8 +194,8 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
        id, wallet_address, token_address, token_symbol, token_name,
        entry_close_price, next_close_price, credited, created_at, session_id,
        deadline_at, guess_seconds, started_at, streak_multiplier, speed_bonus, points_awarded,
-       pool_address, timeframe, next_candle_at, window_start_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)`
+       pool_address, timeframe, next_candle_at, window_start_at, ticketed
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`
   )
     .bind(
       roundId,
@@ -189,7 +214,8 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
       proofPool,
       proofPool ? source.timeframe : null,
       proofPool ? Number(window[ARCADE_WINDOW - 1][0]) : null,
-      proofPool ? Number(window[0][0]) : null
+      proofPool ? Number(window[0][0]) : null,
+      rankedWallet ? 1 : 0
     )
     .run();
 
@@ -206,6 +232,8 @@ arcadeRoutes.get('/round', optionalAuth, async (c) => {
     streak_multiplier: overdrive.multiplier,
     snap_bonus_seconds: ARCADE_SNAP_CALL_SECONDS,
     active_streak: activeStreak,
+    practice: rankedWallet === null,
+    tickets,
   });
 });
 
@@ -262,13 +290,46 @@ arcadeRoutes.post('/start', optionalAuth, async (c) => {
   }
 
   const deadlineAt = now + guessSeconds * 1000 + ARCADE_GUESS_GRACE_MS;
-  await c.env.DB.prepare(
-    `UPDATE arcade_rounds
-     SET started_at = ?, deadline_at = ?
-     WHERE id = ? AND started_at IS NULL AND resolved_at IS NULL`
-  )
-    .bind(now, deadlineAt, roundId)
-    .run();
+  if (round.ticketed === 1 && walletAddress) {
+    // A chart left unanswered is a lost run before it is anything else
+    await settleAbandonedRuns(c.env.DB, walletAddress, now);
+    const started = await startScoredChart(c.env.DB, {
+      roundId,
+      walletAddress,
+      now,
+      deadlineAt,
+    });
+    if (!started) {
+      const current = await c.env.DB.prepare(
+        'SELECT started_at, deadline_at, resolved_at FROM arcade_rounds WHERE id = ?'
+      )
+        .bind(roundId)
+        .first<Pick<ArcadeRoundRow, 'started_at' | 'deadline_at' | 'resolved_at'>>();
+      // The same request twice: the first one started it
+      if (current?.started_at && current.deadline_at && current.resolved_at === null) {
+        return c.json({
+          round_id: roundId,
+          started_at: current.started_at,
+          deadline_at: current.deadline_at,
+          guess_seconds: guessSeconds,
+          server_time: now,
+        });
+      }
+      if ((await getTicketBalance(c.env, walletAddress)) < 1) return noTickets(c);
+      return c.json(
+        { error: 'Your last chart is still on the clock', code: 'round_in_progress' },
+        409
+      );
+    }
+  } else {
+    await c.env.DB.prepare(
+      `UPDATE arcade_rounds
+       SET started_at = ?, deadline_at = ?
+       WHERE id = ? AND started_at IS NULL AND resolved_at IS NULL`
+    )
+      .bind(now, deadlineAt, roundId)
+      .run();
+  }
 
   return c.json({
     round_id: roundId,
@@ -311,23 +372,30 @@ arcadeRoutes.post('/timeout', optionalAuth, async (c) => {
   }
 
   const now = Date.now();
-  await c.env.DB.prepare(
+  const close = c.env.DB.prepare(
     `UPDATE arcade_rounds
      SET resolved_at = ?, is_correct = 0
      WHERE id = ? AND resolved_at IS NULL`
-  )
-    .bind(now, roundId)
-    .run();
+  ).bind(now, roundId);
 
-  if (walletAddress) {
-    await c.env.DB.prepare(
-      `UPDATE users SET current_streak = 0, updated_at = ? WHERE wallet_address = ?`
-    )
-      .bind(now, walletAddress)
-      .run();
+  // A practice chart costs nothing and leaves the wallet's streak alone. So does a scored chart
+  // whose clock never started: nobody was shown it.
+  const rankedWallet = round.ticketed === 1 ? walletAddress : null;
+  if (rankedWallet) {
+    await c.env.DB.batch([
+      chargeIfRoundOpen(c.env.DB, { walletAddress: rankedWallet, roundId, now }),
+      close,
+    ]);
+  } else {
+    await close.run();
   }
 
-  return c.json({ ok: true, current_streak: 0, server_time: now });
+  return c.json({
+    ok: true,
+    current_streak: 0,
+    server_time: now,
+    tickets: rankedWallet ? await getTicketBalance(c.env, rankedWallet) : null,
+  });
 });
 
 arcadeRoutes.post('/guess', optionalAuth, async (c) => {
@@ -366,17 +434,38 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
   }
 
   const now = Date.now();
+  // Points, streak and the ticket belong to a chart dealt to a signed-in wallet. A chart dealt
+  // to a guest is practice for good, whoever answers it.
+  const rankedWallet = round.ticketed === 1 ? walletAddress : null;
+
+  // A scored chart has no answer before its clock runs: otherwise it could be studied at leisure
+  if (rankedWallet && (round.started_at === null || round.started_at === undefined)) {
+    return c.json({ error: 'This chart has not started', code: 'not_started' }, 409);
+  }
 
   // The dynamic countdown timer is enforced here, not only on the device. A late round is closed
-  // unanswered: no points, and it does not count as a win or a loss.
+  // unanswered: no points, and for a ticketed run the fuse burning out is a lost run.
   if (round.deadline_at !== null && now > round.deadline_at) {
-    await c.env.DB.prepare(
+    const close = c.env.DB.prepare(
       `UPDATE arcade_rounds SET resolved_at = ?, is_correct = 0
        WHERE id = ? AND resolved_at IS NULL`
-    )
-      .bind(now, roundId)
-      .run();
-    return c.json({ error: 'Time is up for this chart', expired: true }, 410);
+    ).bind(now, roundId);
+    if (rankedWallet) {
+      await c.env.DB.batch([
+        chargeIfRoundOpen(c.env.DB, { walletAddress: rankedWallet, roundId, now }),
+        close,
+      ]);
+    } else {
+      await close.run();
+    }
+    return c.json(
+      {
+        error: 'Time is up for this chart',
+        expired: true,
+        tickets: rankedWallet ? await getTicketBalance(c.env, rankedWallet) : null,
+      },
+      410
+    );
   }
 
   const isCorrect =
@@ -393,17 +482,26 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
           ).toFixed(4)
         );
 
-  const isAuthenticated = walletAddress !== null;
-  const creditedInt = isAuthenticated ? 1 : 0;
+  const creditedInt = rankedWallet ? 1 : 0;
 
   let user: UserRow | null = null;
   let streakBeforeRound = 0;
   let hasSgt = false;
 
-  if (isAuthenticated && walletAddress) {
+  if (rankedWallet) {
     user = await c.env.DB.prepare('SELECT * FROM users WHERE wallet_address = ?')
-      .bind(walletAddress)
+      .bind(rankedWallet)
       .first<UserRow>();
+    // The ticket was spent while this chart was up: nothing rides on the call. The chart is
+    // closed unanswered, so it cannot come back as a lost run after the player buys again.
+    if (Number(user?.blitz_tickets ?? 0) < 1) {
+      await c.env.DB.prepare(
+        'UPDATE arcade_rounds SET resolved_at = ?, is_correct = 0 WHERE id = ? AND resolved_at IS NULL'
+      )
+        .bind(now, roundId)
+        .run();
+      return noTickets(c);
+    }
     streakBeforeRound = Number(user?.current_streak ?? 0);
     hasSgt =
       user?.has_seeker_sgt === 1 ||
@@ -422,12 +520,11 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
     hasSgt,
   });
 
-  const updateRes = await c.env.DB.prepare(
+  const closeWithCall = c.env.DB.prepare(
     `UPDATE arcade_rounds
      SET user_guess = ?,
          is_correct = ?,
          resolved_at = ?,
-         wallet_address = COALESCE(wallet_address, ?),
          credited = ?,
          started_at = COALESCE(started_at, ?),
          streak_multiplier = ?,
@@ -439,15 +536,25 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
       direction as Direction,
       isCorrect ? 1 : 0,
       now,
-      walletAddress,
       creditedInt,
       effectiveStart,
       score.streakMultiplier,
       score.snapCall ? 1 : 0,
       score.preSgtPoints,
       roundId
-    )
-    .run();
+    );
+
+  // A wrong call on a scored chart takes the ticket in the same transaction that closes it
+  let updateRes: D1Result;
+  if (rankedWallet && !isCorrect) {
+    [, updateRes] = await c.env.DB.batch([
+      chargeIfRoundOpen(c.env.DB, { walletAddress: rankedWallet, roundId, now, countLoss: true }),
+      closeWithCall,
+    ]);
+  } else {
+    updateRes = await closeWithCall.run();
+  }
+
 
   if (Number(updateRes.meta?.changes ?? 0) !== 1) {
     return c.json({ error: 'Arcade round already resolved' }, 409);
@@ -456,7 +563,7 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
   const currentStreak = isCorrect ? streakBeforeRound + 1 : 0;
   const nextTier = getArcadeOverdriveConfig(currentStreak);
 
-  if (isAuthenticated && walletAddress) {
+  if (rankedWallet) {
     if (isCorrect) {
       const newBest = Math.max(Number(user?.best_streak ?? 0), currentStreak);
       await c.env.DB.prepare(
@@ -464,27 +571,20 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
          SET current_streak = ?, best_streak = ?, total_points = total_points + ?, wins = wins + 1, updated_at = ?
          WHERE wallet_address = ?`
       )
-        .bind(currentStreak, newBest, score.pointsAwarded, now, walletAddress)
-        .run();
-    } else {
-      await c.env.DB.prepare(
-        `UPDATE users
-         SET current_streak = 0, losses = losses + 1, updated_at = ?
-         WHERE wallet_address = ?`
-      )
-        .bind(now, walletAddress)
+        .bind(currentStreak, newBest, score.pointsAwarded, now, rankedWallet)
         .run();
     }
 
     await c.env.CACHE.delete('leaderboard:top50');
   }
 
-  const totalRow =
-    isAuthenticated && walletAddress
-      ? await c.env.DB.prepare('SELECT total_points FROM users WHERE wallet_address = ?')
-          .bind(walletAddress)
-          .first<{ total_points: number }>()
-      : null;
+  const totalRow = rankedWallet
+    ? await c.env.DB.prepare(
+        'SELECT total_points, blitz_tickets FROM users WHERE wallet_address = ?'
+      )
+        .bind(rankedWallet)
+        .first<{ total_points: number; blitz_tickets: number }>()
+    : null;
 
   return c.json({
     is_correct: isCorrect,
@@ -500,8 +600,10 @@ arcadeRoutes.post('/guess', optionalAuth, async (c) => {
     chart_proof: isCorrect ? null : chartProofOf(round),
     points_awarded: score.pointsAwarded,
     current_streak: currentStreak,
-    credited: isAuthenticated,
+    credited: rankedWallet !== null,
     total_points: totalRow ? Number(totalRow.total_points ?? 0) : null,
+    // What the wallet holds after this call: a lost run took one
+    tickets: totalRow ? Number(totalRow.blitz_tickets ?? 0) : null,
     session_id: round.session_id,
     streak_multiplier: score.streakMultiplier,
     overdrive_tier: tierBefore.tier,

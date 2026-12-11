@@ -449,6 +449,25 @@ describe('apiClient request handling', () => {
     ]);
   });
 
+  it('asks for a scored chart, one that rides on a ticket, only for a signed-in run', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ round_id: 'r1', session_id: null }));
+    const client = createApiClient({
+      baseUrl: 'http://api.test',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    await client.getArcadeRound(null, { ticket: true });
+    await client.getArcadeRound(null, { ticket: true, prefetch: true });
+    await client.getArcadeRound('s1', { ticket: false });
+
+    const urls = fetchImpl.mock.calls.map((call) => String((call as unknown as [string])[0]));
+    expect(urls).toEqual([
+      'http://api.test/api/arcade/round?ticket=1',
+      'http://api.test/api/arcade/round?prefetch=1&ticket=1',
+      'http://api.test/api/arcade/round?session_id=s1',
+    ]);
+  });
+
   it('syncs the server clock from any response carrying server_time', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(50_000);

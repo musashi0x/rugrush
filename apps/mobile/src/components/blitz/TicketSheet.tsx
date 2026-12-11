@@ -39,11 +39,13 @@ export interface TicketSheetProps {
   onOpenFaucet: () => void;
   maxHeight: number;
   bottomInset: number;
+  /** What a ticket does on the screen that opened the counter. Defaults to the Blitz rules. */
+  rules?: string;
 }
 
 /**
- * The Blitz ticket counter: buy any number of tickets with one wallet approval, then every call
- * spends a ticket without opening the wallet. Unspent tickets cash out at the price paid.
+ * The ticket counter: buy any number of tickets with one wallet approval, then a Blitz call or
+ * an Arcade run spends one without opening the wallet. Unspent tickets cash out at the price paid.
  */
 export function TicketSheet(props: TicketSheetProps) {
   return (
@@ -82,6 +84,7 @@ function TicketSheetBody({
   onOpenFaucet,
   maxHeight,
   bottomInset,
+  rules,
 }: TicketSheetProps) {
   const [wanted, setWanted] = useState(DEFAULT_QUANTITY);
   const [askCashOut, setAskCashOut] = useState(false);
@@ -116,7 +119,7 @@ function TicketSheetBody({
       <View style={styles.grip} />
       <View style={styles.header}>
         <Text style={styles.headerGlyph}>🎟</Text>
-        <Text style={styles.title}>Blitz tickets</Text>
+        <Text style={styles.title}>Tickets</Text>
         <View style={styles.grow} />
         <Pressable
           onPressIn={playSmallButtonTap}
@@ -142,7 +145,7 @@ function TicketSheetBody({
         </View>
 
         <Text style={styles.rules}>
-          1 ticket = 1 call · win pays {winPays} SOL · a flat price returns it
+          {rules ?? `1 ticket = 1 call · win pays ${winPays} SOL · a flat price returns it`}
         </Text>
 
         {pendingPurchase && !busy ? (

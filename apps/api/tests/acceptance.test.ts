@@ -75,7 +75,7 @@ describe('Black-box Acceptance Checks (SPEC.md Contracts)', () => {
     expect(forbiddenRes.status).toBe(403);
   });
 
-  it('rejects malformed push token (400), unknown arcade round (404), and tampered leaderboard submit message (400)', async () => {
+  it('rejects malformed push token (400), unknown arcade round (404), and a guest-round claim (410)', async () => {
     const { env } = createTestEnv();
     const wallet = createTestWallet();
     const now = Date.now();
@@ -130,6 +130,7 @@ describe('Black-box Acceptance Checks (SPEC.md Contracts)', () => {
       },
       env
     );
-    expect(tamperedSubmitRes.status).toBe(400);
+    // Guest rounds are practice now: there is nothing left to claim, signed correctly or not
+    expect(tamperedSubmitRes.status).toBe(410);
   });
 });

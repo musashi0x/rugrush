@@ -74,7 +74,7 @@ const LANDING = `
 <h2>Two ways to play</h2>
 <ul>
   <li><strong>Blitz.</strong> Buy tickets from your wallet with one approval (0.0025 Devnet SOL each, as many as you like), then swipe PUMP or DUMP on a trending token: each call spends one ticket and starts at once, with no wallet prompt. Call it right and the vault pays 0.00475 Devnet SOL to your wallet. Unspent tickets can be cashed out at any time.</li>
-  <li><strong>Blind Chart Arcade.</strong> Thirty anonymous candles, ten seconds, one question: does candle 31 close higher or lower? No wallet needed to start; sign in to put your run on the board.</li>
+  <li><strong>Blind Chart Arcade.</strong> Thirty anonymous candles, ten seconds, one question: does candle 31 close higher or lower? No wallet needed to practise. Signed in, a run rides on one ticket and scores points: the ticket is yours until a call goes wrong.</li>
 </ul>
 <h2>Built for Seeker</h2>
 <ul>
@@ -95,7 +95,7 @@ const PRIVACY = `
   <li>Your <strong>wallet address</strong> (a public key).</li>
   <li>Your <strong>scores</strong>: bounty points, current and best streak, wins and losses.</li>
   <li>Your <strong>wagers</strong> in Blitz: the token, your call, entry and exit price, the result, and the signature of the payout transaction.</li>
-  <li>Your <strong>Blitz tickets</strong>: how many you hold, your ticket purchases (the transaction signature, the number of tickets and the amount) and your cash-outs.</li>
+  <li>Your <strong>tickets</strong>: how many you hold, your ticket purchases (the transaction signature, the number of tickets and the amount) and your cash-outs.</li>
   <li>Your Blind Chart Arcade rounds: the chart shown, your guess and whether it was right.</li>
   <li>Your <strong>.skr</strong> name, if your wallet has one, and whether your wallet holds a Seeker Genesis Token (and which token earned the perk). Both are read from public on-chain data.</li>
   <li>A <strong>push notification token</strong>, only if you turn notifications on.</li>
@@ -151,7 +151,7 @@ const TERMS = `
 <h2>How rounds are decided</h2>
 <ul>
   <li><strong>Blitz:</strong> a ticket costs 0.0025 Devnet SOL and you can buy any number in one transaction. Each call spends one ticket. When the round's timer ends the server compares the token's price with the price at entry: a correct call pays 0.00475 Devnet SOL to your wallet, an unchanged price gives the ticket back, a wrong call loses it. Unspent tickets can be cashed out at full price at any time. Tickets belong to the wallet that bought them and cannot be transferred.</li>
-  <li><strong>Arcade:</strong> you have 10 seconds to call the next candle; the server decides and keeps the deadline.</li>
+  <li><strong>Arcade:</strong> you have 10 seconds to call the next candle; the server decides and keeps the deadline. Signed in, you need a ticket to be dealt a chart, the same tickets Blitz uses. A run keeps its ticket while your calls are right and loses it on a wrong call, when the timer runs out, or when you leave a chart unanswered. The Arcade pays points, never SOL. Without a wallet the charts are practice: free, and never scored.</li>
   <li>Prices come from CoinGecko. The server's reading at settlement is final, including when data is delayed or a token stops trading.</li>
 </ul>
 

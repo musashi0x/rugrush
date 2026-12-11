@@ -800,7 +800,7 @@ async function placeBetWithTicket(
   }
 
   const noTickets = () =>
-    c.json({ error: 'You have no Blitz tickets left', code: 'no_tickets' }, 402);
+    c.json({ error: 'You have no tickets left', code: 'no_tickets' }, 402);
   const roundInProgress = async () => {
     // The running round may be THIS swipe's own (a retry that raced the first attempt):
     // then the answer is that round, never "another round is running, no ticket was spent"

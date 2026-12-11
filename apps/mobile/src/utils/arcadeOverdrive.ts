@@ -111,9 +111,10 @@ export function getArcadeOverdrive(streak: number): ArcadeOverdriveVisual {
  * the prompt counts rounds in the current run instead of naming a candle. A hit is counted as
  * soon as it lands, so while its win banner shows `hitsThisRun` already includes that round.
  */
-export function arcadePrompt(hitsThisRun: number, showingWin: boolean): string {
+export function arcadePrompt(hitsThisRun: number, showingWin: boolean, practice = false): string {
   const round = showingWin ? Math.max(1, hitsThisRun) : hitsThisRun + 1;
-  return `Round ${round} · Next candle: higher or lower?`;
+  // A guest's run is a demo: free, and never scored
+  return `${practice ? 'Demo' : 'Round'} ${round} · Next candle: higher or lower?`;
 }
 
 export function formatMultiplier(mult: number): string {

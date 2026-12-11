@@ -1305,7 +1305,7 @@ function BlitzScreenContent({
       }
 
       if (!isConnected || !walletAddress) {
-        setActionBanner('Connect your Solana wallet to buy Blitz tickets and make a call.');
+        setActionBanner('Connect your Solana wallet to buy tickets and make a call.');
         setCardResetKey((prev) => prev + 1);
         return;
       }
@@ -1582,7 +1582,7 @@ function BlitzScreenContent({
               tickets === 0 ? pirateTheme.colors.treasureGold : pirateTheme.colors.ivory
             }
             onPress={openTicketSheet}
-            accessibilityLabel={`${tickets ?? 0} Blitz tickets. Tap to buy tickets or cash out.`}
+            accessibilityLabel={`${tickets ?? 0} tickets. Tap to buy tickets or cash out.`}
           />
         ) : null}
         {isConnected ? (
@@ -1603,7 +1603,7 @@ function BlitzScreenContent({
           <GhostButton
             onPress={onNavigateToConnect}
             active
-            accessibilityLabel="Connect wallet to buy Blitz tickets"
+            accessibilityLabel="Connect wallet to buy tickets"
           >
             <WalletIcon size={22} />
           </GhostButton>

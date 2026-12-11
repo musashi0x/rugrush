@@ -392,7 +392,7 @@ authRoutes.delete('/account', requireAuth, async (c) => {
   ]);
   if (ticketsHeld) {
     return c.json(
-      { error: 'Cash out your Blitz tickets before deleting your data', code: 'tickets_held' },
+      { error: 'Cash out your tickets before deleting your data', code: 'tickets_held' },
       409
     );
   }

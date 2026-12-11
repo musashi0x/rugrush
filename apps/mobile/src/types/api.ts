@@ -237,8 +237,8 @@ export interface ArcadeRoundResponse {
   timeframe: '1m' | '15m';
   candles: ArcadeCandle[];
   /**
-   * Groups a guest's rounds so they can be claimed together after connecting a wallet.
-   * null for signed-in players, whose rounds are credited as they are played.
+   * Groups a guest's practice rounds so their streak carries from one chart to the next.
+   * null for signed-in players, whose streak is kept on their profile.
    */
   session_id: string | null;
   guess_seconds: number;
@@ -250,6 +250,10 @@ export interface ArcadeRoundResponse {
   streak_multiplier?: number;
   snap_bonus_seconds?: number;
   active_streak?: number;
+  /** True for a guest's chart: free, never scored. Absent on servers older than Arcade tickets. */
+  practice?: boolean;
+  /** The signed-in wallet's tickets when the chart was dealt; null for a guest. */
+  tickets?: number | null;
 }
 
 export interface ArcadeStartResponse {
@@ -264,6 +268,8 @@ export interface ArcadeTimeoutResponse {
   ok: boolean;
   current_streak: number;
   server_time: number;
+  /** What the wallet holds after the burnt fuse took the run's ticket; null for practice. */
+  tickets?: number | null;
 }
 
 export interface ArcadeGuessRequest {
@@ -300,6 +306,8 @@ export interface ArcadeGuessResponse {
   credited: boolean;
   /** Only meaningful when `credited` is true. */
   total_points?: number;
+  /** What the wallet holds after the call: a lost run took one. null for practice. */
+  tickets?: number | null;
   session_id?: string | null;
   streak_multiplier?: number;
   overdrive_tier?: ArcadeOverdriveTier;
@@ -320,21 +328,3 @@ export interface LeaderboardResponse {
   caller_streak_rank?: number | null;
 }
 
-export interface LeaderboardSubmitRequest {
-  /** The guest session to credit: every played round in it counts, wins and losses. */
-  session_id: string;
-  signature: string;
-  message: string;
-  debug_sgt?: boolean;
-}
-
-export interface LeaderboardSubmitResponse {
-  points_credited: number;
-  rounds_credited: number;
-  wins_credited: number;
-  losses_credited: number;
-  total_points: number;
-  current_streak: number;
-  best_streak: number;
-  rank: number;
-}

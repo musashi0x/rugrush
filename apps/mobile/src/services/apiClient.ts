@@ -24,8 +24,6 @@ import type {
   DebugSgtResponse,
   DeleteAccountResponse,
   LeaderboardResponse,
-  LeaderboardSubmitRequest,
-  LeaderboardSubmitResponse,
   ProfileUpdateResponse,
   PushTokenResponse,
 } from '../types/api';
@@ -392,11 +390,16 @@ export class RugRushApiClient {
   // Arcade endpoints
   public getArcadeRound(
     sessionId?: string | null,
-    options?: { prefetch?: boolean },
+    options?: {
+      prefetch?: boolean;
+      /** A signed-in run: scored, and it rides on a ticket. Without it the chart is practice. */
+      ticket?: boolean;
+    },
   ): Promise<ArcadeRoundResponse> {
     const params: string[] = [];
     if (sessionId) params.push(`session_id=${encodeURIComponent(sessionId)}`);
     if (options?.prefetch) params.push('prefetch=1');
+    if (options?.ticket) params.push('ticket=1');
     const query = params.length > 0 ? `?${params.join('&')}` : '';
     return this.request<ArcadeRoundResponse>(`/api/arcade/round${query}`, {
       method: 'GET',
@@ -430,15 +433,6 @@ export class RugRushApiClient {
   public getLeaderboard(): Promise<LeaderboardResponse> {
     return this.request<LeaderboardResponse>('/api/leaderboard', {
       method: 'GET',
-    });
-  }
-
-  public submitLeaderboard(
-    payload: LeaderboardSubmitRequest,
-  ): Promise<LeaderboardSubmitResponse> {
-    return this.request<LeaderboardSubmitResponse>('/api/leaderboard/submit', {
-      method: 'POST',
-      body: payload,
     });
   }
 }

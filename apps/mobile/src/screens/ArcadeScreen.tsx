@@ -23,8 +23,10 @@ import { ScrollCard } from '../components/art/ScrollCard';
 import { Sprite } from '../components/art/Sprite';
 import { SealedCandles } from '../components/charts/SealedCandles';
 import { formatChartPrice } from '../components/charts/chartData';
+import { TicketCounter } from '../components/blitz/TicketCounter';
 import { ChartProof } from '../components/ChartProof';
 import { CoinGeckoAttribution } from '../components/CoinGeckoAttribution';
+import { DemoFuse } from '../components/DemoFuse';
 import { FuseTimer } from '../components/FuseTimer';
 import { SwipeCard, type SwipeCardHandle } from '../components/SwipeCard';
 import { ChunkyButton, DuelBar, GhostButton } from '../components/ui/Buttons';
@@ -40,12 +42,10 @@ import {
   useOptionalMwaAuthContext,
   type UseMwaAuthReturn,
 } from '../hooks/useMwaAuth';
+import { useArcadeDemo } from '../hooks/useArcadeDemo';
+import { useBlitzTickets } from '../hooks/useBlitzTickets';
 import { ApiError, apiClient } from '../services/apiClient';
-import {
-  clearArcadeSession,
-  loadArcadeSession,
-  saveArcadeSession,
-} from '../services/arcadeSession';
+import { loadArcadeSession, saveArcadeSession } from '../services/arcadeSession';
 import {
   isSfxMuted,
   loadSfxMuted,
@@ -76,6 +76,13 @@ import {
   formatMultiplier,
   getArcadeOverdrive,
 } from '../utils/arcadeOverdrive';
+import { DEMO_TIMING, demoCaption, demoVerdict } from '../utils/arcadeDemo';
+import {
+  arcadeGate,
+  isNoTicketsError,
+  nextRunAction,
+  ticketBadge,
+} from '../utils/arcadeTickets';
 import { formatMovePct, formatPoints } from '../utils/format';
 
 export const ARCADE_ROUND_SECONDS = 10;
@@ -84,6 +91,8 @@ const LOSS_MODAL_DELAY_MS = 560;
 const SNAP_WINDOW_MS = ARCADE_SNAP_CALL_SECONDS * 1000;
 
 type ArcadePhase =
+  // Before a run: the chart plays the how-to-play loop and nothing is dealt until PLAY
+  | 'GATE'
   | 'LOADING'
   | 'PLAYING'
   | 'SUBMITTING'
@@ -99,16 +108,6 @@ export interface ArcadeRevealSummary {
   isPositiveMove: boolean;
   entryPriceText: string;
   nextPriceText: string;
-}
-
-export function appendUncreditedRound(
-  existing: string[],
-  roundId: string,
-  credited: boolean,
-): string[] {
-  if (credited) return existing;
-  if (existing.includes(roundId)) return existing;
-  return [...existing, roundId];
 }
 
 export function computeArcadeRevealSummary(
@@ -138,7 +137,6 @@ export function computeArcadeRevealSummary(
 export interface ArcadeScreenProps {
   auth?: UseMwaAuthReturn;
   onNavigateToConnect?: () => void;
-  onNavigateToLeaderboard?: () => void;
 }
 
 interface FloatingPointsPop {
@@ -165,26 +163,35 @@ interface RunStats {
 function ArcadeScreenContent({
   auth,
   onNavigateToConnect,
-  onNavigateToLeaderboard,
 }: {
   auth: UseMwaAuthReturn;
   onNavigateToConnect?: () => void;
-  onNavigateToLeaderboard?: () => void;
 }) {
   const {
     user,
+    walletAddress,
     isConnected,
     hasSeekerSgt,
     debugSgtEnabled,
-    signLeaderboardSubmission,
+    refreshBalance,
     refreshProfile,
   } = auth;
+
+  // A signed-in run rides on one ticket, the same tickets Blitz spends. A guest plays practice.
+  const ticketCounter = useBlitzTickets(isConnected ? walletAddress : null);
+  const {
+    tickets,
+    setTickets,
+    refresh: refreshTickets,
+    clearMessages: clearTicketMessages,
+  } = ticketCounter;
+  const [ticketSheetOpen, setTicketSheetOpen] = useState(false);
 
   const { width: windowWidth } = useWindowDimensions();
   const scrollModalWidth = Math.min(Math.max(280, windowWidth - 28), 384);
   const sceneSpriteWidth = Math.min(200, Math.round(scrollModalWidth * 0.56));
 
-  const [phase, setPhase] = useState<ArcadePhase>('LOADING');
+  const [phase, setPhase] = useState<ArcadePhase>('GATE');
   const [modalOpen, setModalOpen] = useState(false);
   const [round, setRound] = useState<ArcadeRoundResponse | null>(null);
   const [roundDeadlineAt, setRoundDeadlineAt] = useState<number>(() => serverNow() + 10_000);
@@ -200,21 +207,15 @@ function ArcadeScreenContent({
   // Audio mute state
   const [sfxMuted, setSfxMutedState] = useState(() => isSfxMuted());
 
-  // Session progress, run summary & guest uncredited reconciliation state
+  // Session progress and run summary
   const [sessionStreak, setSessionStreak] = useState(0);
   const [sessionPoints, setSessionPoints] = useState(0);
-  const [uncreditedRoundIds, setUncreditedRoundIds] = useState<string[]>([]);
   const [runStats, setRunStats] = useState<RunStats>({ wins: 0, points: 0, peakStreak: 0 });
   const [lastCompletedRun, setLastCompletedRun] = useState<RunStats>({
     wins: 0,
     points: 0,
     peakStreak: 0,
   });
-
-  // Leaderboard submission state
-  const [isSubmittingBoard, setIsSubmittingBoard] = useState(false);
-  const [boardSubmitMessage, setBoardSubmitMessage] = useState<string | null>(null);
-  const [boardSubmitError, setBoardSubmitError] = useState<string | null>(null);
 
   // FX triggers
   const [burst, setBurst] = useState<{ direction: Direction; seq: number } | null>(null);
@@ -234,9 +235,18 @@ function ArcadeScreenContent({
   }, [phase]);
 
   const guestSessionIdRef = useRef<string | null>(null);
+  /** The chart on stage, for the cleanup that runs when the player leaves the Arcade. */
+  const roundRef = useRef<ArcadeRoundResponse | null>(null);
   const prefetchedRoundRef = useRef<ArcadeRoundResponse | null>(null);
   const prefetchPromiseRef = useRef<Promise<ArcadeRoundResponse | null> | null>(null);
-  const startRoundPromiseRef = useRef<Promise<void> | null>(null);
+  /** Resolves to whether the server started the clock of the chart on stage. */
+  const startRoundPromiseRef = useRef<Promise<boolean> | null>(null);
+  const mountedRef = useRef(true);
+  /** The profile as last rendered, for callbacks that must not re-run when it changes. */
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
   const autoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lossModalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const advancingRef = useRef(false);
@@ -413,14 +423,46 @@ function ArcadeScreenContent({
     });
   }, []);
 
+  /** Keeps a guest's session id across restarts so their practice streak carries on. */
+  const rememberGuestSession = useCallback((sessionId: string | null | undefined) => {
+    if (!sessionId || sessionId === guestSessionIdRef.current) return;
+    guestSessionIdRef.current = sessionId;
+    void saveArcadeSession({ sessionId });
+  }, []);
+
+  /** Back to the gate: nothing on stage, nothing dealt, until the player starts a run. */
+  const enterGate = useCallback(() => {
+    clearPendingTimers();
+    advancingRef.current = false;
+    prefetchedRoundRef.current = null;
+    prefetchPromiseRef.current = null;
+    roundRef.current = null;
+    setModalOpen(false);
+    setErrorMessage(null);
+    phaseRef.current = 'GATE';
+    setPhase('GATE');
+  }, [clearPendingTimers]);
+
   // Activate a round (fresh or prefetched) immediately on stage
   const activateRound = useCallback(
     (nextRound: ArcadeRoundResponse, opts: { isPrefetched: boolean }) => {
       clearPendingTimers();
       advancingRef.current = false;
       setModalOpen(false);
-      if (nextRound.session_id && nextRound.session_id !== guestSessionIdRef.current) {
-        guestSessionIdRef.current = nextRound.session_id;
+      rememberGuestSession(nextRound.session_id);
+      roundRef.current = nextRound;
+      // Nothing may cover a chart whose fuse is burning
+      setTicketSheetOpen(false);
+      if (typeof nextRound.tickets === 'number') setTickets(nextRound.tickets);
+      // A run lost while the player was away (a chart left unanswered) reset the streak
+      const profile = userRef.current;
+      if (
+        nextRound.practice === false &&
+        profile &&
+        typeof nextRound.active_streak === 'number' &&
+        nextRound.active_streak !== profile.current_streak
+      ) {
+        void refreshProfile({ ...profile, current_streak: nextRound.active_streak });
       }
 
       const guessSeconds = nextRound.guess_seconds ?? ARCADE_ROUND_SECONDS;
@@ -455,45 +497,72 @@ function ArcadeScreenContent({
       if (opts.isPrefetched) {
         startRoundPromiseRef.current = apiClient
           .startArcadeRound(nextRound.round_id)
-          .then(() => undefined)
-          .catch(() => undefined);
+          .then(() => true)
+          .catch(() => false);
       } else {
         startRoundPromiseRef.current = null;
       }
     },
-    [clearPendingTimers, snapBarRatio, vignetteOpacity],
+    [
+      clearPendingTimers,
+      refreshProfile,
+      rememberGuestSession,
+      setTickets,
+      snapBarRatio,
+      vignetteOpacity,
+    ],
   );
 
   const prefetchNextRound = useCallback(() => {
     prefetchedRoundRef.current = null;
     const promise = apiClient
-      .getArcadeRound(guestSessionIdRef.current, { prefetch: true })
+      .getArcadeRound(guestSessionIdRef.current, { prefetch: true, ticket: isConnected })
       .then((next) => {
-        if (next.session_id && next.session_id !== guestSessionIdRef.current) {
-          guestSessionIdRef.current = next.session_id;
-        }
+        rememberGuestSession(next.session_id);
         prefetchedRoundRef.current = next;
         return next;
       })
       .catch(() => null);
     prefetchPromiseRef.current = promise;
-  }, []);
+  }, [isConnected, rememberGuestSession]);
 
   const fetchFreshRound = useCallback(async () => {
     prefetchedRoundRef.current = null;
     prefetchPromiseRef.current = null;
     try {
-      const nextRound = await apiClient.getArcadeRound(guestSessionIdRef.current);
-      activateRound(nextRound, { isPrefetched: false });
+      const dealt = await apiClient.getArcadeRound(guestSessionIdRef.current, {
+        ticket: isConnected,
+      });
+      // The player left while the chart was on its way: its clock never starts, so it is free
+      if (!mountedRef.current) return;
+      if (dealt.practice === false) {
+        // A scored chart arrives with its clock stopped. Start it before showing the chart: the
+        // server refuses when the ticket is gone or the last chart is still burning.
+        const started = await apiClient.startArcadeRound(dealt.round_id);
+        activateRound(
+          { ...dealt, deadline_at: started.deadline_at, server_time: started.server_time },
+          { isPrefetched: false },
+        );
+        return;
+      }
+      activateRound(dealt, { isPrefetched: dealt.prefetched === true });
     } catch (err) {
+      // The last ticket went somewhere else (a Blitz call, a cash-out, a chart left unanswered)
+      if (isNoTicketsError(err)) {
+        setTickets(0);
+        enterGate();
+        return;
+      }
       setErrorMessage(describeError(err, 'Could not deal a new mystery chart.'));
       phaseRef.current = 'ERROR';
       setPhase('ERROR');
       setModalOpen(true);
     }
-  }, [activateRound]);
+  }, [activateRound, enterGate, isConnected, setTickets]);
 
   const startNewRun = useCallback(() => {
+    // One deal per press: a second chart on its way would be a second clock
+    if (phaseRef.current === 'LOADING') return;
     clearPendingTimers();
     advancingRef.current = false;
     setModalOpen(false);
@@ -520,6 +589,7 @@ function ArcadeScreenContent({
         (prefetchPromiseRef.current ? await prefetchPromiseRef.current : null);
       prefetchedRoundRef.current = null;
       prefetchPromiseRef.current = null;
+      if (!mountedRef.current) return;
 
       if (ready) {
         activateRound(ready, { isPrefetched: true });
@@ -539,23 +609,39 @@ function ArcadeScreenContent({
     }
   }, [activateRound, clearPendingTimers, fetchFreshRound, lastGuessDirection, reducedMotion]);
 
-  // First round: restore guest session then deal
+  // Nothing is dealt when the screen opens: the chart plays the how-to-play loop until the
+  // player presses PLAY. A guest's stored session keeps their demo streak going.
   useEffect(() => {
+    if (isConnected) return;
     let cancelled = false;
-    void (async () => {
-      const stored = await loadArcadeSession();
-      if (cancelled) return;
-      if (stored) {
+    void loadArcadeSession().then((stored) => {
+      if (!cancelled && stored && !guestSessionIdRef.current) {
         guestSessionIdRef.current = stored.sessionId;
-        setUncreditedRoundIds(stored.roundIds);
       }
-      await fetchFreshRound();
-    })();
+    });
     return () => {
       cancelled = true;
-      clearPendingTimers();
     };
-  }, [clearPendingTimers, fetchFreshRound]);
+  }, [isConnected]);
+  useEffect(() => clearPendingTimers, [clearPendingTimers]);
+
+  // Leaving the Arcade with a scored chart still up is losing it. Tell the server now, so the
+  // ticket count is already right on the next screen instead of dropping at the next deal.
+  const forfeitLiveRound = useCallback(() => {
+    const live = roundRef.current;
+    if (live && live.practice === false && phaseRef.current === 'PLAYING') {
+      void apiClient.timeoutArcadeRound(live.round_id).catch(() => {});
+      const profile = userRef.current;
+      if (profile) void refreshProfile({ ...profile, current_streak: 0 });
+    }
+  }, [refreshProfile]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      forfeitLiveRound();
+    };
+  }, [forfeitLiveRound]);
 
   // Countdown tick + Snap Call cutoff + escalating heartbeat SFX/haptics/vignette while PLAYING
   useEffect(() => {
@@ -620,7 +706,14 @@ function ArcadeScreenContent({
           if (phaseRef.current === 'TIMED_OUT') setModalOpen(true);
         }, 380);
 
-        void apiClient.timeoutArcadeRound(round.round_id).catch(() => {});
+        // The burnt fuse takes the run's ticket: count it now, then take the server's number
+        if (round.practice === false && tickets !== null) setTickets(Math.max(0, tickets - 1));
+        void apiClient
+          .timeoutArcadeRound(round.round_id)
+          .then((res) => {
+            if (typeof res.tickets === 'number') setTickets(res.tickets);
+          })
+          .catch(() => {});
         if (isConnected && user) {
           void refreshProfile({ ...user, current_streak: 0 });
         }
@@ -639,7 +732,9 @@ function ArcadeScreenContent({
     roundDeadlineAt,
     roundTotalMs,
     runStats,
+    setTickets,
     snapBarRatio,
+    tickets,
     triggerImpactFlash,
     triggerShake,
     user,
@@ -784,8 +879,6 @@ function ArcadeScreenContent({
       setLastGuessDirection(direction);
       setBurst((prev) => ({ direction, seq: (prev?.seq ?? 0) + 1 }));
       setErrorMessage(null);
-      setBoardSubmitMessage(null);
-      setBoardSubmitError(null);
       vignetteOpacity.set(0);
 
       playArcadeSfx('slam', { pitchRatio: direction === 'PUMP' ? 1.08 : 0.92 });
@@ -794,8 +887,10 @@ function ArcadeScreenContent({
 
       try {
         if (startRoundPromiseRef.current) {
-          await startRoundPromiseRef.current;
+          const started = await startRoundPromiseRef.current;
           startRoundPromiseRef.current = null;
+          // The first try was lost. The server takes no call on a scored chart it never started.
+          if (!started) await apiClient.startArcadeRound(round.round_id);
         }
 
         const res = await apiClient.submitArcadeGuess({
@@ -806,6 +901,7 @@ function ArcadeScreenContent({
 
         guessResultRef.current = res;
         setGuessResult(res);
+        if (typeof res.tickets === 'number') setTickets(res.tickets);
 
         if (res.is_correct) {
           setSessionStreak(res.current_streak);
@@ -827,21 +923,22 @@ function ArcadeScreenContent({
               best_streak: Math.max(user.best_streak, res.current_streak),
             });
           }
-        } else {
-          const sessionId = res.session_id ?? guestSessionIdRef.current;
-          setUncreditedRoundIds((prev) => {
-            const next = appendUncreditedRound(prev, round.round_id, res.credited);
-            if (sessionId) {
-              void saveArcadeSession({ sessionId, roundIds: next });
-            }
-            return next;
-          });
         }
 
         phaseRef.current = 'REVEALING';
         setPhase('REVEALING');
       } catch (err) {
+        if (isNoTicketsError(err)) {
+          setTickets(0);
+          enterGate();
+          return;
+        }
         if (err instanceof ApiError && err.status === 410) {
+          // Too late is a burnt fuse: on a scored run it took the ticket
+          if (round.practice === false) {
+            if (tickets !== null) setTickets(Math.max(0, tickets - 1));
+            void refreshTickets();
+          }
           setLastCompletedRun(runStats);
           setRunStats({ wins: 0, points: 0, peakStreak: 0 });
           setSessionStreak(0);
@@ -854,6 +951,14 @@ function ArcadeScreenContent({
           triggerShake('rug');
           return;
         }
+        if (round.practice === false) {
+          // Whether the call landed is unknown. Close the chart now, so it cannot run out later
+          // and end the next run from behind; then show what the wallet really holds.
+          void apiClient
+            .timeoutArcadeRound(round.round_id)
+            .catch(() => {})
+            .finally(() => void refreshTickets());
+        }
         setErrorMessage(describeError(err, 'Your call could not be submitted.'));
         phaseRef.current = 'ERROR';
         setPhase('ERROR');
@@ -862,10 +967,14 @@ function ArcadeScreenContent({
     },
     [
       debugSgtEnabled,
+      enterGate,
       prefetchNextRound,
       refreshProfile,
+      refreshTickets,
       round,
       runStats,
+      setTickets,
+      tickets,
       triggerShake,
       user,
       vignetteOpacity,
@@ -894,75 +1003,41 @@ function ArcadeScreenContent({
     }
   }, [advanceFromWin]);
 
-  const handleSubmitLeaderboard = useCallback(async () => {
-    if (uncreditedRoundIds.length === 0 || isSubmittingBoard) return;
-    if (!isConnected) {
-      setModalOpen(false);
-      onNavigateToConnect?.();
-      return;
-    }
-    const sessionId = guestSessionIdRef.current;
-    if (!sessionId) {
-      setBoardSubmitError('There are no guest rounds to claim on this device.');
-      return;
-    }
+  const openTicketSheet = useCallback(() => {
+    clearTicketMessages();
+    // One sheet at a time: the result scroll steps aside for the ticket counter
+    setModalOpen(false);
+    setTicketSheetOpen(true);
+    void refreshTickets();
+    void refreshBalance();
+  }, [clearTicketMessages, refreshBalance, refreshTickets]);
+  const closeTicketSheet = useCallback(() => setTicketSheetOpen(false), []);
 
-    setIsSubmittingBoard(true);
-    setBoardSubmitError(null);
-    setBoardSubmitMessage(null);
-
-    const forgetGuestSession = () => {
-      guestSessionIdRef.current = null;
-      setUncreditedRoundIds([]);
-      void clearArcadeSession();
-    };
-
-    try {
-      const { message, signature } = await signLeaderboardSubmission(sessionId);
-      const submitRes = await apiClient.submitLeaderboard({
-        session_id: sessionId,
-        signature,
-        message,
-        debug_sgt: debugSgtEnabled || undefined,
-      });
-
-      playArcadeSfx('fever', { pitchRatio: 1.05 });
-      triggerWinHaptic(submitRes.current_streak);
-
-      forgetGuestSession();
-      setSessionStreak(submitRes.current_streak);
-      setBoardSubmitMessage(
-        `Claimed ${submitRes.rounds_credited} round(s): +${submitRes.points_credited} pts • Rank #${submitRes.rank}`,
-      );
-
-      if (user) {
-        await refreshProfile({
-          ...user,
-          total_points: submitRes.total_points,
-          current_streak: submitRes.current_streak,
-          best_streak: submitRes.best_streak,
-        });
-      }
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        forgetGuestSession();
-      }
-      setBoardSubmitError(
-        describeError(err, 'The guest rounds could not be claimed. Try again.'),
-      );
-    } finally {
-      setIsSubmittingBoard(false);
-    }
-  }, [
-    debugSgtEnabled,
-    isConnected,
-    isSubmittingBoard,
-    onNavigateToConnect,
-    refreshProfile,
-    signLeaderboardSubmission,
-    uncreditedRoundIds,
-    user,
-  ]);
+  // The how-to-play loop: the real card swipes itself and the real chart reveals candle 31,
+  // on canned charts. The player can swipe it too. No server, no sound, nothing at stake.
+  const swipeDemoCard = useCallback((direction: Direction) => {
+    swipeCardRef.current?.commitDirection(direction);
+  }, []);
+  const {
+    scene: demoScene,
+    step: demoStep,
+    playKey: demoKey,
+    call: callDemo,
+    landed: demoLanded,
+  } = useArcadeDemo(phase === 'GATE' && !ticketSheetOpen, swipeDemoCard);
+  const handleDemoCall = useCallback(
+    (direction: Direction) => {
+      callDemo(direction);
+      setBurst((prev) => ({ direction, seq: (prev?.seq ?? 0) + 1 }));
+    },
+    [callDemo],
+  );
+  const atGate = phase === 'GATE';
+  const demoVerdictShown =
+    atGate && demoStep.stage === 'result' ? demoVerdict(demoScene, demoStep.call) : null;
+  // The loop starts a chart that was still asking over when the ticket counter closes, so
+  // that chart gets a fresh fuse then too
+  const demoFuseKey = demoStep.stage === 'ask' && ticketSheetOpen ? `${demoKey}-held` : demoKey;
 
   const revealSummary = guessResult
     ? computeArcadeRevealSummary(
@@ -986,7 +1061,12 @@ function ArcadeScreenContent({
     hasSeekerSgt,
     snapActive: phase === 'PLAYING' && snapActive,
   });
-  const guestRounds = uncreditedRoundIds.length;
+  // PLAY is always PLAY: without a ticket it opens the ticket counter in place of a run
+  const gate = arcadeGate(isConnected, tickets);
+  const handleGateAction = gate.action === 'buy' ? openTicketSheet : startNewRun;
+  const handlePlayAgain =
+    nextRunAction(isConnected, tickets) === 'buy' ? openTicketSheet : startNewRun;
+  const playAgainLabel = 'PLAY AGAIN';
   const fusePaused = phase !== 'PLAYING' && phase !== 'TIMED_OUT';
   const hasEndModalPhase =
     phase === 'LOSS_SUMMARY' || phase === 'TIMED_OUT' || phase === 'ERROR';
@@ -1053,6 +1133,16 @@ function ArcadeScreenContent({
         >
           {sfxMuted ? <SoundOffIcon size={18} /> : <SoundOnIcon size={18} />}
         </GhostButton>
+        {isConnected ? (
+          <HudStat
+            compact
+            value={ticketBadge(tickets)}
+            color={tickets === 0 ? colors.treasureGold : colors.ivory}
+            // Only between runs: the fuse of the next chart would burn behind the sheet
+            onPress={phase === 'GATE' || hasEndModalPhase ? openTicketSheet : undefined}
+            accessibilityLabel={`${tickets ?? 0} tickets. Tap to buy tickets or cash out.`}
+          />
+        ) : null}
         <HudStat
           sprite="flame"
           value={`${headerStreak}`}
@@ -1073,7 +1163,14 @@ function ArcadeScreenContent({
         <View style={styles.promptRow}>
           <View style={styles.promptText}>
             <Text style={styles.prompt} numberOfLines={1}>
-              {arcadePrompt(runStats.wins, phase === 'WIN_BANNER')}
+              {atGate
+                ? demoCaption({
+                    scene: demoScene,
+                    stage: demoStep.stage,
+                    call: demoStep.call,
+                    ranked: isConnected,
+                  })
+                : arcadePrompt(runStats.wins, phase === 'WIN_BANNER', !isConnected)}
             </Text>
           </View>
           <View style={styles.badgeRow}>
@@ -1108,15 +1205,23 @@ function ArcadeScreenContent({
 
         {/* Lit Burning Fuse + Powder Keg Timer */}
         <View style={styles.fuseWrap}>
-          <FuseTimer
-            deadlineAt={roundDeadlineAt}
-            totalMs={roundTotalMs}
-            secondsLeft={phase === 'TIMED_OUT' ? 0 : remainingSeconds}
-            urgentThreshold={3}
-            paused={fusePaused}
-            compact
-            accentColor={overdrive.isFever ? overdrive.accentColor : colors.treasureGold}
-          />
+          {atGate ? (
+            <DemoFuse
+              key={demoFuseKey}
+              totalMs={DEMO_TIMING.fuseMs}
+              frozen={demoStep.call !== null || ticketSheetOpen}
+            />
+          ) : (
+            <FuseTimer
+              deadlineAt={roundDeadlineAt}
+              totalMs={roundTotalMs}
+              secondsLeft={phase === 'TIMED_OUT' ? 0 : remainingSeconds}
+              urgentThreshold={3}
+              paused={fusePaused}
+              compact
+              accentColor={overdrive.isFever ? overdrive.accentColor : colors.treasureGold}
+            />
+          )}
         </View>
 
         {/* Hero Full-Height Center Chart Stage (never shrinks or gets obscured!) */}
@@ -1127,10 +1232,10 @@ function ArcadeScreenContent({
 
           <SwipeCard
             ref={swipeCardRef}
-            onSwipe={(dir) => void handleSwipeGuess(dir)}
+            onSwipe={(dir) => (atGate ? handleDemoCall(dir) : void handleSwipeGuess(dir))}
             lockOnCommit
-            disabled={phase !== 'PLAYING'}
-            instantResetKey={cardInstantKey}
+            disabled={atGate ? demoStep.stage !== 'ask' : phase !== 'PLAYING'}
+            instantResetKey={atGate ? demoKey : cardInstantKey}
             style={styles.chartSlot}
           >
             <View style={styles.chartLedgeWrap}>
@@ -1156,34 +1261,46 @@ function ArcadeScreenContent({
                   />
                 ) : null}
 
-                <SealedCandles
-                  candles={phase === 'LOADING' || !round ? [] : round.candles}
-                  roundKey={round?.round_id}
-                  timeframeLabel={round ? round.timeframe.toUpperCase() : undefined}
-                  revealedSymbol={guessResult?.revealed_token.symbol ?? null}
-                  pendingCall={phase === 'SUBMITTING' ? lastGuessDirection : null}
-                  outcome={
-                    (phase === 'REVEALING' ||
-                      phase === 'WIN_BANNER' ||
-                      phase === 'LOSS_SUMMARY') &&
-                    revealSummary
-                      ? { movePct: revealSummary.pctChange }
-                      : null
-                  }
-                  realScale={phase === 'LOSS_SUMMARY' ? realScale : null}
-                  skipReveal={skipReveal}
-                  feverGlow={overdrive.glowColor}
-                  onBattleTick={handleBattleTick}
-                  onRevealSlam={handleRevealSlam}
-                />
+                {atGate ? (
+                  <SealedCandles
+                    candles={demoScene.candles}
+                    roundKey={demoKey}
+                    timeframeLabel={demoScene.timeframe.toUpperCase()}
+                    outcome={demoStep.call ? { movePct: demoScene.movePct } : null}
+                    onRevealSlam={demoLanded}
+                  />
+                ) : (
+                  <SealedCandles
+                    candles={phase === 'LOADING' || !round ? [] : round.candles}
+                    roundKey={round?.round_id}
+                    timeframeLabel={round ? round.timeframe.toUpperCase() : undefined}
+                    revealedSymbol={guessResult?.revealed_token.symbol ?? null}
+                    pendingCall={phase === 'SUBMITTING' ? lastGuessDirection : null}
+                    outcome={
+                      (phase === 'REVEALING' ||
+                        phase === 'WIN_BANNER' ||
+                        phase === 'LOSS_SUMMARY') &&
+                      revealSummary
+                        ? { movePct: revealSummary.pctChange }
+                        : null
+                    }
+                    realScale={phase === 'LOSS_SUMMARY' ? realScale : null}
+                    skipReveal={skipReveal}
+                    feverGlow={overdrive.glowColor}
+                    onBattleTick={handleBattleTick}
+                    onRevealSlam={handleRevealSlam}
+                  />
+                )}
 
-                {phase === 'PLAYING' ? (
+                {phase === 'PLAYING' || atGate ? (
                   <View pointerEvents="none" style={styles.swipeCueBar}>
                     <Text style={[styles.swipeCueSide, styles.swipeCueDump]}>◄ DUMP</Text>
                     <Text style={styles.swipeCueCenter}>
-                      {overdrive.isOverdrive
-                        ? '⚡ REACT FAST — SWIPE OR TAP'
-                        : 'SWIPE CHART OR TAP BELOW'}
+                      {atGate
+                        ? 'HOW TO PLAY · SWIPE TO TRY'
+                        : overdrive.isOverdrive
+                          ? '⚡ REACT FAST — SWIPE OR TAP'
+                          : 'SWIPE CHART OR TAP BELOW'}
                     </Text>
                     <Text style={[styles.swipeCueSide, styles.swipeCuePump]}>PUMP ►</Text>
                   </View>
@@ -1218,6 +1335,33 @@ function ArcadeScreenContent({
                 ) : null}
               </View>
             </Animated.View>
+          ) : null}
+
+          {/* How-to-play verdict: stamped on, held, gone. No sound, nothing at stake. */}
+          {demoVerdictShown ? (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.tierBanner,
+                {
+                  borderColor: demoVerdictShown.win
+                    ? colors.seaDevilEmerald
+                    : colors.krakenCrimson,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.tierBannerTitle,
+                  {
+                    color: demoVerdictShown.win ? colors.seaDevilEmerald : colors.krakenCrimson,
+                  },
+                ]}
+              >
+                {demoVerdictShown.label}
+              </Text>
+              <Text style={styles.tierBannerSub}>{demoVerdictShown.detail}</Text>
+            </View>
           ) : null}
 
           {/* Tier-Up Callout (FEVER / OVERDRIVE / RUG GOD) */}
@@ -1278,6 +1422,22 @@ function ArcadeScreenContent({
               </View>
             </Pressable>
           </Animated.View>
+        ) : phase === 'GATE' ? (
+          <View style={styles.actionDock}>
+            <ChunkyButton
+              label={gate.label}
+              icon={<NextArrowIcon size={24} />}
+              tone="gold"
+              onPress={handleGateAction}
+              accessibilityLabel={
+                !isConnected
+                  ? 'Play a demo run. Free, no points.'
+                  : gate.action === 'buy'
+                    ? 'Play. You need a ticket: opens the ticket counter.'
+                    : 'Play. One ticket rides on the run.'
+              }
+            />
+          </View>
         ) : hasEndModalPhase ? (
           <View style={styles.postPeekDock}>
             <ChunkyButton
@@ -1289,12 +1449,12 @@ function ArcadeScreenContent({
               style={styles.postPeekSummaryBtn}
             />
             <ChunkyButton
-              label="PLAY AGAIN"
+              label={phase === 'ERROR' ? 'TRY AGAIN' : playAgainLabel}
               icon={<NextArrowIcon size={22} />}
-              accessibilityLabel="Play another run"
+              accessibilityLabel={phase === 'ERROR' ? 'Try again' : playAgainLabel}
               tone="gold"
               compact
-              onPress={startNewRun}
+              onPress={phase === 'ERROR' ? startNewRun : handlePlayAgain}
               style={styles.postPeekPlayBtn}
             />
           </View>
@@ -1461,53 +1621,34 @@ function ArcadeScreenContent({
                 </>
               )}
 
-              {/* Guest claim strip inside modal when uncredited rounds or claim notices exist */}
-              {guestRounds > 0 || boardSubmitMessage || boardSubmitError ? (
-                <View
-                  style={[
-                    styles.modalClaimBox,
-                    boardSubmitError
-                      ? styles.modalClaimError
-                      : boardSubmitMessage
-                        ? styles.modalClaimSuccess
-                        : styles.modalClaimPending,
-                  ]}
-                >
+              {/* What the run cost: a ticket for a signed-in player, nothing for a guest */}
+              {phase === 'ERROR' ? null : round?.practice === false ? (
+                <Text style={styles.modalTicketLine}>Ticket lost</Text>
+              ) : isConnected ? null : (
+                <View style={[styles.modalClaimBox, styles.modalClaimPending]}>
                   <Text style={styles.modalClaimText} numberOfLines={2}>
-                    {boardSubmitError ??
-                      boardSubmitMessage ??
-                      `${guestRounds} guest ${guestRounds === 1 ? 'round' : 'rounds'} ready to claim`}
+                    Demo run: no points. Connect a wallet to score.
                   </Text>
-                  {guestRounds > 0 ? (
-                    <ChunkyButton
-                      label={isSubmittingBoard ? 'Signing…' : isConnected ? 'Claim' : 'Connect'}
-                      tone="emerald"
-                      compact
-                      busy={isSubmittingBoard}
-                      onPress={() => void handleSubmitLeaderboard()}
-                    />
-                  ) : boardSubmitMessage && onNavigateToLeaderboard ? (
-                    <ChunkyButton
-                      label="Bounties"
-                      tone="hull"
-                      compact
-                      onPress={() => {
-                        setModalOpen(false);
-                        onNavigateToLeaderboard();
-                      }}
-                    />
-                  ) : null}
+                  <ChunkyButton
+                    label="Connect"
+                    tone="emerald"
+                    compact
+                    onPress={() => {
+                      setModalOpen(false);
+                      onNavigateToConnect?.();
+                    }}
+                  />
                 </View>
-              ) : null}
+              )}
 
               <View style={styles.modalActions}>
                 <ChunkyButton
-                  label={phase === 'ERROR' ? 'TRY AGAIN' : 'PLAY AGAIN'}
+                  label={phase === 'ERROR' ? 'TRY AGAIN' : playAgainLabel}
                   icon={phase === 'ERROR' ? <RefreshIcon size={24} /> : <NextArrowIcon size={24} />}
-                  accessibilityLabel={phase === 'ERROR' ? 'Try again' : 'Play another run'}
+                  accessibilityLabel={phase === 'ERROR' ? 'Try again' : playAgainLabel}
                   tone="gold"
                   compact
-                  onPress={startNewRun}
+                  onPress={phase === 'ERROR' ? startNewRun : handlePlayAgain}
                   style={styles.modalPrimaryBtn}
                 />
                 {phase !== 'ERROR' ? (
@@ -1526,23 +1667,30 @@ function ArcadeScreenContent({
           </ScrollView>
         </View>
       </Modal>
+
+      {isConnected ? (
+        <TicketCounter
+          auth={auth}
+          counter={ticketCounter}
+          visible={ticketSheetOpen}
+          onClose={closeTicketSheet}
+          rules="1 ticket = 1 run · yours until you are rugged"
+        />
+      ) : null}
     </View>
   );
 }
 
 function ArcadeScreenStandalone({
   onNavigateToConnect,
-  onNavigateToLeaderboard,
 }: {
   onNavigateToConnect?: () => void;
-  onNavigateToLeaderboard?: () => void;
 }) {
   const standaloneAuth = useMwaAuth();
   return (
     <ArcadeScreenContent
       auth={standaloneAuth}
       onNavigateToConnect={onNavigateToConnect}
-      onNavigateToLeaderboard={onNavigateToLeaderboard}
     />
   );
 }
@@ -1556,7 +1704,6 @@ export function ArcadeScreen(props: ArcadeScreenProps) {
       <ArcadeScreenContent
         auth={resolvedAuth}
         onNavigateToConnect={props.onNavigateToConnect}
-        onNavigateToLeaderboard={props.onNavigateToLeaderboard}
       />
     );
   }
@@ -1564,7 +1711,6 @@ export function ArcadeScreen(props: ArcadeScreenProps) {
   return (
     <ArcadeScreenStandalone
       onNavigateToConnect={props.onNavigateToConnect}
-      onNavigateToLeaderboard={props.onNavigateToLeaderboard}
     />
   );
 }
@@ -2047,13 +2193,11 @@ const styles = StyleSheet.create({
     borderLeftWidth: 4,
     borderLeftColor: colors.treasureGold,
   },
-  modalClaimSuccess: {
-    borderLeftWidth: 4,
-    borderLeftColor: EMERALD_INK,
-  },
-  modalClaimError: {
-    borderLeftWidth: 4,
-    borderLeftColor: colors.strawHatRed,
+  modalTicketLine: {
+    ...type.caption,
+    color: colors.ink,
+    fontFamily: fonts.hudBold,
+    textAlign: 'center',
   },
   modalClaimText: {
     ...type.caption,

@@ -26,6 +26,22 @@ describe('Arcade Routes', () => {
     ]) as [number, number, number, number, number, number][],
   };
 
+  /** A scored chart is dealt unstarted: the app starts its clock when it lands on screen. */
+  const startChart = (
+    env: ReturnType<typeof createTestEnv>['env'],
+    token: string,
+    roundId: string
+  ) =>
+    app.request(
+      '/api/arcade/start',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ round_id: roundId }),
+      },
+      env
+    );
+
   it('strips token identity and timestamps from GET /api/arcade/round', async () => {
     const { env } = createTestEnv();
     vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
@@ -205,8 +221,8 @@ describe('Arcade Routes', () => {
     const wallet = createTestWallet();
     const now = Date.now();
     await env.DB.prepare(
-      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
-       VALUES (?, 1, 2, 2, 100, 2, 0, ?, ?)`
+      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, blitz_tickets, created_at, updated_at)
+       VALUES (?, 1, 2, 2, 100, 2, 0, 5, ?, ?)`
     )
       .bind(wallet.publicKeyBase58, now, now)
       .run();
@@ -218,11 +234,12 @@ describe('Arcade Routes', () => {
     vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
 
     const roundRes = await app.request(
-      '/api/arcade/round',
+      '/api/arcade/round?ticket=1',
       { headers: { Authorization: `Bearer ${token}` } },
       env
     );
     const { round_id } = (await roundRes.json()) as { round_id: string };
+    await startChart(env, token, round_id);
 
     const guessRes = await app.request(
       '/api/arcade/guess',
@@ -256,8 +273,8 @@ describe('Arcade Routes', () => {
     const wallet = createTestWallet();
     const now = Date.now();
     await env.DB.prepare(
-      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
-       VALUES (?, 0, 4, 4, 300, 4, 1, ?, ?)`
+      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, blitz_tickets, created_at, updated_at)
+       VALUES (?, 0, 4, 4, 300, 4, 1, 5, ?, ?)`
     )
       .bind(wallet.publicKeyBase58, now, now)
       .run();
@@ -265,12 +282,15 @@ describe('Arcade Routes', () => {
     vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
 
     const roundRes = await app.request(
-      '/api/arcade/round',
+      '/api/arcade/round?ticket=1',
       { headers: { Authorization: `Bearer ${token}` } },
       env
     );
-    const round = (await roundRes.json()) as { round_id: string; deadline_at: number };
-    expect(round.deadline_at).toBeGreaterThan(now + 10_000);
+    const round = (await roundRes.json()) as { round_id: string; deadline_at: number | null };
+    // The clock of a scored chart starts when the app shows it, not when it is dealt
+    expect(round.deadline_at).toBeNull();
+    const started = (await (await startChart(env, token, round.round_id)).json()) as any;
+    expect(started.deadline_at).toBeGreaterThan(now + 10_000);
 
     // Simulate the clock running out
     await env.DB.prepare('UPDATE arcade_rounds SET deadline_at = ? WHERE id = ?')
@@ -296,7 +316,8 @@ describe('Arcade Routes', () => {
     )
       .bind(wallet.publicKeyBase58)
       .first<any>();
-    expect(user).toEqual({ total_points: 300, current_streak: 4, wins: 4, losses: 1 });
+    // No points and no win or loss on the record, but the fuse burning out ends the streak
+    expect(user).toEqual({ total_points: 300, current_streak: 0, wins: 4, losses: 1 });
 
     // The round is closed: it cannot be answered afterwards
     const retryRes = await app.request(
@@ -318,7 +339,7 @@ describe('Arcade Routes', () => {
     const now = Date.now();
     for (const w of [owner, other]) {
       await env.DB.prepare(
-        `INSERT INTO users (wallet_address, created_at, updated_at) VALUES (?, ?, ?)`
+        `INSERT INTO users (wallet_address, blitz_tickets, created_at, updated_at) VALUES (?, 5, ?, ?)`
       )
         .bind(w.publicKeyBase58, now, now)
         .run();
@@ -328,11 +349,12 @@ describe('Arcade Routes', () => {
     vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
 
     const roundRes = await app.request(
-      '/api/arcade/round',
+      '/api/arcade/round?ticket=1',
       { headers: { Authorization: `Bearer ${ownerToken}` } },
       env
     );
     const { round_id } = (await roundRes.json()) as { round_id: string };
+    await startChart(env, ownerToken, round_id);
 
     for (const headers of [
       { 'Content-Type': 'application/json', Authorization: `Bearer ${otherToken}` },
@@ -369,8 +391,8 @@ describe('Arcade Routes', () => {
     const wallet = createTestWallet();
     const now = Date.now();
     await env.DB.prepare(
-      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
-       VALUES (?, 0, 5, 5, 500, 5, 0, ?, ?)`
+      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, blitz_tickets, created_at, updated_at)
+       VALUES (?, 0, 5, 5, 500, 5, 0, 5, ?, ?)`
     )
       .bind(wallet.publicKeyBase58, now, now)
       .run();
@@ -379,7 +401,7 @@ describe('Arcade Routes', () => {
 
     // Streak 5 -> OVERDRIVE (3x, 6s)
     const roundRes = await app.request(
-      '/api/arcade/round',
+      '/api/arcade/round?ticket=1',
       { headers: { Authorization: `Bearer ${token}` } },
       env
     );
@@ -414,8 +436,8 @@ describe('Arcade Routes', () => {
     const wallet = createTestWallet();
     const now = Date.now();
     await env.DB.prepare(
-      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
-       VALUES (?, 0, 8, 8, 900, 8, 0, ?, ?)`
+      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, blitz_tickets, created_at, updated_at)
+       VALUES (?, 0, 8, 8, 900, 8, 0, 5, ?, ?)`
     )
       .bind(wallet.publicKeyBase58, now, now)
       .run();
@@ -423,7 +445,7 @@ describe('Arcade Routes', () => {
     vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
 
     const prefetchRes = await app.request(
-      '/api/arcade/round?prefetch=1',
+      '/api/arcade/round?ticket=1&prefetch=1',
       { headers: { Authorization: `Bearer ${token}` } },
       env
     );
@@ -465,71 +487,396 @@ describe('Arcade Routes', () => {
     expect(userAfter?.current_streak).toBe(0);
   });
 
-  it('reconciles guest Overdrive + Snap Call points accurately on leaderboard claim', async () => {
-    const { env } = createTestEnv();
-    const wallet = createTestWallet();
-    const now = Date.now();
-    await env.DB.prepare(
-      `INSERT INTO users (wallet_address, has_seeker_sgt, current_streak, best_streak, total_points, wins, losses, created_at, updated_at)
-       VALUES (?, 1, 0, 0, 0, 0, 0, ?, ?)`
-    )
-      .bind(wallet.publicKeyBase58, now, now)
-      .run();
-    const token = await signAuthJwt(env.JWT_SECRET, wallet.publicKeyBase58, true);
-    vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
+  describe('tickets', () => {
+    type Env = ReturnType<typeof createTestEnv>['env'];
 
-    // Guest round 1 (streak 0, 1x, Snap Call -> 63 pre-SGT)
-    const r1 = (await (await app.request('/api/arcade/round', {}, env)).json()) as any;
-    const g1 = (await (
-      await app.request(
-        '/api/arcade/guess',
+    async function seedPlayer(env: Env, opts: { tickets?: number; streak?: number } = {}) {
+      const wallet = createTestWallet();
+      const now = Date.now();
+      await env.DB.prepare(
+        `INSERT INTO users (wallet_address, current_streak, best_streak, total_points, blitz_tickets, created_at, updated_at)
+         VALUES (?, ?, ?, 100, ?, ?, ?)`
+      )
+        .bind(wallet.publicKeyBase58, opts.streak ?? 0, opts.streak ?? 0, opts.tickets ?? 2, now, now)
+        .run();
+      const token = await signAuthJwt(env.JWT_SECRET, wallet.publicKeyBase58, false);
+      return { address: wallet.publicKeyBase58, auth: { Authorization: `Bearer ${token}` } };
+    }
+
+    /** A signed-in app that knows about tickets asks for a scored chart with `ticket=1`. */
+    const deal = (env: Env, headers: Record<string, string> = {}, query = '') =>
+      app.request(
+        `/api/arcade/round?${headers.Authorization ? 'ticket=1' : ''}${query}`,
+        { headers },
+        env
+      );
+
+    const post = (
+      env: Env,
+      path: 'guess' | 'timeout' | 'start',
+      headers: Record<string, string>,
+      body: Record<string, unknown>
+    ) =>
+      app.request(
+        `/api/arcade/${path}`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ round_id: r1.round_id, direction: 'PUMP' }),
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(body),
         },
         env
-      )
-    ).json()) as any;
-    expect(g1.points_awarded).toBe(63);
+      );
 
-    // Guest round 2 (streak 1 -> WARM 1.25x, Snap Call -> round(50*1.25*1.25) = 78 pre-SGT)
-    const r2 = (await (
-      await app.request(`/api/arcade/round?session_id=${r1.session_id}`, {}, env)
-    ).json()) as any;
-    expect(r2.overdrive_tier).toBe('WARM');
-    expect(r2.guess_seconds).toBe(9);
-    const g2 = (await (
-      await app.request(
-        '/api/arcade/guess',
+    /** Deals a scored chart and starts its clock, as the app does when the chart is on screen. */
+    async function play(env: Env, auth: Record<string, string>) {
+      const round = (await (await deal(env, auth)).json()) as any;
+      const started = await post(env, 'start', auth, { round_id: round.round_id });
+      expect(started.status).toBe(200);
+      return round;
+    }
+
+    const player = (env: Env, address: string) =>
+      env.DB.prepare(
+        'SELECT blitz_tickets AS tickets, current_streak AS streak, total_points AS points FROM users WHERE wallet_address = ?'
+      )
+        .bind(address)
+        .first<{ tickets: number; streak: number; points: number }>();
+
+    const runOutTheClock = (env: Env, roundId: string) =>
+      env.DB.prepare('UPDATE arcade_rounds SET deadline_at = ? WHERE id = ?')
+        .bind(Date.now() - 1, roundId)
+        .run();
+
+    beforeEach(() => {
+      vi.spyOn(coingeckoService, 'getArcadeOhlcv').mockResolvedValue(mockOhlcv);
+    });
+
+    it('deals no chart to a signed-in wallet without a ticket', async () => {
+      const { env } = createTestEnv();
+      const { auth } = await seedPlayer(env, { tickets: 0 });
+
+      const res = await deal(env, auth);
+      expect(res.status).toBe(402);
+      expect(await res.json()).toMatchObject({ code: 'no_tickets', tickets: 0 });
+      const rounds = await env.DB.prepare('SELECT COUNT(*) AS n FROM arcade_rounds').first('n');
+      expect(rounds).toBe(0);
+    });
+
+    it('shows the ticket balance with the chart and keeps the ticket through a win', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2 });
+
+      const round = (await (await deal(env, auth)).json()) as any;
+      expect(round).toMatchObject({ tickets: 2, practice: false, deadline_at: null });
+      await post(env, 'start', auth, { round_id: round.round_id });
+
+      const res = await post(env, 'guess', auth, { round_id: round.round_id, direction: 'PUMP' });
+      expect(await res.json()).toMatchObject({ is_correct: true, credited: true, tickets: 2 });
+      expect(await player(env, address)).toMatchObject({ tickets: 2, streak: 1 });
+    });
+
+    it('takes one ticket when the call is wrong', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2, streak: 3 });
+
+      const round = await play(env, auth);
+      const res = await post(env, 'guess', auth, { round_id: round.round_id, direction: 'DUMP' });
+      expect(await res.json()).toMatchObject({ is_correct: false, tickets: 1, current_streak: 0 });
+      expect(await player(env, address)).toMatchObject({ tickets: 1, streak: 0 });
+    });
+
+    it('takes one ticket, once, when the fuse burns out', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2, streak: 3 });
+
+      const round = await play(env, auth);
+      const res = await post(env, 'timeout', auth, { round_id: round.round_id });
+      expect(await res.json()).toMatchObject({ ok: true, current_streak: 0, tickets: 1 });
+
+      const again = await post(env, 'timeout', auth, { round_id: round.round_id });
+      expect(await again.json()).toMatchObject({ tickets: 1 });
+      expect(await player(env, address)).toMatchObject({ tickets: 1, streak: 0 });
+    });
+
+    it('takes one ticket for a call that arrives after the deadline', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2, streak: 3 });
+
+      const round = await play(env, auth);
+      await runOutTheClock(env, round.round_id);
+      const res = await post(env, 'guess', auth, { round_id: round.round_id, direction: 'PUMP' });
+      expect(res.status).toBe(410);
+      expect(await res.json()).toMatchObject({ expired: true, tickets: 1 });
+      expect(await player(env, address)).toMatchObject({ tickets: 1, streak: 0, points: 100 });
+    });
+
+    it('counts a chart left unanswered as a lost run when the next one is dealt', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2, streak: 3 });
+
+      const left = await play(env, auth);
+      await runOutTheClock(env, left.round_id);
+
+      const next = (await (await deal(env, auth)).json()) as any;
+      expect(next).toMatchObject({ tickets: 1, active_streak: 0, overdrive_tier: 'NORMAL' });
+      expect(await player(env, address)).toMatchObject({ tickets: 1, streak: 0 });
+      const closed = await env.DB.prepare(
+        'SELECT is_correct, resolved_at FROM arcade_rounds WHERE id = ?'
+      )
+        .bind(left.round_id)
+        .first<{ is_correct: number; resolved_at: number | null }>();
+      expect(closed?.is_correct).toBe(0);
+      expect(closed?.resolved_at).not.toBeNull();
+    });
+
+    it('takes a single ticket however many charts were left unanswered', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 3 });
+      const then = Date.now() - 60_000;
+      for (const id of ['left-1', 'left-2']) {
+        await env.DB.prepare(
+          `INSERT INTO arcade_rounds (
+             id, wallet_address, token_address, token_symbol, token_name, entry_close_price,
+             next_close_price, credited, created_at, started_at, deadline_at, ticketed
+           ) VALUES (?, ?, 'addr', 'OLD', 'Old', 1, 2, 0, ?, ?, ?, 1)`
+        )
+          .bind(id, address, then, then, then + 15_000)
+          .run();
+      }
+
+      const next = (await (await deal(env, auth)).json()) as any;
+      expect(next.tickets).toBe(2);
+      expect(await player(env, address)).toMatchObject({ tickets: 2 });
+    });
+
+    it('refuses the next chart when the unanswered one took the last ticket', async () => {
+      const { env } = createTestEnv();
+      const { auth } = await seedPlayer(env, { tickets: 1 });
+
+      const left = await play(env, auth);
+      await runOutTheClock(env, left.round_id);
+      const res = await deal(env, auth);
+      expect(res.status).toBe(402);
+      expect(await res.json()).toMatchObject({ code: 'no_tickets', tickets: 0 });
+    });
+
+    it('never charges for a chart that was dealt ahead and never shown', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2, streak: 3 });
+
+      await deal(env, auth, '&prefetch=1');
+      await env.DB.prepare('UPDATE arcade_rounds SET created_at = ?')
+        .bind(Date.now() - 3_600_000)
+        .run();
+
+      const next = (await (await deal(env, auth)).json()) as any;
+      expect(next).toMatchObject({ tickets: 2, active_streak: 3 });
+      expect(await player(env, address)).toMatchObject({ tickets: 2, streak: 3 });
+    });
+
+    it('never charges for a round dealt before runs cost a ticket', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2, streak: 3 });
+      const then = Date.now() - 3_600_000;
+      await env.DB.prepare(
+        `INSERT INTO arcade_rounds (
+           id, wallet_address, token_address, token_symbol, token_name,
+           entry_close_price, next_close_price, credited, created_at, started_at, deadline_at
+         ) VALUES ('legacy-round', ?, 'addr', 'OLD', 'Old', 1, 2, 0, ?, ?, ?)`
+      )
+        .bind(address, then, then, then + 15_000)
+        .run();
+
+      const next = (await (await deal(env, auth)).json()) as any;
+      expect(next).toMatchObject({ tickets: 2, active_streak: 3 });
+    });
+
+    it('refuses a call from a wallet that no longer holds a ticket', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 1 });
+
+      const round = await play(env, auth);
+      await env.DB.prepare('UPDATE users SET blitz_tickets = 0 WHERE wallet_address = ?')
+        .bind(address)
+        .run();
+
+      const res = await post(env, 'guess', auth, { round_id: round.round_id, direction: 'PUMP' });
+      expect(res.status).toBe(402);
+      expect(await res.json()).toMatchObject({ code: 'no_tickets', tickets: 0 });
+      expect(await player(env, address)).toMatchObject({ points: 100, streak: 0 });
+    });
+
+    it('never charges for a chart whose clock was never started', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2, streak: 3 });
+
+      // The answer to START RUN was lost on the way, or the player left before it arrived
+      const unseen = (await (await deal(env, auth)).json()) as any;
+      const call = await post(env, 'guess', auth, { round_id: unseen.round_id, direction: 'PUMP' });
+      expect(call.status).toBe(409);
+      expect(await call.json()).toMatchObject({ code: 'not_started' });
+      await post(env, 'timeout', auth, { round_id: unseen.round_id });
+
+      expect(await player(env, address)).toEqual({ tickets: 2, streak: 3, points: 100 });
+    });
+
+    it('takes one ticket when a wrong call and the burnt fuse arrive together', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 3 });
+
+      const round = await play(env, auth);
+      await Promise.all([
+        post(env, 'guess', auth, { round_id: round.round_id, direction: 'DUMP' }),
+        post(env, 'guess', auth, { round_id: round.round_id, direction: 'DUMP' }),
+        post(env, 'timeout', auth, { round_id: round.round_id }),
+      ]);
+      expect(await player(env, address)).toMatchObject({ tickets: 2, streak: 0 });
+    });
+
+    it('keeps one scored chart on the clock at a time', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 1 });
+
+      await play(env, auth);
+      const second = (await (await deal(env, auth)).json()) as any;
+      const res = await post(env, 'start', auth, { round_id: second.round_id });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: 'round_in_progress' });
+      expect(await player(env, address)).toMatchObject({ tickets: 1 });
+    });
+
+    it('starts no clock for a wallet whose ticket went elsewhere after the deal', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 1 });
+
+      const round = (await (await deal(env, auth)).json()) as any;
+      await env.DB.prepare('UPDATE users SET blitz_tickets = 0 WHERE wallet_address = ?')
+        .bind(address)
+        .run();
+      const res = await post(env, 'start', auth, { round_id: round.round_id });
+      expect(res.status).toBe(402);
+      expect(await res.json()).toMatchObject({ code: 'no_tickets' });
+    });
+
+    it('closes a chart it refused for lack of a ticket, so it costs nothing later', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 1 });
+
+      const round = await play(env, auth);
+      await env.DB.prepare('UPDATE users SET blitz_tickets = 0 WHERE wallet_address = ?')
+        .bind(address)
+        .run();
+      await post(env, 'guess', auth, { round_id: round.round_id, direction: 'PUMP' });
+      await env.DB.prepare(
+        'UPDATE users SET blitz_tickets = 2 WHERE wallet_address = ?'
+      )
+        .bind(address)
+        .run();
+      await env.DB.prepare('UPDATE arcade_rounds SET deadline_at = ?').bind(Date.now() - 1).run();
+
+      const next = (await (await deal(env, auth)).json()) as any;
+      expect(next.tickets).toBe(2);
+    });
+
+    it('counts a chart left unanswered before showing the ticket balance', async () => {
+      const { env } = createTestEnv();
+      const { auth } = await seedPlayer(env, { tickets: 2 });
+
+      const left = await play(env, auth);
+      await runOutTheClock(env, left.round_id);
+      const res = await app.request('/api/blitz/tickets', { headers: auth }, env);
+      expect(await res.json()).toMatchObject({ tickets: 1 });
+    });
+
+    it('lets no ticket be cashed out from under a chart that is still on the clock', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2 });
+
+      await play(env, auth);
+      const res = await app.request(
+        '/api/blitz/tickets/refund',
+        { method: 'POST', headers: auth },
+        env
+      );
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: 'arcade_in_progress' });
+      expect(await player(env, address)).toMatchObject({ tickets: 2 });
+    });
+
+    it('deals practice to an app that predates tickets: it would start charts nobody is watching', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2, streak: 3 });
+
+      // Signed in, but no `ticket=1`: an old build that deals a chart whenever its tab opens
+      const res = await app.request('/api/arcade/round', { headers: auth }, env);
+      const round = (await res.json()) as any;
+      expect(round).toMatchObject({ practice: true, tickets: null });
+
+      await runOutTheClock(env, round.round_id);
+      await post(env, 'timeout', auth, { round_id: round.round_id });
+      const won = (await (await app.request('/api/arcade/round', { headers: auth }, env)).json()) as any;
+      const guess = await post(env, 'guess', auth, { round_id: won.round_id, direction: 'PUMP' });
+      expect(await guess.json()).toMatchObject({ is_correct: true, credited: false });
+
+      expect(await player(env, address)).toEqual({ tickets: 2, streak: 3, points: 100 });
+    });
+
+    it('refuses a scored chart, not a practice one, to a wallet without a ticket', async () => {
+      const { env } = createTestEnv();
+      const { auth } = await seedPlayer(env, { tickets: 0 });
+
+      expect((await deal(env, auth)).status).toBe(402);
+      expect((await app.request('/api/arcade/round', { headers: auth }, env)).status).toBe(200);
+    });
+
+    it('deals practice charts to a guest for free', async () => {
+      const { env } = createTestEnv();
+
+      const round = (await (await deal(env)).json()) as any;
+      expect(round).toMatchObject({ practice: true, tickets: null });
+
+      const res = await post(env, 'guess', {}, { round_id: round.round_id, direction: 'DUMP' });
+      expect(await res.json()).toMatchObject({ is_correct: false, credited: false, tickets: null });
+    });
+
+    it('never scores or charges a practice chart, even one answered after signing in', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env, { tickets: 2, streak: 3 });
+
+      for (const direction of ['PUMP', 'DUMP']) {
+        const round = (await (await deal(env)).json()) as any;
+        const res = await post(env, 'guess', auth, { round_id: round.round_id, direction });
+        expect(await res.json()).toMatchObject({ credited: false, total_points: null });
+      }
+      const timedOut = (await (await deal(env)).json()) as any;
+      await post(env, 'timeout', auth, { round_id: timedOut.round_id });
+
+      expect(await player(env, address)).toEqual({ tickets: 2, streak: 3, points: 100 });
+      const stamped = await env.DB.prepare(
+        'SELECT COUNT(*) AS n FROM arcade_rounds WHERE wallet_address IS NOT NULL OR credited != 0'
+      ).first('n');
+      expect(stamped).toBe(0);
+    });
+
+    it('no longer turns practice rounds into points', async () => {
+      const { env } = createTestEnv();
+      const { address, auth } = await seedPlayer(env);
+
+      const round = (await (await deal(env)).json()) as any;
+      await post(env, 'guess', {}, { round_id: round.round_id, direction: 'PUMP' });
+
+      const res = await app.request(
+        '/api/leaderboard/submit',
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ round_id: r2.round_id, direction: 'PUMP' }),
+          headers: { 'Content-Type': 'application/json', ...auth },
+          body: JSON.stringify({ session_id: round.session_id, message: 'm', signature: 's' }),
         },
         env
-      )
-    ).json()) as any;
-    expect(g2.points_awarded).toBe(78);
-
-    const msg = `RugRush Leaderboard Submit: ${wallet.publicKeyBase58}:${r1.session_id}`;
-    const claimRes = await app.request(
-      '/api/leaderboard/submit',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          session_id: r1.session_id,
-          message: msg,
-          signature: wallet.signMessage(msg),
-        }),
-      },
-      env
-    );
-    expect(claimRes.status).toBe(200);
-    const claimed = (await claimRes.json()) as any;
-    // (63 + 78) * 2 (Seeker SGT) = 282
-    expect(claimed.points_credited).toBe(282);
-    expect(claimed.current_streak).toBe(2);
+      );
+      expect(res.status).toBe(410);
+      expect(await res.json()).toMatchObject({ code: 'practice_only' });
+      expect(await player(env, address)).toMatchObject({ points: 100 });
+    });
   });
 });

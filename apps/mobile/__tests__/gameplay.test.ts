@@ -21,7 +21,6 @@ import {
   isShakeDetected,
 } from '../src/hooks/useShakeToSkip';
 import {
-  appendUncreditedRound,
   computeArcadeRevealSummary,
 } from '../src/screens/ArcadeScreen';
 import {
@@ -367,16 +366,7 @@ describe('useShakeToSkip threshold & debounce logic', () => {
   });
 });
 
-describe('Arcade uncredited rounds, reveal delta, Blitz & Leaderboard helpers', () => {
-  it('tracks only uncredited guest rounds without duplicates', () => {
-    let ids: string[] = [];
-    ids = appendUncreditedRound(ids, 'round-1', false);
-    ids = appendUncreditedRound(ids, 'round-1', false);
-    ids = appendUncreditedRound(ids, 'round-2', true);
-    ids = appendUncreditedRound(ids, 'round-3', false);
-    expect(ids).toEqual(['round-1', 'round-3']);
-  });
-
+describe('Arcade reveal delta, Blitz & Leaderboard helpers', () => {
   it('computes Arcade reveal % delta summary accurately', () => {
     const pumpSummary = computeArcadeRevealSummary(1.0, 1.125, 12.5);
     expect(pumpSummary.formattedPct).toBe('+12.50%');
