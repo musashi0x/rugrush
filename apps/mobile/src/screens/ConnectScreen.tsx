@@ -2,15 +2,21 @@ import React, { useCallback, useEffect, useRef, useState, type ComponentRef } fr
 import {
   Alert,
   Image,
+  type ImageSourcePropType,
   Linking,
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import anchorArt from '../../assets/art/icon-anchor.png';
+import blitzArt from '../../assets/art/icon-blitz.png';
+import coinArt from '../../assets/art/icon-coin.png';
+import hatArt from '../../assets/art/icon-crew.png';
+import flameArt from '../../assets/art/icon-flame.png';
+import spyglassArt from '../../assets/art/icon-spyglass.png';
 import sealArt from '../../assets/art/seal-verified.png';
 import { ART_WANTED } from '../components/art/assets';
 import { Sprite } from '../components/art/Sprite';
@@ -339,9 +345,11 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
         ) : null}
         <View style={styles.settings}>
           <View style={styles.settingsHeader}>
-            <Text style={styles.settingsHeaderText}>SHIP&apos;S QUARTERS</Text>
+            <Text style={styles.settingsHeaderText}>Ship&apos;s Quarters</Text>
+            <View style={styles.settingsHeaderRule} />
           </View>
           <SettingRow
+            icon={sealArt}
             title="Seeker perks"
             detail="Genesis Token holders earn 2× bounty points."
             trailing={
@@ -355,19 +363,14 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           {/* Development builds only: the deployed API refuses this override */}
           {__DEV__ ? (
             <SettingRow
+              icon={spyglassArt}
               title="Test Seeker perks"
               trailing={
-                <Switch
+                <PlankToggle
                   value={debugSgtEnabled}
-                  onValueChange={(val) => void toggleDebugSgt(val)}
+                  onChange={(val) => void toggleDebugSgt(val)}
                   disabled={isTogglingSgt}
-                  trackColor={{
-                    false: pirateTheme.colors.hullHighlight,
-                    true: pirateTheme.colors.seekerHakiViolet,
-                  }}
-                  thumbColor={
-                    debugSgtEnabled ? pirateTheme.colors.treasureGold : pirateTheme.colors.slate
-                  }
+                  tone="violet"
                   accessibilityLabel="Test Seeker perks"
                 />
               }
@@ -375,53 +378,47 @@ function ConnectScreenContent({ auth }: { auth: UseMwaAuthReturn }) {
           ) : null}
           {IS_DEV_BUILD ? (
             <SettingRow
+              icon={blitzArt}
               title="Practice Blitz"
               detail="No SOL, no wallet."
               trailing={
-                <Switch
+                <PlankToggle
                   value={practiceBlitzEnabled}
-                  onValueChange={(val) => void togglePracticeBlitz(val)}
-                  trackColor={{
-                    false: pirateTheme.colors.hullHighlight,
-                    true: pirateTheme.colors.emeraldInk,
-                  }}
-                  thumbColor={
-                    practiceBlitzEnabled
-                      ? pirateTheme.colors.seaDevilEmerald
-                      : pirateTheme.colors.slate
-                  }
+                  onChange={(val) => void togglePracticeBlitz(val)}
                   accessibilityLabel="Practice Blitz 0 SOL mode"
                 />
               }
             />
           ) : null}
           <SettingRow
+            icon={coinArt}
             title="Get Devnet SOL"
             detail={`Free from ${FAUCET_URL.replace('https://', '')}`}
-            last={!isConnected}
             onPress={() => void openFaucet()}
             accessibilityRole="link"
-            trailing={<Text style={styles.rowChevron}>↗</Text>}
+            trailing={<GoBadge />}
           />
           <SettingRow
+            icon={anchorArt}
             title="Privacy & terms"
             onPress={() => void Linking.openURL(`${ENV.apiUrl}/privacy`).catch(() => undefined)}
             accessibilityRole="link"
-            trailing={<Text style={styles.rowChevron}>↗</Text>}
+            trailing={<GoBadge />}
           />
           {isConnected ? (
             <>
               <SettingRow
+                icon={hatArt}
                 title="Sign out"
                 destructive
                 onPress={confirmSignOut}
                 accessibilityRole="button"
               />
               <SettingRow
+                icon={flameArt}
                 title={isDeletingAccount ? 'Deleting…' : 'Delete my data'}
                 detail="Removes your scores, wagers and wallet address."
                 destructive
-                last
                 onPress={isDeletingAccount ? undefined : () => void confirmDelete()}
                 accessibilityRole="button"
               />
@@ -462,51 +459,102 @@ function Stat({
   );
 }
 
+/** One plank of the Ship's Quarters: a raised key with an art badge, a title and a control. */
 function SettingRow({
+  icon,
   title,
   detail,
-  detailTone = 'muted',
   trailing,
   onPress,
   destructive = false,
-  last = false,
   accessibilityRole,
 }: {
+  icon: ImageSourcePropType;
   title: string;
   detail?: string;
-  detailTone?: 'muted' | 'warn';
   trailing?: React.ReactNode;
   onPress?: () => void;
   destructive?: boolean;
-  last?: boolean;
   accessibilityRole?: 'button' | 'link';
 }) {
-  const body = (
+  const face = (pressed: boolean) => (
     <>
-      <View style={styles.rowText}>
-        <Text style={[styles.rowTitle, destructive && styles.rowTitleDestructive]}>{title}</Text>
-        {detail ? (
-          <Text style={[styles.rowDetail, detailTone === 'warn' && styles.rowDetailWarn]}>
-            {detail}
-          </Text>
-        ) : null}
+      <View style={styles.plankLedge} />
+      <View
+        style={[
+          styles.plank,
+          destructive && styles.plankDanger,
+          pressed && styles.plankPressed,
+        ]}
+      >
+        <View pointerEvents="none" style={styles.plankSheen} />
+        <View style={[styles.rowBadge, destructive && styles.rowBadgeDanger]}>
+          <Image source={icon} fadeDuration={0} resizeMode="contain" style={styles.rowBadgeArt} />
+        </View>
+        <View style={styles.rowText}>
+          <Text style={[styles.rowTitle, destructive && styles.rowTitleDestructive]}>{title}</Text>
+          {detail ? <Text style={styles.rowDetail}>{detail}</Text> : null}
+        </View>
+        {trailing}
       </View>
-      {trailing}
     </>
   );
-  const rowStyle = [styles.row, !last && styles.rowDivider];
-  if (!onPress) return <View style={rowStyle}>{body}</View>;
+  if (!onPress) return <View style={styles.plankBox}>{face(false)}</View>;
   return (
     <Pressable
       onPressIn={playSmallButtonTap}
       onPress={onPress}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={title}
-      android_ripple={{ color: 'rgba(255,255,255,0.06)' }}
-      style={({ pressed }) => [rowStyle, pressed && styles.rowPressed]}
+      style={styles.plankBox}
     >
-      {body}
+      {({ pressed }) => face(pressed)}
     </Pressable>
+  );
+}
+
+/** The game's own switch: a gold peg that sits at one end of an inked slot. */
+function PlankToggle({
+  value,
+  onChange,
+  disabled = false,
+  tone = 'emerald',
+  accessibilityLabel,
+}: {
+  value: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+  tone?: 'emerald' | 'violet';
+  accessibilityLabel: string;
+}) {
+  return (
+    <Pressable
+      onPressIn={disabled ? undefined : playSmallButtonTap}
+      onPress={() => onChange(!value)}
+      disabled={disabled}
+      hitSlop={10}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value, disabled }}
+      accessibilityLabel={accessibilityLabel}
+      style={[
+        styles.toggle,
+        value && (tone === 'violet' ? styles.toggleOnViolet : styles.toggleOnEmerald),
+        disabled && styles.toggleDisabled,
+      ]}
+    >
+      {value ? <Text style={[styles.toggleText, styles.toggleTextOn]}>ON</Text> : null}
+      <View style={[styles.togglePeg, value && styles.togglePegOn]} />
+      {value ? null : <Text style={styles.toggleText}>OFF</Text>}
+    </Pressable>
+  );
+}
+
+/** Marks a plank that opens a page outside the app. */
+function GoBadge() {
+  return (
+    <View style={styles.goBadge}>
+      <Text style={styles.goBadgeText}>↗</Text>
+    </View>
   );
 }
 
@@ -827,50 +875,94 @@ const styles = StyleSheet.create({
     width: '90%',
     maxWidth: 460,
     alignSelf: 'center',
-    borderRadius: 16,
-    backgroundColor: 'rgba(19, 39, 74, 0.9)',
-    borderWidth: 2,
-    borderColor: colors.ink,
-    overflow: 'hidden',
+    gap: 6,
   },
   settingsHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    backgroundColor: 'rgba(11, 26, 51, 0.72)',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(163, 184, 217, 0.25)',
+    gap: 10,
+    paddingHorizontal: 2,
+    paddingBottom: 2,
   },
   settingsHeaderText: {
-    ...type.label,
-    fontFamily: fonts.hudBold,
-    fontSize: 12,
+    fontFamily: fonts.display,
+    fontSize: 17,
+    lineHeight: 22,
+    letterSpacing: 0.4,
     color: colors.treasureGold,
   },
-  row: {
-    minHeight: 60,
+  settingsHeaderRule: {
+    flex: 1,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255, 184, 0, 0.28)',
+  },
+  plankBox: {
+    paddingBottom: 4,
+  },
+  plankLedge: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 4,
+    bottom: 0,
+    borderRadius: 15,
+    backgroundColor: colors.ink,
+  },
+  plank: {
+    minHeight: 54,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    gap: 12,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 15,
+    borderWidth: 2.5,
+    borderColor: colors.ink,
+    backgroundColor: colors.pirateHull,
+    overflow: 'hidden',
   },
-  rowPressed: {
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+  plankDanger: {
+    backgroundColor: '#34294C',
   },
-  rowDivider: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(163, 184, 217, 0.25)',
+  plankPressed: {
+    transform: [{ translateY: 3 }],
+  },
+  plankSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  rowBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: colors.ink,
+    backgroundColor: colors.abyssalSea,
+  },
+  rowBadgeDanger: {
+    backgroundColor: '#22183A',
+  },
+  rowBadgeArt: {
+    width: 27,
+    height: 27,
   },
   rowText: {
     flex: 1,
-    gap: 2,
+    gap: 1,
   },
   rowTitle: {
-    ...type.bodyBold,
-    fontSize: 16,
+    fontFamily: fonts.hudBold,
+    fontSize: 17,
+    lineHeight: 21,
+    letterSpacing: 1,
+    textTransform: 'uppercase',
     color: colors.ivory,
   },
   rowTitleDestructive: {
@@ -878,23 +970,19 @@ const styles = StyleSheet.create({
   },
   rowDetail: {
     ...type.caption,
-    fontSize: 13,
-    lineHeight: 17,
+    fontSize: 12.5,
+    lineHeight: 16,
     color: colors.slate,
-  },
-  rowDetailWarn: {
-    color: colors.krakenCrimson,
   },
   statusPill: {
     paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-    borderWidth: 1.5,
-    borderColor: 'rgba(163, 184, 217, 0.3)',
-    backgroundColor: 'rgba(11, 26, 51, 0.65)',
+    paddingVertical: 4,
+    borderRadius: 9,
+    borderWidth: 2,
+    borderColor: colors.ink,
+    backgroundColor: colors.abyssalSea,
   },
   statusPillOn: {
-    borderColor: colors.ink,
     backgroundColor: colors.seekerHakiViolet,
   },
   rowValue: {
@@ -907,9 +995,64 @@ const styles = StyleSheet.create({
   rowValueOn: {
     color: colors.ivory,
   },
-  rowChevron: {
+  toggle: {
+    width: 68,
+    height: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 3,
+    borderRadius: 10,
+    borderWidth: 2.5,
+    borderColor: colors.ink,
+    backgroundColor: colors.abyssalSea,
+  },
+  toggleOnEmerald: {
+    backgroundColor: colors.emeraldInk,
+  },
+  toggleOnViolet: {
+    backgroundColor: colors.seekerHakiViolet,
+  },
+  toggleDisabled: {
+    opacity: 0.5,
+  },
+  togglePeg: {
+    width: 24,
+    height: 21,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: colors.ink,
+    backgroundColor: colors.slate,
+  },
+  togglePegOn: {
+    backgroundColor: colors.treasureGold,
+  },
+  toggleText: {
+    flex: 1,
+    textAlign: 'center',
     fontFamily: fonts.hudBold,
-    fontSize: 20,
-    color: colors.treasureGold,
+    fontSize: 11.5,
+    lineHeight: 14,
+    letterSpacing: 0.8,
+    color: colors.slate,
+  },
+  toggleTextOn: {
+    color: colors.ivory,
+  },
+  goBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: colors.ink,
+    backgroundColor: colors.treasureGold,
+  },
+  goBadgeText: {
+    fontFamily: fonts.hudBold,
+    fontSize: 17,
+    lineHeight: 20,
+    color: colors.ink,
   },
 });

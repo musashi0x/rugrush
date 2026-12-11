@@ -14,7 +14,7 @@ import { ticketSheetSummary } from '../../utils/blitzStake';
 import { formatSol, formatSolAmount } from '../../utils/format';
 import { Sprite } from '../art/Sprite';
 import { ChunkyButton } from '../ui/Buttons';
-import { CloseIcon } from '../ui/PirateIcons';
+import { CloseIcon, RefreshIcon, WalletIcon } from '../ui/PirateIcons';
 
 const QUICK_PICKS = [10, 20, 40, 100] as const;
 const DEFAULT_QUANTITY = 20;
@@ -298,30 +298,27 @@ function TicketSheetBody({
           </View>
         ) : (
           <View style={styles.footRow}>
-            <Pressable
-              onPressIn={playSmallButtonTap}
+            <ChunkyButton
+              label="Cash out"
+              compact
+              tone="parchment"
+              icon={<WalletIcon size={22} />}
               onPress={() => setAskCashOut(true)}
-              disabled={busy || held < 1}
-              hitSlop={10}
-              accessibilityRole="button"
-              style={(busy || held < 1) && styles.dimmed}
-            >
-              <Text style={styles.link}>
-                {phase === 'cashing-out' ? 'Cashing out…' : summary.cashOut}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPressIn={playSmallButtonTap}
+              disabled={held < 1 || (busy && phase !== 'cashing-out')}
+              busy={phase === 'cashing-out'}
+              style={styles.grow}
+            />
+            <ChunkyButton
+              label="Restore"
+              compact
+              tone="hull"
+              icon={<RefreshIcon size={22} />}
               onPress={onRestore}
-              disabled={busy}
-              hitSlop={10}
-              accessibilityRole="button"
-              style={busy && styles.dimmed}
-            >
-              <Text style={styles.link}>
-                {phase === 'restoring' ? 'Checking your wallet…' : 'Restore purchases'}
-              </Text>
-            </Pressable>
+              disabled={busy && phase !== 'restoring'}
+              busy={phase === 'restoring'}
+              accessibilityLabel="Restore purchases"
+              style={styles.grow}
+            />
           </View>
         )}
       </ScrollView>
@@ -536,15 +533,6 @@ const styles = StyleSheet.create({
   },
   footRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingBottom: 4,
-  },
-  link: {
-    ...type.label,
-    letterSpacing: 0.6,
-    color: colors.slate,
-    textDecorationLine: 'underline',
+    gap: 10,
   },
 });
